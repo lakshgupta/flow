@@ -22,5 +22,6 @@ title: Home
 
 ## Shipped
 
+- 2026-09-06 — Node edits made in the UI persist to backend files on every teardown path: node close, expand toggles, tab switches, canvas overlay unmount, graph rename/delete, and GUI stop (see development/20260906-001-FIX-ui-node-save-sync).
 - 2026-08-24 — Table of contents entries render plain text (no raw markup) and indent by relative nesting depth (7a3f00a).
 - 2026-08-24 — Document properties list only directional incoming links; outbound children no longer appear as backlinks (61409db).

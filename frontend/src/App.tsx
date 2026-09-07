@@ -1250,6 +1250,23 @@ function FlowApp() {
     }
   }, []);
 
+  /** True when a form state holds edits the persisted document does not have.
+   * Covers non-body fields (title, description, tags, status, graph, color)
+   * that never schedule an autosave timer of their own. Optional document
+   * fields are normalized with the same defaults createDocumentFormState uses
+   * (tags joined with newlines, missing strings as "") so a pristine state
+   * compares equal — otherwise every note would look dirty and autosave would
+   * fire on every teardown even with no edits. */
+  function documentFormStateIsDirty(doc: DocumentResponse, state: DocumentFormState): boolean {
+    return state.body !== doc.body
+      || state.title !== doc.title
+      || state.description !== doc.description
+      || state.tags !== (doc.tags ?? []).join("\n")
+      || state.status !== (doc.status ?? "")
+      || state.graph !== doc.graph
+      || state.color !== (doc.color ?? "");
+  }
+
   function collapseRightRail(): void {
     const shouldResetNodeView = rightPanelTab === "calendar"
       && selectedDocumentOpenModeRef.current === "center"
@@ -1258,6 +1275,32 @@ function FlowApp() {
 
     if (shouldResetNodeView) {
       setThreadExpanded(true);
+    }
+
+    // Hiding the rail unmounts the document editor when the document tab is
+    // showing. Capture the live editor content synchronously (the async flush
+    // helpers would read it after unmount) and persist in the background so
+    // collapsing the rail never drops edits. The collapse itself stays
+    // synchronous: the rail must hide within the same click.
+    if (rightPanelTab === "document") {
+      syncDocumentBodyFromActiveEditor();
+      syncHomeBodyFromEditor();
+      if (documentAutoSaveTimerRef.current !== undefined) {
+        window.clearTimeout(documentAutoSaveTimerRef.current);
+        documentAutoSaveTimerRef.current = undefined;
+        if (selectedDocumentRef.current !== null) {
+          void handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
+        }
+      }
+      if (homeAutoSaveTimerRef.current !== undefined) {
+        window.clearTimeout(homeAutoSaveTimerRef.current);
+        homeAutoSaveTimerRef.current = undefined;
+        void handleSaveHomeContent(homeFormStateRef.current);
+      }
+      const doc = selectedDocumentRef.current;
+      if (doc !== null && documentFormStateIsDirty(doc, formStateRef.current)) {
+        void handleSaveDocument(doc, formStateRef.current);
+      }
     }
 
     setRightRailMaximized(false);
@@ -1292,9 +1335,9 @@ function FlowApp() {
     applyDocumentThread([]);
   }
 
-  function toggleRightPanel(tab: RightPanelTab | "document"): void {
+  async function toggleRightPanel(tab: RightPanelTab | "document"): Promise<void> {
     if (rightPanelTab === tab && !rightRailCollapsed) {
-      collapseRightRail();
+      await collapseRightRail();
       return;
     }
 
@@ -1304,6 +1347,12 @@ function FlowApp() {
 
     if (tab !== "document") {
       setRightRailMaximized(false);
+    }
+
+    // Switching from the document tab to search/calendar/violations unmounts
+    // the document editor — persist its live content first.
+    if (rightPanelTab === "document" && tab !== "document") {
+      await flushPendingActiveEditorSave();
     }
 
     setThreadExpanded(false);
@@ -1344,7 +1393,8 @@ function FlowApp() {
     setCenterDocumentSidePanelMode((current) => (current === panel ? "hidden" : panel));
   }
 
-  function handleDateOpen(date: string): void {
+  async function handleDateOpen(date: string): Promise<void> {
+    await flushPendingActiveEditorSave();
     setThreadExpanded(false);
     setRightSidebarWidth((current) => Math.max(current, 300));
     setCalendarFocusDate(date);
@@ -1380,6 +1430,10 @@ function FlowApp() {
     }
 
     if ((!hadPendingTimer && !hasUnsyncedEditorState) || selectedDocumentRef.current === null) {
+      const doc = selectedDocumentRef.current;
+      if (doc !== null && documentFormStateIsDirty(doc, formStateRef.current)) {
+        await handleSaveDocument(doc, formStateRef.current);
+      }
       return;
     }
 
@@ -1418,8 +1472,13 @@ function FlowApp() {
     });
   }
 
-  function collapseDocumentRightRailIfOpen(): void {
+  /** Persist live editor content before the right-rail document editor is
+   * torn down. Every path that unmounts the rail's editor (tab switch,
+   * calendar, opening a document in the center thread) funnels through here
+   * so closing or moving away from a node can never drop unsaved edits. */
+  async function collapseDocumentRightRailIfOpen(): Promise<void> {
     if (rightPanelTab === "document") {
+      await flushPendingActiveEditorSave();
       setRightPanelTab("search");
       setRightRailCollapsed(true);
     }
@@ -1458,7 +1517,10 @@ function FlowApp() {
   }
 
   async function openDocumentInCenter(documentId: string, graphPath: string): Promise<void> {
-    // The thread is replaced wholesale; flush every panel it tears down first.
+    // The thread is replaced wholesale; persist the currently active editor
+    // (right rail or center) while it is still mounted, then save every panel
+    // this open tears down.
+    await flushPendingActiveEditorSave();
     const replacedIds = documentThreadRef.current
       .filter((entry) => entry.documentId !== documentId)
       .map((entry) => entry.documentId);
@@ -1495,6 +1557,9 @@ function FlowApp() {
   }
 
   async function openDocumentInThreadFromSource(sourceDocumentId: string, targetDocumentId: string, graphPath: string): Promise<void> {
+    // Persist live content before this open prunes thread panels and swaps the
+    // selected document — the flush must read editors while they are mounted.
+    await flushAllPendingSaves();
     clearSurfaceFeedback();
     setSidebarView("toc");
 
@@ -1507,7 +1572,7 @@ function FlowApp() {
     setSelectedCanvasNodeId(targetDocumentId);
     setThreadExpanded(false);
     openGraphSurface(graphPath);
-    collapseDocumentRightRailIfOpen();
+    await collapseDocumentRightRailIfOpen();
   }
 
   async function openAssetInThreadFromSource(
@@ -1520,6 +1585,9 @@ function FlowApp() {
     clearSurfaceFeedback();
 
     const { baseThread, resolvedGraphPath } = resolveThreadBaseFromSource(sourceDocumentID, sourceGraphPath);
+
+    // Same teardown hazard as openDocumentInThreadFromSource: flush first.
+    await flushAllPendingSaves();
 
     const assetID = buildThreadAssetID(assetHref, kind);
     setThreadAssetsById((current) => ({
@@ -1541,7 +1609,7 @@ function FlowApp() {
       openGraphSurface(resolvedGraphPath);
     }
 
-    collapseDocumentRightRailIfOpen();
+    await collapseDocumentRightRailIfOpen();
   }
 
   async function activateThreadDocument(documentId: string, graphPath: string): Promise<void> {
@@ -1556,7 +1624,7 @@ function FlowApp() {
         openGraphSurface(graphPath);
       }
 
-      collapseDocumentRightRailIfOpen();
+      await collapseDocumentRightRailIfOpen();
       return;
     }
 
@@ -1571,7 +1639,7 @@ function FlowApp() {
       startTransition(() => {
         setActiveSurface({ kind: "home" });
       });
-      collapseDocumentRightRailIfOpen();
+      await collapseDocumentRightRailIfOpen();
       return;
     }
 
@@ -1584,7 +1652,7 @@ function FlowApp() {
       setFormState(panelDraft);
     }
     openGraphSurface(graphPath);
-    collapseDocumentRightRailIfOpen();
+    await collapseDocumentRightRailIfOpen();
   }
 
   async function closeDocumentThreadFrom(index: number): Promise<void> {
@@ -2708,13 +2776,17 @@ function FlowApp() {
     syncHomeBodyFromEditor();
 
     // Cancel pending auto-save timers so they don't fire after we leave.
+    // A cancelled timer still represents unsaved edits: remember it so the
+    // content is saved below instead of being silently dropped.
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
       documentAutoSaveTimerRef.current = undefined;
     }
+    let hasPendingHomeSave = false;
     if (homeAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(homeAutoSaveTimerRef.current);
       homeAutoSaveTimerRef.current = undefined;
+      hasPendingHomeSave = true;
     }
 
     // Wait for any in-progress save to finish before starting a new one,
@@ -2741,19 +2813,26 @@ function FlowApp() {
     if (pendingHomeSave !== null) {
       void pendingHomeSave;
     }
+    if (hasPendingHomeSave) {
+      void handleSaveHomeContent(homeFormStateRef.current);
+    }
   }
 
   async function handleSelectGraph(graphPath: string): Promise<void> {
     syncDocumentBodyFromActiveEditor();
     syncHomeBodyFromEditor();
 
+    // Same pending-save accounting as handleSelectHome: a cancelled timer
+    // still means unsaved edits that must be persisted below.
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
       documentAutoSaveTimerRef.current = undefined;
     }
+    let hasPendingHomeSave = false;
     if (homeAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(homeAutoSaveTimerRef.current);
       homeAutoSaveTimerRef.current = undefined;
+      hasPendingHomeSave = true;
     }
 
     const pendingDocSave = documentSavePromiseRef.current;
@@ -2776,6 +2855,9 @@ function FlowApp() {
     }
     if (pendingHomeSave !== null) {
       void pendingHomeSave;
+    }
+    if (hasPendingHomeSave) {
+      void handleSaveHomeContent(homeFormStateRef.current);
     }
   }
 
@@ -3337,6 +3419,10 @@ function FlowApp() {
       return;
     }
 
+    // Switching workspaces resets the whole shell, which unmounts every
+    // editor — persist pending edits into the *current* workspace first.
+    await flushAllPendingSaves();
+
     try {
       setHomeMutationError("");
       setSwitchingWorkspace(true);
@@ -3387,6 +3473,49 @@ function FlowApp() {
       setGraphCanvasData(null);
       setGraphCanvasReloadToken((current) => current + 1);
       setMutationSuccess("Local workspace de-registered.");
+      void refreshCalendarDocumentList();
+    } catch (err) {
+      setMutationError(toErrorMessage(err));
+    } finally {
+      setSwitchingWorkspace(false);
+    }
+  }
+
+  async function handleWorkspaceBulkDeregister(workspacePaths: string[]): Promise<void> {
+    if (workspace === null || !workspace.workspaceSelectionEnabled) {
+      return;
+    }
+
+    const normalized = workspacePaths.map((p) => p.trim()).filter((p) => p !== "");
+    if (normalized.length === 0) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `De-register ${normalized.length} local workspace${normalized.length === 1 ? "" : "s"}?\n\n${normalized.join("\n")}\n\nThis removes them from the global workspace list only. Files are not deleted.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    // The reset below unmounts all editors; save pending edits first.
+    await flushAllPendingSaves();
+
+    try {
+      setMutationError("");
+      setSwitchingWorkspace(true);
+      for (const path of normalized) {
+        await deregisterLocalWorkspace(path);
+      }
+      const snapshot = await loadWorkspaceSnapshot();
+      setWorkspace(snapshot.workspaceData);
+      setGraphTree(snapshot.graphTreeData);
+      clearContextPanel();
+      setSidebarView("content");
+      setActiveSurface({ kind: "home" });
+      setGraphCanvasData(null);
+      setGraphCanvasReloadToken((current) => current + 1);
+      setMutationSuccess(normalized.length === 1 ? "Local workspace de-registered." : `${normalized.length} local workspaces de-registered.`);
       void refreshCalendarDocumentList();
     } catch (err) {
       setMutationError(toErrorMessage(err));
@@ -3874,6 +4003,9 @@ function FlowApp() {
 
   async function handleSidebarDeleteGraph(graphPath: string): Promise<void> {
     try {
+      // Deleting a graph can unmount the open document editor when the deleted
+      // graph is on screen — persist pending edits before the DELETE lands.
+      await flushAllPendingSaves();
       // In the desktop app, graph deletion bypasses the HTTP layer and calls
       // the Wails binding directly.
       const wailsDeleteGraph = getWailsDeleteGraph();
@@ -4045,6 +4177,9 @@ function FlowApp() {
   async function handleStopGUI(): Promise<void> {
     try {
       setStoppingGUI(true);
+      // Stopping the GUI shuts the backend down with the page: any debounced
+      // save still pending would never fire. Flush before the stop request.
+      await flushAllPendingSaves();
       await requestJSON<{ stopping: boolean }>("/api/gui/stop", { method: "POST" });
     } catch (stopError) {
       setError(toErrorMessage(stopError));
@@ -4761,6 +4896,7 @@ function FlowApp() {
     handleRebuildIndex,
     handleDownloadWorkspaceData,
     handleWorkspaceDeregister,
+    handleWorkspaceBulkDeregister,
     handleAppearanceChange,
     handleStopGUI,
   });

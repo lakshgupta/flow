@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, File as FileIcon, Download, ExternalLink } from "lucide-react";
 
 import { graphDirectoryColorHex } from "../lib/graphColors";
@@ -41,6 +41,42 @@ export function GraphCanvasOverlayNodes({
   } = controller.actions;
   const [draftDescriptions, setDraftDescriptions] = useState<Record<string, string>>({});
   const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
+
+  // Mirror the draft state and the save bridges into refs so the unmount
+  // cleanup can commit outstanding edits without depending on stale closures.
+  const draftDescriptionsRef = useRef(draftDescriptions);
+  draftDescriptionsRef.current = draftDescriptions;
+  const draftTitlesRef = useRef(draftTitles);
+  draftTitlesRef.current = draftTitles;
+  const nodesRef = useRef(graphCanvasNodes);
+  nodesRef.current = graphCanvasNodes;
+  const saveHandlersRef = useRef({ onNodeDescriptionSave, onNodeTitleSave });
+  saveHandlersRef.current = { onNodeDescriptionSave, onNodeTitleSave };
+
+  // Draft title/description values only commit on blur or Enter. If the overlay
+  // unmounts while an input is being edited (surface switch, context menu
+  // action, tab close), blur never fires and the edit would be lost — commit
+  // any outstanding drafts here.
+  useEffect(() => {
+    return () => {
+      for (const [nodeId, draft] of Object.entries(draftTitlesRef.current)) {
+        const nextTitle = draft.trim();
+        const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
+        const currentTitle = (node?.data.title ?? "").trim();
+        if (nextTitle !== "" && nextTitle !== currentTitle) {
+          saveHandlersRef.current.onNodeTitleSave(nodeId, nextTitle);
+        }
+      }
+      for (const [nodeId, draft] of Object.entries(draftDescriptionsRef.current)) {
+        const nextDescription = draft.trim();
+        const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
+        const currentDescription = (node?.data.description ?? "").trim();
+        if (nextDescription !== "" && nextDescription !== currentDescription) {
+          saveHandlersRef.current.onNodeDescriptionSave(nodeId, nextDescription);
+        }
+      }
+    };
+  }, []);
   const resizeSessionRef = useRef<{
     nodeId: string;
     startClientX: number;

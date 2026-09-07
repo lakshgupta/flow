@@ -33,7 +33,11 @@ function makeNode(id: string, type: string, overrides?: Partial<GraphCanvasFlowN
   } as Node<GraphCanvasFlowNodeData>;
 }
 
-function makeController(node: Node<GraphCanvasFlowNodeData>, onStatusChange: GraphCanvasOverlayActions["onNodeStatusChange"]): GraphCanvasOverlayController {
+function makeController(
+  node: Node<GraphCanvasFlowNodeData>,
+  onStatusChange: GraphCanvasOverlayActions["onNodeStatusChange"],
+  overrides?: { onNodeTitleSave?: GraphCanvasOverlayActions["onNodeTitleSave"]; onNodeDescriptionSave?: GraphCanvasOverlayActions["onNodeDescriptionSave"] },
+): GraphCanvasOverlayController {
   const noop = vi.fn();
   const actions: GraphCanvasOverlayActions = {
     clearEdgeClickTimer: noop,
@@ -51,7 +55,8 @@ function makeController(node: Node<GraphCanvasFlowNodeData>, onStatusChange: Gra
     onNodeDoubleClick: noop,
     onNodePointerDown: noop,
     onHandlePointerDown: noop,
-    onNodeDescriptionSave: noop,
+    onNodeDescriptionSave: overrides?.onNodeDescriptionSave ?? noop,
+    onNodeTitleSave: overrides?.onNodeTitleSave ?? noop,
     onNodeStatusChange: onStatusChange,
     onNodeResizePreview: noop,
     onNodeResizeCommit: noop,
@@ -128,5 +133,45 @@ describe("GraphCanvasOverlayNodes task status dropdown", () => {
     const select = screen.getByLabelText("Status for task-a");
     fireEvent.change(select, { target: { value: "" } });
     expect(onStatusChange).toHaveBeenCalledWith("task-a", "");
+  });
+
+  it("commits an outstanding title draft when the overlay unmounts", () => {
+    const onTitleSave = vi.fn().mockResolvedValue(undefined);
+    const controller = makeController(makeNode("task-a", "task", { status: "Ready", isExpanded: true }), vi.fn(), { onNodeTitleSave: onTitleSave });
+    const { unmount } = render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    const titleInput = screen.getByLabelText("Title for task-a");
+    fireEvent.change(titleInput, { target: { value: "Renamed without blur" } });
+
+    // Simulate the overlay being torn down before a blur event can fire
+    // (surface switch, node close, tab navigation) — the draft must not be
+    // lost.
+    unmount();
+
+    expect(onTitleSave).toHaveBeenCalledWith("task-a", "Renamed without blur");
+  });
+
+  it("commits an outstanding description draft when the overlay unmounts", () => {
+    const onDescriptionSave = vi.fn().mockResolvedValue(undefined);
+    const controller = makeController(makeNode("note-a", "note", { isExpanded: true, description: "Original" }), vi.fn(), { onNodeDescriptionSave: onDescriptionSave });
+    const { unmount } = render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    const descriptionInput = screen.getByLabelText("Description for note-a");
+    fireEvent.change(descriptionInput, { target: { value: "Updated description" } });
+    unmount();
+
+    expect(onDescriptionSave).toHaveBeenCalledWith("note-a", "Updated description");
+  });
+
+  it("does not fire unmount commits for nodes without drafts", () => {
+    const onTitleSave = vi.fn().mockResolvedValue(undefined);
+    const onDescriptionSave = vi.fn().mockResolvedValue(undefined);
+    const controller = makeController(makeNode("note-a", "note", { isExpanded: true }), vi.fn(), { onNodeTitleSave: onTitleSave, onNodeDescriptionSave: onDescriptionSave });
+    const { unmount } = render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    unmount();
+
+    expect(onTitleSave).not.toHaveBeenCalled();
+    expect(onDescriptionSave).not.toHaveBeenCalled();
   });
 });
