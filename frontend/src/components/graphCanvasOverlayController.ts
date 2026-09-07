@@ -96,6 +96,7 @@ export type GraphCanvasOverlayActions = {
   setNodeColor: (nodeId: string, colorId: string | null) => void;
   /** Deletes the canvas node after confirmation. */
   deleteNode: (nodeId: string) => void;
+  exportNodePdf: (nodeId: string) => void;
   createGraphDocument: (type: GraphCreateType) => void;
 };
 

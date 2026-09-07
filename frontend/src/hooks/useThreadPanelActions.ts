@@ -39,6 +39,7 @@ type UseThreadPanelActionsArgs = {
   resetThreadPanelWidth: (panelKey: string) => void;
   registerThreadPanelEditor: (documentId: string, getMarkdown: () => string) => void;
   unregisterThreadPanelEditor: (documentId: string) => void;
+  exportSelectedDocumentPdf: () => void;
 };
 
 export function useThreadPanelActions({
@@ -65,6 +66,7 @@ export function useThreadPanelActions({
   resetThreadPanelWidth,
   registerThreadPanelEditor,
   unregisterThreadPanelEditor,
+  exportSelectedDocumentPdf,
 }: UseThreadPanelActionsArgs): ThreadPanelStackProps["actions"] {
   const actionRefs = useLatestRef<UseThreadPanelActionsArgs>({
     activateThreadDocument,
@@ -90,6 +92,7 @@ export function useThreadPanelActions({
     resetThreadPanelWidth,
     registerThreadPanelEditor,
     unregisterThreadPanelEditor,
+    exportSelectedDocumentPdf,
   });
 
   const handleThreadPanelActivate = useCallback((documentId: string, graphPath: string) => {
@@ -185,6 +188,10 @@ export function useThreadPanelActions({
     actionRefs.current.unregisterThreadPanelEditor(documentId);
   }, []);
 
+  const handleThreadPanelExportPdf = useCallback(() => {
+    actionRefs.current.exportSelectedDocumentPdf();
+  }, []);
+
   return useMemo(() => ({
     activateThreadDocument: handleThreadPanelActivate,
     toggleThreadExpanded: handleThreadExpandedToggle,
@@ -209,6 +216,7 @@ export function useThreadPanelActions({
     resetThreadPanelWidth: handleResetThreadPanelWidth,
     registerThreadPanelEditor: handleRegisterThreadPanelEditor,
     unregisterThreadPanelEditor: handleUnregisterThreadPanelEditor,
+    exportPdf: handleThreadPanelExportPdf,
   }), [
     handleRightRailMinimize,
     handleThreadAddOutgoingLink,
@@ -233,5 +241,6 @@ export function useThreadPanelActions({
     handleRegisterThreadPanelEditor,
     handleThreadUpdateLinkDetail,
     handleUnregisterThreadPanelEditor,
+    handleThreadPanelExportPdf,
   ]);
 }

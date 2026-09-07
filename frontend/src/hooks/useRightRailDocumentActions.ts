@@ -28,6 +28,7 @@ type UseRightRailDocumentActionsArgs = {
     kind: "pdf" | "text",
   ) => Promise<void> | void;
   setEditorScrollTarget: (target: string | null) => void;
+  exportSelectedDocumentPdf: () => void;
   handleGraphCanvasFilesDrop: (files: FileList | File[]) => Promise<void> | void;
   handleInspectDocument: (documentId: string, graphPath: string) => void;
   selectedDocumentRef: MutableRefObject<DocumentResponse | null>;
@@ -42,6 +43,7 @@ export function useRightRailDocumentActions({
   handleDateOpen,
   openAssetInThreadFromSource,
   setEditorScrollTarget,
+  exportSelectedDocumentPdf,
   handleGraphCanvasFilesDrop,
   handleInspectDocument,
   selectedDocumentRef,
@@ -55,6 +57,7 @@ export function useRightRailDocumentActions({
     handleDateOpen,
     openAssetInThreadFromSource,
     setEditorScrollTarget,
+  exportSelectedDocumentPdf,
     handleGraphCanvasFilesDrop,
     handleInspectDocument,
   });
@@ -69,6 +72,10 @@ export function useRightRailDocumentActions({
 
   const handleRightRailDocumentClose = useCallback(() => {
     void actionRefs.current.handleCloseContextPanel();
+  }, []);
+
+  const handleRightRailDocumentExportPdf = useCallback(() => {
+    actionRefs.current.exportSelectedDocumentPdf();
   }, []);
 
   const handleRightRailDocumentFormFieldChange = useCallback((field: keyof DocumentFormState, value: string) => {
@@ -112,11 +119,13 @@ export function useRightRailDocumentActions({
     openDate: handleRightRailDocumentDateOpen,
     openThreadAsset: handleRightRailDocumentAssetOpen,
     clearEditorScrollTarget: handleRightRailDocumentClearEditorScrollTarget,
+    exportPdf: handleRightRailDocumentExportPdf,
     handleFilesDrop: handleRightRailDocumentFilesDrop,
     inspectDocument: handleRightRailDocumentInspect,
   }), [
     handleRightRailDocumentAssetOpen,
     handleRightRailDocumentClearEditorScrollTarget,
+    handleRightRailDocumentExportPdf,
     handleRightRailDocumentClose,
     handleRightRailDocumentDateOpen,
     handleRightRailDocumentFilesDrop,

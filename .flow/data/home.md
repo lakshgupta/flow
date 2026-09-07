@@ -22,6 +22,7 @@ title: Home
 
 ## Shipped
 
+- 2026-09-06 — PDF export is reachable from every designed entry point: node right-click context menu, editor header printer button, content-tree menus, and canvas multi-select toolbar (completes the v1 scope of design/20260822-006-FEAT-pdf-export; see development/20260906-002-FIX-pdf-export-entrypoints).
 - 2026-09-06 — Settings Workspaces panel supports multi-select with bulk de-register via an Action menu; the edge-violations panel closes by toggling its sidebar icon instead of a header close button; command-type node creation is guarded with a planned-for-future-release notice.
 - 2026-09-06 — Node edits made in the UI persist to backend files on every teardown path: node close, expand toggles, tab switches, canvas overlay unmount, graph rename/delete, and GUI stop (see development/20260906-001-FIX-ui-node-save-sync).
 - 2026-08-24 — Table of contents entries render plain text (no raw markup) and indent by relative nesting depth (7a3f00a).

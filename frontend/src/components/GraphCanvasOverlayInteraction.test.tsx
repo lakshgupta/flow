@@ -63,6 +63,7 @@ function makeActions(): GraphCanvasOverlayActions {
     closeNodeContextMenu: noop,
     setNodeColor: noop,
     deleteNode: noop,
+    exportNodePdf: noop,
     createGraphDocument: noop,
   };
 }
@@ -86,6 +87,8 @@ function makeController(overrides?: {
   canvasContextMenu?: { x: number; y: number } | null;
   violations?: EdgeTypeViolation[];
   fixAllEdgeViolations?: GraphCanvasOverlayActions["fixAllEdgeViolations"];
+  nodeContextMenu?: { x: number; y: number; nodeId: string } | null;
+  exportNodePdf?: GraphCanvasOverlayActions["exportNodePdf"];
 }): GraphCanvasOverlayController {
   const actions = makeActions();
   return {
@@ -104,13 +107,13 @@ function makeController(overrides?: {
       shiftSelectedNodes: [],
       connectingTarget: null,
       canvasContextMenu: overrides?.canvasContextMenu !== undefined ? overrides.canvasContextMenu : { x: 10, y: 20 },
-      nodeContextMenu: null,
+      nodeContextMenu: overrides?.nodeContextMenu !== undefined ? overrides.nodeContextMenu : null,
       connectingFrom: null,
       connectingPointerPos: null,
       connectingStartPos: null,
     },
-    actions: overrides?.fixAllEdgeViolations
-      ? { ...actions, fixAllEdgeViolations: overrides.fixAllEdgeViolations }
+    actions: overrides?.fixAllEdgeViolations || overrides?.exportNodePdf
+      ? { ...actions, fixAllEdgeViolations: overrides?.fixAllEdgeViolations ?? actions.fixAllEdgeViolations, exportNodePdf: overrides?.exportNodePdf ?? actions.exportNodePdf }
       : actions,
   };
 }
@@ -148,5 +151,20 @@ describe("GraphCanvasOverlayInteraction fix-all context menu entry", () => {
     render(<GraphCanvasOverlayInteraction controller={controller} />);
 
     expect(screen.queryByRole("button", { name: /fix all violations/i })).toBeNull();
+  });
+});
+
+describe("GraphCanvasOverlayInteraction node context menu PDF export", () => {
+  it("exports the node as PDF when the entry is clicked", () => {
+    const exportNodePdf = vi.fn();
+    const controller = makeController({
+      nodeContextMenu: { x: 30, y: 40, nodeId: "task-a" },
+      exportNodePdf,
+    });
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Export as PDF" }));
+
+    expect(exportNodePdf).toHaveBeenCalledWith("task-a");
   });
 });

@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type RefObject } from "react";
-import { Maximize2, Minimize2, Trash2, X } from "lucide-react";
+import { Maximize2, Minimize2, Printer, Trash2, X } from "lucide-react";
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -18,6 +18,7 @@ export type DocumentLinkDetail = {
 export type DocumentEditorPaneActions = {
 	toggleMaximize: () => void;
 	openDeleteDialog: () => void;
+	exportPdf: () => void;
 	closeDocument: () => void;
 	updateFormField: (field: keyof DocumentFormState, value: string) => void;
 	openInlineReference: (documentId: string, graphPath: string) => void;
@@ -109,9 +110,22 @@ function DocumentEditorPaneComponent({
 						{isMaximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
 					</Button>
 					{selectedDocument !== null && (
-						<Button onClick={actions.openDeleteDialog} disabled={deletingDocument} type="button" variant="ghost" size="sm">
-							<Trash2 size={16} />
-						</Button>
+						<>
+							<Button
+								onClick={actions.exportPdf}
+								disabled={deletingDocument}
+								type="button"
+								variant="ghost"
+								size="sm"
+								aria-label="Export as PDF"
+								title="Export as PDF"
+							>
+								<Printer size={16} />
+							</Button>
+							<Button onClick={actions.openDeleteDialog} disabled={deletingDocument} type="button" variant="ghost" size="sm">
+								<Trash2 size={16} />
+							</Button>
+						</>
 					)}
 					<Button
 						onClick={actions.closeDocument}

@@ -41,6 +41,7 @@ function makeActions(): DocumentEditorPaneActions {
   return {
     toggleMaximize: vi.fn(),
     openDeleteDialog: vi.fn(),
+    exportPdf: vi.fn(),
     closeDocument: vi.fn(),
     updateFormField: vi.fn(),
     openInlineReference: vi.fn(),
@@ -124,5 +125,52 @@ describe("DocumentEditorPane task status select", () => {
     const select = screen.getByLabelText("Task status");
     fireEvent.change(select, { target: { value: "Done" } });
     expect(actions.updateFormField).toHaveBeenCalledWith("status", "Done");
+  });
+
+  it("exports the document as PDF from the header export button", () => {
+    const actions = makeActions();
+    render(
+      <DocumentEditorPane
+        selectedDocument={makeDocument()}
+        formState={makeFormState("Ready")}
+        panelError=""
+        mutationError=""
+        mutationSuccess=""
+        savingDocument={false}
+        deletingDocument={false}
+        isMaximized={false}
+        outgoingLinks={[]}
+        incomingLinks={[]}
+        rightRailDocumentEditorRef={{ current: null }}
+        editorScrollTarget={null}
+        actions={actions}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Export as PDF" }));
+    expect(actions.exportPdf).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the export button when no document is selected", () => {
+    const actions = makeActions();
+    render(
+      <DocumentEditorPane
+        selectedDocument={null}
+        formState={makeFormState("Ready")}
+        panelError=""
+        mutationError=""
+        mutationSuccess=""
+        savingDocument={false}
+        deletingDocument={false}
+        isMaximized={false}
+        outgoingLinks={[]}
+        incomingLinks={[]}
+        rightRailDocumentEditorRef={{ current: null }}
+        editorScrollTarget={null}
+        actions={actions}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Export as PDF" })).toBeNull();
   });
 });

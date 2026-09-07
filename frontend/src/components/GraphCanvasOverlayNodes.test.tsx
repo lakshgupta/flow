@@ -68,6 +68,7 @@ function makeController(
     closeNodeContextMenu: noop,
     setNodeColor: noop,
     deleteNode: noop,
+    exportNodePdf: noop,
     createGraphDocument: noop,
   };
   return {

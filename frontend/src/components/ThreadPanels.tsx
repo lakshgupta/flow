@@ -1,5 +1,5 @@
 import { memo, useMemo, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject, useCallback, useEffect, useRef } from "react";
-import { ChevronLeft, ChevronRight, Info, Maximize2, Minimize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, Maximize2, Minimize2, Printer, X } from "lucide-react";
 
 import type { DocumentPropertiesPanelProps } from "./DocumentPropertiesPanel";
 import { DocumentPropertiesPanel } from "./DocumentPropertiesPanel";
@@ -73,11 +73,14 @@ type ThreadPanelActions = {
   saveThreadDocument: (documentId: string) => void;
   /** Track whether a panel has a debounced save in flight (unload flush). */
   setThreadPanelSavePending: (documentId: string, pending: boolean) => void;
-  toggleCenterDocumentSidePanel: (mode: "properties") => void;  addOutgoingLink: (nodeId: string) => void;
+  toggleCenterDocumentSidePanel: (mode: "properties") => void;
+  addOutgoingLink: (nodeId: string) => void;
   removeOutgoingLink: (nodeId: string) => void;
   updateLinkDetail: (nodeId: string, field: "linkType" | "context", value: string) => void;
   beginThreadPanelResize: (event: ReactMouseEvent<HTMLDivElement>, panelKey: string) => void;
   resetThreadPanelWidth: (panelKey: string) => void;
+  /** Export the active document as PDF via the browser print dialog. */
+  exportPdf: () => void;
   registerThreadPanelEditor: (documentId: string, getMarkdown: () => string) => void;
   unregisterThreadPanelEditor: (documentId: string) => void;
 };
@@ -675,7 +678,20 @@ const ThreadPanelHeader = memo(function ThreadPanelHeader({
             </Button>
             {panelIsHome ? <>{savingHome && <span className="home-save-success">Saving…</span>}</> : (
               <>
-                {savingDocument && <span className="home-save-success">Saving…</span>}                {panelAsset === null && (
+                {savingDocument && <span className="home-save-success">Saving…</span>}
+                {panelAsset === null && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Export as PDF"
+                    title="Export as PDF"
+                    onClick={() => actions.exportPdf()}
+                  >
+                    <Printer size={16} />
+                  </Button>
+                )}
+                {panelAsset === null && (
                   <Button
                     type="button"
                     variant="ghost"

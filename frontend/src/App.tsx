@@ -87,6 +87,7 @@ import {
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "./lib/graphColors";
 import { useTheme } from "./lib/theme";
 import { todayString } from "./lib/dateEntries";
+import { printNodesAsPdf } from "./lib/exportPdf";
 import { toErrorMessage } from "./lib/utils";
 import type { EdgeTypes } from "@xyflow/react";
 import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasUtils";
@@ -3791,6 +3792,18 @@ function FlowApp() {
     });
   }
 
+  function handleExportNodePdf(nodeId: string): void {
+    void printNodesAsPdf([nodeId]);
+  }
+
+  function handleExportSelectedDocumentPdf(): void {
+    const current = selectedDocumentRef.current;
+    if (current === null) {
+      return;
+    }
+    void printNodesAsPdf([current.id]);
+  }
+
   async function handleSidebarMoveNode(file: GraphTreeFileData, sourceGraphPath: string, targetGraphPath: string): Promise<void> {
     if (sourceGraphPath === targetGraphPath) {
       return;
@@ -4755,6 +4768,7 @@ function FlowApp() {
     resetThreadPanelWidth,
     registerThreadPanelEditor,
     unregisterThreadPanelEditor,
+    exportSelectedDocumentPdf: handleExportSelectedDocumentPdf,
   });
 
   const rightRailDocumentActions = useRightRailDocumentActions({
@@ -4768,6 +4782,7 @@ function FlowApp() {
     setEditorScrollTarget,
     handleGraphCanvasFilesDrop,
     handleInspectDocument,
+    exportSelectedDocumentPdf: handleExportSelectedDocumentPdf,
     selectedDocumentRef,
   });
 
@@ -4842,6 +4857,7 @@ function FlowApp() {
     setNodeContextMenu,
     handleSetNodeColor,
     handleCanvasDeleteNode,
+    handleExportNodePdf,
     setShiftSelectedNodes,
     rfViewportRef,
   });

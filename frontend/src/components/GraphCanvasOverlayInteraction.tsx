@@ -1,4 +1,4 @@
-import { CheckSquare, FileText, Paintbrush, Terminal, Trash2, Wand2, X } from "lucide-react";
+import { CheckSquare, FileText, Paintbrush, Printer, Terminal, Trash2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS } from "../lib/graphColors";
@@ -39,7 +39,7 @@ export function GraphCanvasOverlayInteraction({
     relationshipTagCatalog,
     edgeViolations,
   } = controller.state;
-  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, setNodeColor, deleteNode } = controller.actions;
+  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, setNodeColor, deleteNode, exportNodePdf } = controller.actions;
   const [relationshipTagInput, setRelationshipTagInput] = useState<string>("");
 
   const toolbarEdgeViolations = edgeToolbar === null
@@ -146,6 +146,14 @@ export function GraphCanvasOverlayInteraction({
               {option.label}
             </button>
           ))}
+          <div className="canvas-context-menu-separator" />
+          <button
+            type="button"
+            className="flow-dropdown-item"
+            onClick={() => exportNodePdf(nodeContextMenu.nodeId)}
+          >
+            <Printer size={13} /> Export as PDF
+          </button>
           <div className="canvas-context-menu-separator" />
           <button
             type="button"
