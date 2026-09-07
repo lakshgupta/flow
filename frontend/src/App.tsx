@@ -3952,6 +3952,9 @@ function FlowApp() {
 
     setRenamePending(true);
     try {
+      // Graph renames remount the canvas and can swap the selected surface;
+      // persist live editor content while the editors are still mounted.
+      await flushAllPendingSaves();
       if (renameDialog.kind === "graph") {
         // In the desktop app, graph renames bypass the HTTP layer and call the
         // Wails binding directly.
@@ -5239,14 +5242,20 @@ function FlowApp() {
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
       documentAutoSaveTimerRef.current = undefined;
-      if (selectedDocumentRef.current !== null) {
-        promises.push(handleSaveDocument(selectedDocumentRef.current, formStateRef.current));
-      }
     }
     if (homeAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(homeAutoSaveTimerRef.current);
       homeAutoSaveTimerRef.current = undefined;
       promises.push(handleSaveHomeContent(homeFormStateRef.current));
+    }
+    // The active document is dirty whenever its form state differs from the
+    // last persisted document — including title/description/link edits that
+    // never touch the body. Without this check, teardown paths (close,
+    // expand, tab switch, move away) that rely on this flush would discard
+    // edits made after the last autosave fired.
+    const activeDoc = selectedDocumentRef.current;
+    if (activeDoc !== null && documentFormStateIsDirty(activeDoc, formStateRef.current)) {
+      promises.push(handleSaveDocument(activeDoc, formStateRef.current));
     }
     const pendingPanels = Array.from(pendingPanelSavesRef.current);
     // Also include any thread panels whose state.body differs from doc.body (dirty)
