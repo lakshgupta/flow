@@ -105,11 +105,11 @@ describe("RightRailViolationsPanel", () => {
     expect(onFixAll).toHaveBeenCalledTimes(1);
   });
 
-  it("calls onClose from the header close button", () => {
+  it("renders no close button; the panel closes by toggling the Edge violations icon", () => {
     const onClose = vi.fn();
     renderPanel({ violations: [violation()], onClose });
 
-    fireEvent.click(screen.getByRole("button", { name: "Close edge violations" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Close edge violations" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

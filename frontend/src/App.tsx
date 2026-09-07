@@ -3602,6 +3602,11 @@ function FlowApp() {
   }
 
   function handleCreateGraphDocument(type: GraphCreateType): void {
+    if (type === "command") {
+      clearMutationFeedback();
+      setMutationError("Command nodes are planned for a future release.");
+      return;
+    }
     if (selectedGraphPath === "") {
       return;
     }
@@ -3738,6 +3743,11 @@ function FlowApp() {
   }
 
   function handleSidebarCreateNode(graphPath: string, type: "note" | "task" | "command" = "note"): void {
+    if (type === "command") {
+      clearMutationFeedback();
+      setMutationError("Command nodes are planned for a future release.");
+      return;
+    }
     setCreateNodeDialog({ type, graphPath, origin: "sidebar" });
     setCreateNodeFileName("");
     setCreateNodeFileNameError("");
@@ -3865,6 +3875,12 @@ function FlowApp() {
 
   async function handleConfirmCreateNode(): Promise<void> {
     if (createNodeDialog === null) {
+      return;
+    }
+    if (createNodeDialog.type === "command") {
+      setCreateNodeDialog(null);
+      clearMutationFeedback();
+      setMutationError("Command nodes are planned for a future release.");
       return;
     }
     const trimmed = createNodeFileName.trim();
@@ -4906,6 +4922,7 @@ function FlowApp() {
   settingsDialogActionRefs.current.handleRebuildIndex = handleRebuildIndex;
   settingsDialogActionRefs.current.handleDownloadWorkspaceData = handleDownloadWorkspaceData;
   settingsDialogActionRefs.current.handleWorkspaceDeregister = handleWorkspaceDeregister;
+  settingsDialogActionRefs.current.handleWorkspaceBulkDeregister = handleWorkspaceBulkDeregister;
   settingsDialogActionRefs.current.handleAppearanceChange = handleAppearanceChange;
   settingsDialogActionRefs.current.handleStopGUI = handleStopGUI;
 
@@ -4929,6 +4946,10 @@ function FlowApp() {
     void settingsDialogActionRefs.current.handleWorkspaceDeregister(workspacePath);
   }, []);
 
+  const handleSettingsDialogDeregisterWorkspaces = useCallback((workspacePaths: string[]) => {
+    void settingsDialogActionRefs.current.handleWorkspaceBulkDeregister(workspacePaths);
+  }, []);
+
   const handleSettingsDialogAppearanceChange = useCallback((appearance: "light" | "dark" | "system") => {
     void settingsDialogActionRefs.current.handleAppearanceChange(appearance);
   }, []);
@@ -4943,12 +4964,14 @@ function FlowApp() {
     rebuildIndex: handleSettingsDialogRebuildIndex,
     downloadWorkspaceData: handleSettingsDialogDownloadWorkspaceData,
     deregisterWorkspace: handleSettingsDialogDeregisterWorkspace,
+    deregisterWorkspaces: handleSettingsDialogDeregisterWorkspaces,
     changeAppearance: handleSettingsDialogAppearanceChange,
     stopGUI: handleSettingsDialogStopGUI,
   }), [
     handleSettingsDialogAppearanceChange,
     handleSettingsDialogDownloadWorkspaceData,
     handleSettingsDialogDeregisterWorkspace,
+    handleSettingsDialogDeregisterWorkspaces,
     handleSettingsDialogOpenChange,
     handleSettingsDialogRebuildIndex,
     handleSettingsDialogStopGUI,

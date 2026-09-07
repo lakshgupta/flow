@@ -4179,8 +4179,11 @@ describe("App graph canvas flows", () => {
     expect(screen.queryByRole("button", { name: `De-register ${localPath}` })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Workspaces" }));
 
-    const deregisterButton = await screen.findByRole("button", { name: `De-register ${localPath}` });
-    await user.click(deregisterButton);
+    // New flow: select the workspace row, then De-register from the Action menu.
+    const rowCheckbox = await screen.findByLabelText(`Select ${localPath}`);
+    await user.click(rowCheckbox);
+    await user.click(screen.getByRole("button", { name: "Action" }));
+    await user.click(await screen.findByRole("menuitem", { name: /De-register/ }));
 
     await waitFor(() => {
       const deleteCall = fetchMock.mock.calls.find(([requestURL, requestInit]) => {

@@ -1,5 +1,5 @@
-import { FolderTree, Info, Keyboard, PaintbrushVertical, Trash2, TriangleAlert } from "lucide-react";
-import { memo } from "react";
+import { ChevronDown, FolderTree, Info, Keyboard, PaintbrushVertical, Trash2, TriangleAlert } from "lucide-react";
+import { memo, useEffect, useState } from "react";
 
 import {
   Breadcrumb,
@@ -27,6 +27,12 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from "./ui/sidebar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 import type { WorkspaceResponse } from "../types";
 
@@ -38,6 +44,7 @@ type SettingsDialogActions = {
   rebuildIndex: () => void;
   downloadWorkspaceData: () => void;
   deregisterWorkspace: (workspacePath: string) => void;
+  deregisterWorkspaces?: (workspacePaths: string[]) => void;
   changeAppearance: (appearance: "light" | "dark" | "system") => void;
   stopGUI: () => void;
 };
@@ -157,13 +164,146 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
 ];
 
 const SETTINGS_ITEMS = [
-  { value: "general" as const, label: "General", icon: Info },
-  { value: "workspaces" as const, label: "Workspaces", icon: FolderTree },
   { value: "about" as const, label: "About", icon: Info },
-  { value: "theme" as const, label: "Appearance", icon: PaintbrushVertical },
-  { value: "keyboard" as const, label: "Keyboard", icon: Keyboard },
   { value: "stop" as const, label: "Advanced", icon: TriangleAlert },
+  { value: "theme" as const, label: "Appearance", icon: PaintbrushVertical },
+  { value: "general" as const, label: "General", icon: Info },
+  { value: "keyboard" as const, label: "Keyboard", icon: Keyboard },
+  { value: "workspaces" as const, label: "Workspaces", icon: FolderTree },
 ];
+
+function WorkspacesSettingsPanel({
+  workspace,
+  trackedLocalWorkspaces,
+  switchingWorkspace,
+  actions,
+}: {
+  workspace: WorkspaceResponse;
+  trackedLocalWorkspaces: Array<{ scope: string; workspacePath: string }>;
+  switchingWorkspace: boolean;
+  actions: SettingsDialogActions;
+}) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSelected((prev) => {
+      const next = new Set<string>();
+      for (const path of prev) {
+        if (trackedLocalWorkspaces.some((entry) => entry.workspacePath === path)) {
+          next.add(path);
+        }
+      }
+      return next;
+    });
+  }, [trackedLocalWorkspaces]);
+
+  const allSelected = trackedLocalWorkspaces.length > 0 && selected.size === trackedLocalWorkspaces.length;
+  const hasSelection = selected.size > 0;
+
+  function toggle(path: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    if (allSelected) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(trackedLocalWorkspaces.map((entry) => entry.workspacePath)));
+    }
+  }
+
+  function handleBulkDeregister() {
+    if (!hasSelection || switchingWorkspace) {
+      return;
+    }
+    const paths = Array.from(selected);
+    if (actions.deregisterWorkspaces) {
+      actions.deregisterWorkspaces(paths);
+    } else {
+      for (const path of paths) {
+        actions.deregisterWorkspace(path);
+      }
+    }
+    setSelected(new Set());
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <Label>Registered local workspaces</Label>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5 shrink-0" aria-label="Action">
+              Action <ChevronDown size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              disabled={!hasSelection || switchingWorkspace}
+              onClick={handleBulkDeregister}
+              aria-label="De-register selected workspaces"
+            >
+              <Trash2 size={14} />
+              De-register
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {trackedLocalWorkspaces.length > 0 ? (
+        <div className="max-h-56 space-y-2 overflow-y-auto pr-1" aria-label="Registered local workspaces">
+          <label className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleAll}
+              disabled={switchingWorkspace}
+              aria-label="Select all workspaces"
+              className="h-4 w-4 rounded border-input"
+            />
+            Select all
+          </label>
+          {trackedLocalWorkspaces.map((entry) => {
+            const isActive = workspace.scope === "local" && workspace.workspacePath === entry.workspacePath;
+            const checked = selected.has(entry.workspacePath);
+            return (
+              <label
+                key={`local-workspace-${entry.workspacePath}`}
+                className="flex items-center gap-2 rounded-md border p-2 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggle(entry.workspacePath)}
+                  disabled={switchingWorkspace}
+                  aria-label={`Select ${entry.workspacePath}`}
+                  className="h-4 w-4 rounded border-input"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm" title={entry.workspacePath}>
+                    {entry.workspacePath}
+                  </div>
+                  {isActive ? <div className="text-xs text-muted-foreground">Currently active</div> : null}
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">No local workspaces are currently registered.</p>
+      )}
+    </div>
+  );
+}
 
 function SettingsDialogComponent({
   open,
@@ -290,43 +430,12 @@ function SettingsDialogComponent({
               )}
               {settingsTab === "workspaces" && (
                 workspace ? (
-                  <div className="flex flex-col gap-3 rounded-lg border p-4">
-                    <div className="flex flex-col gap-1">
-                      <Label>Registered local workspaces</Label>
-                      <p className="text-sm text-muted-foreground">
-                        De-register local workspaces from this global workspace list. This does not delete files.
-                      </p>
-                    </div>
-                    {trackedLocalWorkspaces.length > 0 ? (
-                      <div className="max-h-56 space-y-2 overflow-y-auto pr-1" aria-label="Registered local workspaces">
-                        {trackedLocalWorkspaces.map((entry) => {
-                          const isActive = workspace.scope === "local" && workspace.workspacePath === entry.workspacePath;
-                          return (
-                            <div key={`local-workspace-${entry.workspacePath}`} className="flex items-center justify-between gap-2 rounded-md border p-2">
-                              <div className="min-w-0">
-                                <div className="truncate text-sm" title={entry.workspacePath}>{entry.workspacePath}</div>
-                                {isActive ? <div className="text-xs text-muted-foreground">Currently active</div> : null}
-                              </div>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="gap-2"
-                                onClick={() => actions.deregisterWorkspace(entry.workspacePath)}
-                                disabled={switchingWorkspace}
-                                aria-label={`De-register ${entry.workspacePath}`}
-                              >
-                                <Trash2 size={14} />
-                                De-register
-                              </Button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">No local workspaces are currently registered.</p>
-                    )}
-                  </div>
+                  <WorkspacesSettingsPanel
+                    workspace={workspace}
+                    trackedLocalWorkspaces={trackedLocalWorkspaces}
+                    switchingWorkspace={switchingWorkspace}
+                    actions={actions}
+                  />
                 ) : (
                   <p className="text-sm text-muted-foreground">No workspace loaded.</p>
                 )
