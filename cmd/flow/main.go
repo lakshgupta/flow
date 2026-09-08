@@ -519,6 +519,7 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 
 	guiPort := flagSet.Int("gui-port", 0, "GUI server port")
 	workspacePath := flagSet.String("workspace", "", "global workspace path")
+	commandTimeout := flagSet.String("command-timeout", "", "command node execution timeout (duration, for example 10m or 1h)")
 	jiraHost := flagSet.String("jira-host", "", "Jira base URL (for example https://example.atlassian.net)")
 	var jiraProjects stringListFlag
 	flagSet.Var(&jiraProjects, "jira-project", "Jira project key to mirror (repeatable)")
@@ -532,10 +533,11 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 	}
 
 	configureJira := strings.TrimSpace(*jiraHost) != "" || len(jiraProjects) > 0
+	configureCommands := strings.TrimSpace(*commandTimeout) != ""
 
 	if !global {
-		if *guiPort == 0 && !configureJira {
-			return fmt.Errorf("flow configure requires --gui-port or Jira integration flags")
+		if *guiPort == 0 && !configureJira && !configureCommands {
+			return fmt.Errorf("flow configure requires --gui-port, --command-timeout, or Jira integration flags")
 		}
 
 		root, err := resolveRoot(false, env)
@@ -550,6 +552,9 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 
 		if *guiPort != 0 {
 			workspaceConfig.GUI.Port = *guiPort
+		}
+		if configureCommands {
+			workspaceConfig.Commands.Timeout = strings.TrimSpace(*commandTimeout)
 		}
 		if strings.TrimSpace(*jiraHost) != "" || len(jiraProjects) > 0 {
 			jiraCfg, _ := workspaceConfig.Integrations.JiraConfigForAlias(config.DefaultServiceAlias)
@@ -574,8 +579,8 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	if *workspacePath == "" && *guiPort == 0 {
-		return fmt.Errorf("flow -g configure requires --workspace, --gui-port, or both")
+	if *workspacePath == "" && *guiPort == 0 && !configureCommands {
+		return fmt.Errorf("flow -g configure requires --workspace, --gui-port, --command-timeout, or combinations")
 	}
 
 	if *workspacePath != "" {
@@ -589,7 +594,7 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		}
 	}
 
-	if *guiPort == 0 {
+	if *guiPort == 0 && !configureCommands {
 		fmt.Fprintf(env.stdout, "Configured global workspace locator at %s\n", locatorPath)
 		return nil
 	}
@@ -604,12 +609,21 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	workspaceConfig.GUI.Port = *guiPort
+	if *guiPort != 0 {
+		workspaceConfig.GUI.Port = *guiPort
+	}
+	if configureCommands {
+		workspaceConfig.Commands.Timeout = strings.TrimSpace(*commandTimeout)
+	}
 	if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(env.stdout, "Configured global workspace GUI port %d at %s\n", *guiPort, root.ConfigPath)
+	if *guiPort != 0 {
+		fmt.Fprintf(env.stdout, "Configured global workspace GUI port %d at %s\n", *guiPort, root.ConfigPath)
+	} else {
+		fmt.Fprintf(env.stdout, "Configured global workspace command timeout at %s\n", root.ConfigPath)
+	}
 	return nil
 }
 
@@ -2157,7 +2171,21 @@ func runRun(global bool, args []string, env commandEnv) error {
 		writeRunHelp(env.stdout)
 	}
 
-	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeRunHelp)
+	flagSet.Bool("list", false, "list the tasks defined by a Taskfile command node")
+
+	// The stdlib flag parser stops at the first positional argument, so
+	// extract --list manually to accept it in any position.
+	rest := make([]string, 0, len(args))
+	listRequested := false
+	for _, arg := range args {
+		if arg == "--list" {
+			listRequested = true
+			continue
+		}
+		rest = append(rest, arg)
+	}
+
+	helpShown, err := parseFlagSetWithHelp(flagSet, rest, env, writeRunHelp)
 	if err != nil {
 		return err
 	}
@@ -2165,8 +2193,8 @@ func runRun(global bool, args []string, env commandEnv) error {
 		return nil
 	}
 
-	if flagSet.NArg() != 1 {
-		return fmt.Errorf("flow run requires exactly one command id or short name")
+	if flagSet.NArg() < 1 || flagSet.NArg() > 2 {
+		return fmt.Errorf("flow run requires a command id or short name and an optional task name")
 	}
 
 	root, err := resolveRoot(global, env)
@@ -2174,7 +2202,25 @@ func runRun(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	commandExecution, err := execution.PrepareCommandExecution(root, flagSet.Arg(0), env.environ())
+	selector := flagSet.Arg(0)
+
+	document, err := execution.ResolveCommandDocument(root, selector)
+	if err != nil {
+		return err
+	}
+
+	if execution.HasTaskfileBody(document) {
+		return runTaskfileCommand(root, document, flagSet.Arg(1), listRequested, env)
+	}
+
+	if listRequested {
+		return fmt.Errorf("command %s (%s) runs a single shell step and has no task list", document.Metadata.Name, document.Metadata.ID)
+	}
+	if flagSet.NArg() > 1 {
+		return fmt.Errorf("command %s (%s) runs a single shell step; task names only apply to Taskfile command nodes", document.Metadata.Name, document.Metadata.ID)
+	}
+
+	commandExecution, err := execution.PrepareCommandExecution(root, selector, env.environ())
 	if err != nil {
 		return err
 	}
@@ -2186,6 +2232,63 @@ func runRun(global bool, args []string, env commandEnv) error {
 	fmt.Fprintf(env.stdout, "Completed command %s (%s)\n", commandExecution.Title, commandExecution.ID)
 
 	return nil
+}
+
+// runTaskfileCommand executes a Taskfile command node through the embedded
+// go-task engine: --list prints the task inventory, otherwise the named task
+// (or the default task) runs synchronously with live output.
+func runTaskfileCommand(root workspace.Root, document markdown.CommandDocument, taskName string, listTasks bool, env commandEnv) error {
+	registry := execution.NewRunRegistry()
+
+	if listTasks {
+		tasks, err := execution.ListTaskfileTasks(root, document)
+		if err != nil {
+			return err
+		}
+		if len(tasks) == 0 {
+			fmt.Fprintf(env.stdout, "Command %s (%s) defines no tasks\n", document.Metadata.Title, document.Metadata.ID)
+			return nil
+		}
+		for _, info := range tasks {
+			if info.Desc != "" {
+				fmt.Fprintf(env.stdout, "%-24s %s\n", info.Name, info.Desc)
+			} else {
+				fmt.Fprintf(env.stdout, "%s\n", info.Name)
+			}
+		}
+		return nil
+	}
+
+	if taskName == "" {
+		fmt.Fprintf(env.stdout, "Running command %s (%s)\n", document.Metadata.Title, document.Metadata.ID)
+	} else {
+		fmt.Fprintf(env.stdout, "Running command %s (%s) task %s\n", document.Metadata.Title, document.Metadata.ID, taskName)
+	}
+
+	started, err := registry.RunTaskfileTask(root, document, taskName, execution.TaskRunOptions{
+		LiveOutput: env.stdout,
+	})
+	if err != nil {
+		return fmt.Errorf("run command %s (%s): %w", document.Metadata.Title, document.Metadata.ID, err)
+	}
+
+	run, ok := registry.WaitForTaskRun(started.ID, 0)
+	if !ok {
+		return fmt.Errorf("run command %s (%s): run %s vanished from the registry", document.Metadata.Title, document.Metadata.ID, started.ID)
+	}
+
+	switch run.Status {
+	case execution.TaskRunStatusSuccess:
+		fmt.Fprintf(env.stdout, "Completed command %s (%s)\n", document.Metadata.Title, document.Metadata.ID)
+		return nil
+	case execution.TaskRunStatusTimeout:
+		return fmt.Errorf("run command %s (%s) task %s: %s", document.Metadata.Title, document.Metadata.ID, run.TaskName, run.Error)
+	default:
+		if run.Error != "" {
+			return fmt.Errorf("run command %s (%s) task %s: %s", document.Metadata.Title, document.Metadata.ID, run.TaskName, run.Error)
+		}
+		return fmt.Errorf("run command %s (%s) task %s: exit code %d", document.Metadata.Title, document.Metadata.ID, run.TaskName, run.ExitCode)
+	}
 }
 
 func resolveRoot(global bool, env commandEnv) (workspace.Root, error) {

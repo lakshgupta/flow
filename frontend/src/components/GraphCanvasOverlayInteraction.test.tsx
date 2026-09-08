@@ -1,6 +1,6 @@
 import type { Node } from "@xyflow/react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GraphCanvasOverlayInteraction } from "./GraphCanvasOverlayInteraction";
 import type {
@@ -9,7 +9,7 @@ import type {
 } from "./graphCanvasOverlayController";
 import type { EdgeTypeViolation, GraphCanvasFlowNodeData } from "../types";
 
-function makeNode(id: string, x: number, y: number): Node<GraphCanvasFlowNodeData> {
+function makeNode(id: string, x: number, y: number, nodeType = "task"): Node<GraphCanvasFlowNodeData> {
   return {
     id,
     position: { x, y },
@@ -18,7 +18,7 @@ function makeNode(id: string, x: number, y: number): Node<GraphCanvasFlowNodeDat
     data: {
       label: null,
       id,
-      type: "task",
+      type: nodeType,
       shape: "card",
       title: id,
       description: "",
@@ -64,6 +64,7 @@ function makeActions(): GraphCanvasOverlayActions {
     setNodeColor: noop,
     deleteNode: noop,
     exportNodePdf: noop,
+    runCommandTask: noop,
     createGraphDocument: noop,
   };
 }
@@ -166,5 +167,65 @@ describe("GraphCanvasOverlayInteraction node context menu PDF export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export as PDF" }));
 
     expect(exportNodePdf).toHaveBeenCalledWith("task-a");
+  });
+});
+
+describe("GraphCanvasOverlayInteraction node context menu run section", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function makeCommandNode(id: string): Node<GraphCanvasFlowNodeData> {
+    const node = makeNode(id, 0, 0, "command");
+    return node;
+  }
+
+  it("renders the Run section with the command node's tasks", async () => {
+    const controller = makeController({
+      nodeContextMenu: { x: 30, y: 40, nodeId: "cmd-a" },
+    });
+    controller.state.graphCanvasNodes = [makeCommandNode("cmd-a")];
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ tasks: [{ name: "deploy", desc: "Ship it" }, { name: "default", desc: "" }] }),
+    })));
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    expect(await screen.findByRole("button", { name: "deploy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "default" })).toBeInTheDocument();
+    expect(screen.getByText("Run")).toBeInTheDocument();
+  });
+
+  it("fires runCommandTask with the node id and selected task name", async () => {
+    const runCommandTask = vi.fn();
+    const controller = makeController({
+      nodeContextMenu: { x: 30, y: 40, nodeId: "cmd-a" },
+    });
+    controller.state.graphCanvasNodes = [makeCommandNode("cmd-a")];
+    controller.actions.runCommandTask = runCommandTask;
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ tasks: [{ name: "deploy", desc: "Ship it" }] }),
+    })));
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "deploy" }));
+
+    expect(runCommandTask).toHaveBeenCalledWith("cmd-a", "deploy");
+  });
+
+  it("hides the Run section for non-command nodes", () => {
+    const controller = makeController({
+      nodeContextMenu: { x: 30, y: 40, nodeId: "task-a" },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("fetch must not be called for non-command nodes");
+    }));
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    expect(screen.queryByText("Run")).toBeNull();
+    expect(screen.queryByRole("button", { name: "deploy" })).toBeNull();
   });
 });

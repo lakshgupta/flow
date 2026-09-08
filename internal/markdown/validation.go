@@ -33,8 +33,8 @@ func ValidateCommandDocument(document CommandDocument) error {
 		return fmt.Errorf("command short name must not have leading or trailing whitespace")
 	}
 
-	if strings.TrimSpace(document.Metadata.Run) == "" {
-		return fmt.Errorf("command run must not be empty")
+	if strings.TrimSpace(document.Metadata.Run) == "" && strings.TrimSpace(document.Body) == "" {
+		return fmt.Errorf("command requires a run frontmatter field or a Taskfile body")
 	}
 
 	for key := range document.Metadata.Env {

@@ -16,6 +16,7 @@ const {
   defineTableExitKeymap,
   defineTableDeleteKeymap,
   defineDoubleClickWordSelection,
+  defineTabKeymap,
   defineImageIndentKeymap,
   defineSearchHighlight,
   defineCodeBlockView,
@@ -38,6 +39,7 @@ const {
   defineTableExitKeymap: vi.fn(() => 'table-exit-keymap-extension'),
   defineTableDeleteKeymap: vi.fn(() => 'table-delete-keymap-extension'),
   defineDoubleClickWordSelection: vi.fn(() => 'double-click-word-selection-extension'),
+  defineTabKeymap: vi.fn(() => 'tab-key-keymap-extension'),
   defineImageIndentKeymap: vi.fn(() => 'image-indent-keymap-extension'),
   defineSearchHighlight: vi.fn(() => 'search-highlight-extension'),
   defineCodeBlockView: vi.fn(() => 'code-block-view-extension'),
@@ -104,6 +106,10 @@ vi.mock('./double-click-word-selection', () => ({
   defineDoubleClickWordSelection,
 }))
 
+vi.mock('./tab-key-keymap', () => ({
+  defineTabKeymap,
+}))
+
 vi.mock('./image-indent-keymap', () => ({
   defineImageIndentKeymap,
 }))
@@ -151,6 +157,7 @@ describe('defineEditorExtension', () => {
       'code-block-exit-keymap-extension',
       'heading-exit-keymap-extension',
       'table-exit-keymap-extension',
+      'tab-key-keymap-extension',
       'double-click-word-selection-extension',
       'image-indent-keymap-extension',
       'horizontal-rule-extension',
@@ -170,6 +177,7 @@ describe('defineEditorExtension', () => {
       'code-block-exit-keymap-extension',
       'heading-exit-keymap-extension',
       'table-exit-keymap-extension',
+      'tab-key-keymap-extension',
       'double-click-word-selection-extension',
       'image-indent-keymap-extension',
       'horizontal-rule-extension',

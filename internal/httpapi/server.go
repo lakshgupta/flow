@@ -15,14 +15,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/lex/flow/internal/buildinfo"
 	"github.com/lex/flow/internal/config"
 	"github.com/lex/flow/internal/core"
+	"github.com/lex/flow/internal/execution"
 	"github.com/lex/flow/internal/graph"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
@@ -46,6 +49,35 @@ type Options struct {
 type workspaceChoiceResponse struct {
 	Scope         workspace.Scope `json:"scope"`
 	WorkspacePath string          `json:"workspacePath"`
+}
+
+// commandTasksResponse is the GET /api/commands/{id}/tasks payload.
+type commandTasksResponse struct {
+	Tasks []execution.TaskInfo `json:"tasks"`
+}
+
+// commandRunRequest is the POST /api/commands/{id}/run payload.
+type commandRunRequest struct {
+	Task string `json:"task"`
+}
+
+// commandRunStartResponse is the POST /api/commands/{id}/run response.
+type commandRunStartResponse struct {
+	RunID string `json:"runId"`
+}
+
+// commandRunStatusResponse is the GET /api/command-runs/{runId} payload.
+type commandRunStatusResponse struct {
+	RunID      string `json:"runId"`
+	CommandID  string `json:"commandId"`
+	TaskName   string `json:"taskName"`
+	Status     string `json:"status"`
+	ExitCode   int    `json:"exitCode"`
+	Error      string `json:"error"`
+	Output     string `json:"output"`
+	StartedAt  string `json:"startedAt"`
+	FinishedAt string `json:"finishedAt"`
+	DurationMS int64  `json:"durationMs"`
 }
 
 type workspaceResponse struct {
@@ -408,6 +440,12 @@ func NewMux(options Options) (http.Handler, error) {
 type apiHandler struct {
 	options Options
 	root    atomic.Value
+
+	// commandRuns tracks command-node task executions for the lifetime of
+	// this GUI server. Lazily created on the first run request.
+	runRegistryMu      sync.Mutex
+	runRegistry        *execution.RunRegistry
+	commandPersistMu   sync.Mutex
 }
 
 func (handler *apiHandler) resolvedRoot() workspace.Root {
@@ -483,6 +521,14 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleUpdateDocument(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/documents/") && request.Method == http.MethodDelete:
 		handler.handleDeleteDocument(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/commands/") && strings.HasSuffix(request.URL.Path, "/tasks") && request.Method == http.MethodGet:
+		handler.handleCommandTasks(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/commands/") && strings.HasSuffix(request.URL.Path, "/run") && request.Method == http.MethodPost:
+		handler.handleCommandRun(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/command-runs/") && strings.HasSuffix(request.URL.Path, "/stream") && request.Method == http.MethodGet:
+		handler.handleCommandRunStream(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/command-runs/") && request.Method == http.MethodGet:
+		handler.handleCommandRunStatus(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/documents/") && request.Method == http.MethodGet:
 		handler.handleDocument(writer, request)
 	default:
@@ -1464,6 +1510,279 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 	}
 
 	writeJSON(writer, http.StatusOK, graphLayoutResponse{Graph: selectedGraph, Positions: responsePositions, Viewport: responseViewport})
+}
+
+// commandRunRegistry lazily creates the run registry for this server.
+func (handler *apiHandler) commandRunRegistry() *execution.RunRegistry {
+	handler.runRegistryMu.Lock()
+	defer handler.runRegistryMu.Unlock()
+	if handler.runRegistry == nil {
+		handler.runRegistry = execution.NewRunRegistry()
+	}
+	return handler.runRegistry
+}
+
+// resolveCommandForAPI maps a command selector to its parsed document with
+// transport-appropriate error codes (404 unknown, 422 workspace invalid).
+func (handler *apiHandler) resolveCommandForAPI(writer http.ResponseWriter, selector string) (markdown.CommandDocument, bool) {
+	document, err := execution.ResolveCommandDocument(handler.resolvedRoot(), selector)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeError(writer, http.StatusNotFound, err.Error())
+		} else {
+			writeError(writer, http.StatusUnprocessableEntity, err.Error())
+		}
+		return markdown.CommandDocument{}, false
+	}
+	return document, true
+}
+
+// handleCommandTasks serves GET /api/commands/{id}/tasks: the runnable task
+// inventory of a Taskfile command node.
+func (handler *apiHandler) handleCommandTasks(writer http.ResponseWriter, request *http.Request) {
+	selector := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/commands/"), "/tasks")
+	if strings.TrimSpace(selector) == "" {
+		writeError(writer, http.StatusBadRequest, "command id must not be empty")
+		return
+	}
+
+	document, ok := handler.resolveCommandForAPI(writer, selector)
+	if !ok {
+		return
+	}
+
+	tasks, err := execution.ListTaskfileTasks(handler.resolvedRoot(), document)
+	if err != nil {
+		writeError(writer, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	writeJSON(writer, http.StatusOK, commandTasksResponse{Tasks: tasks})
+}
+
+// handleCommandRun serves POST /api/commands/{id}/run: validates the task
+// name, starts the run in the background, and returns the run id.
+func (handler *apiHandler) handleCommandRun(writer http.ResponseWriter, request *http.Request) {
+	selector := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/commands/"), "/run")
+	if strings.TrimSpace(selector) == "" {
+		writeError(writer, http.StatusBadRequest, "command id must not be empty")
+		return
+	}
+
+	var payload commandRunRequest
+	if err := decodeJSONRequest(request, &payload); err != nil {
+		writeError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	document, ok := handler.resolveCommandForAPI(writer, selector)
+	if !ok {
+		return
+	}
+
+	tasks, err := execution.ListTaskfileTasks(handler.resolvedRoot(), document)
+	if err != nil {
+		writeError(writer, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	available := make([]string, 0, len(tasks))
+	hasDefault := false
+	for _, info := range tasks {
+		available = append(available, info.Name)
+		if info.Name == "default" {
+			hasDefault = true
+		}
+	}
+	sort.Strings(available)
+
+	taskName := strings.TrimSpace(payload.Task)
+	if taskName == "" && !hasDefault {
+		writeError(writer, http.StatusBadRequest, fmt.Sprintf("command node has no default task; available tasks: %s", strings.Join(available, ", ")))
+		return
+	}
+	if taskName != "" && !slices.Contains(available, taskName) {
+		writeError(writer, http.StatusBadRequest, fmt.Sprintf("task %q not found in command node; available tasks: %s", taskName, strings.Join(available, ", ")))
+		return
+	}
+
+	run, err := handler.commandRunRegistry().RunTaskfileTask(handler.resolvedRoot(), document, taskName, execution.TaskRunOptions{
+		OnComplete: handler.persistCommandOutput(selector),
+	})
+	if err != nil {
+		writeError(writer, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	writeJSON(writer, http.StatusAccepted, commandRunStartResponse{RunID: run.ID})
+}// persistCommandOutput returns the OnComplete hook that appends the latest
+// run output to the node body's reserved Output section through the normal
+// Markdown-first mutation path. Only the most recently finished run of the
+// command node may write (concurrent runs finish in unpredictable order).
+// Failures are best-effort: the run result is unaffected (accepted design
+// limitation).
+func (handler *apiHandler) persistCommandOutput(selector string) func(execution.TaskRun) {
+	registry := handler.commandRunRegistry()
+	return func(run execution.TaskRun) {
+		handler.commandPersistMu.Lock()
+		defer handler.commandPersistMu.Unlock()
+
+		if latest, ok := registry.LatestTerminalRunForCommand(run.CommandID); !ok || latest.ID != run.ID {
+			return
+		}
+
+		root := handler.resolvedRoot()
+		document, err := execution.ResolveCommandDocument(root, selector)
+		if err != nil {
+			return
+		}
+
+		updatedBody := execution.WriteOutputSection(document.Body, run.Output)
+		if updatedBody == document.Body {
+			return
+		}
+
+		_, _ = handler.updateDocument(document.Metadata.ID, core.UpdateDocumentPatch{Body: &updatedBody})
+	}
+}
+
+// commandRunSSEStatus is the SSE event payload for a run snapshot; the JSON
+// shape matches commandRunStatusResponse so clients share one decoder.
+type commandRunSSEStatus struct {
+	commandRunStatusResponse
+}
+
+// handleCommandRunStream serves GET /api/command-runs/{runId}/stream: a
+// Server-Sent Events stream of run snapshots. The first event is sent
+// immediately (so subscribers see the current state without waiting for a
+// change); further events are pushed whenever the registry signals a change
+// for this run (output chunks, status transitions), coalescing bursts into
+// one snapshot per drain. The stream ends after the first terminal snapshot.
+// The polling endpoint remains as a fallback for environments without SSE.
+func (handler *apiHandler) handleCommandRunStream(writer http.ResponseWriter, request *http.Request) {
+	runID := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/command-runs/"), "/stream")
+	if strings.TrimSpace(runID) == "" {
+		writeError(writer, http.StatusBadRequest, "run id must not be empty")
+		return
+	}
+
+	registry := handler.commandRunRegistry()
+	if _, ok := registry.Snapshot(runID); !ok {
+		writeError(writer, http.StatusNotFound, fmt.Sprintf("run %q not found", runID))
+		return
+	}
+
+	flusher, ok := writer.(http.Flusher)
+	if !ok {
+		writeError(writer, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	notify := registry.Subscribe()
+	defer registry.Unsubscribe(notify)
+
+	writer.Header().Set("Content-Type", "text/event-stream")
+	writer.Header().Set("Cache-Control", "no-cache")
+	writer.Header().Set("Connection", "keep-alive")
+	writer.Header().Set("X-Accel-Buffering", "no")
+	writer.WriteHeader(http.StatusOK)
+
+	writeSnapshot := func() (terminal bool) {
+		run, ok := registry.Snapshot(runID)
+		if !ok {
+			return true
+		}
+		payload, err := json.Marshal(commandRunSSEStatus{commandRunStatusResponse{
+			RunID:      run.ID,
+			CommandID:  run.CommandID,
+			TaskName:   run.TaskName,
+			Status:     string(run.Status),
+			ExitCode:   run.ExitCode,
+			Error:      run.Error,
+			Output:     run.Output,
+			StartedAt:  run.StartedAt.UTC().Format(time.RFC3339Nano),
+			FinishedAt: formatOptionalTime(run.FinishedAt),
+			DurationMS: run.Duration.Milliseconds(),
+		}})
+		if err != nil {
+			return true
+		}
+		if _, err := fmt.Fprintf(writer, "event: run\ndata: %s\n\n", payload); err != nil {
+			return true
+		}
+		flusher.Flush()
+		return run.Status != execution.TaskRunStatusRunning
+	}
+
+	// First event immediately: the subscriber sees the current snapshot even
+	// if the run already finished before it connected.
+	if writeSnapshot() {
+		return
+	}
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-ticker.C:
+			// Comment line as keepalive: resets proxies' idle timers without
+			// emitting a client-visible event.
+			if _, err := fmt.Fprint(writer, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-notify:
+			// Drain coalesced signals into one snapshot per burst.
+			for drained := true; drained; {
+				select {
+				case <-notify:
+				default:
+					drained = false
+				}
+			}
+			if writeSnapshot() {
+				return
+			}
+		}
+	}
+}
+
+func formatOptionalTime(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339Nano)
+}
+
+// handleCommandRunStatus serves GET /api/command-runs/{runId}.
+func (handler *apiHandler) handleCommandRunStatus(writer http.ResponseWriter, request *http.Request) {
+	runID := strings.TrimPrefix(request.URL.Path, "/api/command-runs/")
+	if strings.TrimSpace(runID) == "" {
+		writeError(writer, http.StatusBadRequest, "run id must not be empty")
+		return
+	}
+
+	run, ok := handler.commandRunRegistry().Snapshot(runID)
+	if !ok {
+		writeError(writer, http.StatusNotFound, fmt.Sprintf("run %q not found", runID))
+		return
+	}
+
+	writeJSON(writer, http.StatusOK, commandRunStatusResponse{
+		RunID:      run.ID,
+		CommandID:  run.CommandID,
+		TaskName:   run.TaskName,
+		Status:     string(run.Status),
+		ExitCode:   run.ExitCode,
+		Error:      run.Error,
+		Output:     run.Output,
+		StartedAt:  run.StartedAt.UTC().Format(time.RFC3339Nano),
+		FinishedAt: formatOptionalTime(run.FinishedAt),
+		DurationMS: run.Duration.Milliseconds(),
+	})
 }
 
 func (handler *apiHandler) handleDocument(writer http.ResponseWriter, request *http.Request) {

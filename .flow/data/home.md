@@ -6,24 +6,11 @@ title: Home
 
 ## Backlog
 
-- New features
-- Fix
-- Tagging
-    - ability to add a tag using `#` trigger. typing `#` and typing without any space should show user options to select an already used tags or type in a new one fully. the tag could be added anywhere in the page.
-    - deleting a tag should delete it from the memory of the app in case it was the last of it's kind. for example, if there is no longer a tag name 'test' in any of the page then the `#` trigger should not show `test` as an option to select.
-- Search
-    - simplify the global search option. I would still like to be able to search with either or and condition with the title, tags, description or content. Is there a way to use a single search bar instead of multiple as used currently?//
-    - Is there a way to combine the graph local title search with the global search? currently there are 2 search bars visible when graph view is open which seems unintuitive.
-
-## Thinking
-
-- Command node
-    - finish implementing command type of nodes
+(empty — all 2026-09-07 backlog items shipped below)
 
 ## Shipped
 
-- 2026-09-06 — PDF export is reachable from every designed entry point: node right-click context menu, editor header printer button, content-tree menus, and canvas multi-select toolbar (completes the v1 scope of design/20260822-006-FEAT-pdf-export; see development/20260906-002-FIX-pdf-export-entrypoints).
-- 2026-09-06 — Settings Workspaces panel supports multi-select with bulk de-register via an Action menu; the edge-violations panel closes by toggling its sidebar icon instead of a header close button; command-type node creation is guarded with a planned-for-future-release notice.
-- 2026-09-06 — Node edits made in the UI persist to backend files on every teardown path: node close, expand toggles, tab switches, canvas overlay unmount, graph rename/delete, and GUI stop (see development/20260906-001-FIX-ui-node-save-sync).
-- 2026-08-24 — Table of contents entries render plain text (no raw markup) and indent by relative nesting depth (7a3f00a).
-- 2026-08-24 — Document properties list only directional incoming links; outbound children no longer appear as backlinks (61409db).
+- 2026-09-08 — Command-Taskfile feature validation completed: go/frontend suites and tsc all pass (one real bug found and fixed — the tasks panel parsed tasks only when an Output section existed, so fresh command nodes showed an empty task list; now parses fenced or raw YAML Taskfiles and merges the backend task list on mount), plus a manual smoke of `flow run` covering parallel deps, failure propagation, and legacy nodes (development/20260907-001-FEAT-command-taskfile-execution/feature-validation).
+- 2026-09-07 — Command nodes are fully usable end to end: a command node's body is a Taskfile (go-task engine embedded, no external binary), runnable from the CLI (`flow run <node> [task] [--list]`), the canvas context-menu Run section, the right-rail editor pane, and thread/expanded mode — each with a task list, play-icon execution, and a live Output pane whose final output persists under the reserved `## Output` heading (design/20260907-001-FEAT-command-taskfile-execution).
+- 2026-09-07 — Command run output streams over Server-Sent Events (`GET /api/command-runs/{runId}/stream`): snapshots are pushed on every output chunk and status transition instead of the GUI polling, with the polling endpoint kept as an automatic fallback (development/20260907-001-FEAT-command-taskfile-execution/sse-run-streaming).
+- 2026-09-07 — Backlog batch fixed (development/20260907-003-FIX-backlog-command-ui-and-flow-init): YAML edits in the command node persist losslessly even after a run wrote an Output section; Tab no longer wraps non-list blocks into lists (literal tab in code blocks, focus movement elsewhere); run output scrolls inside the right pane instead of widening it; the Working with Commands manual page now documents Taskfile bodies, CLI + GUI execution, and the workspace run timeout; the node type badge uses one style across the right pane, thread mode, and expanded mode; the canvas context menu clamps inside the canvas (no more bottom-edge clipping) with icons aligned on the same row as section titles; `flow init` AGENTS.md guides state that agents must never modify any other workspace; clicking a Favorites graph opens the canvas and reveals + focuses that graph in the Content tree.

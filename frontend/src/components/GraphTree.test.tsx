@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -332,5 +332,55 @@ describe("GraphTree", () => {
     expect(onOpenGraphViolations).toHaveBeenCalledWith("execution");
     // The badge is a sibling of the row button: clicking it must not also select the graph.
     expect(onSelectGraph).not.toHaveBeenCalled();
+  });
+
+  it("expands and scrolls to the graph requested via revealGraphPath", async () => {
+    let scrolledTo: string | null = null;
+    const scrollSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function scrollSpyMock(this: HTMLElement) {
+      scrolledTo = this.getAttribute("data-graph-path");
+    });
+    const onGraphRevealed = vi.fn();
+
+    render(
+      <SidebarProvider>
+        <GraphTree
+          graphTree={graphTree}
+          activeSurface={{ kind: "graph", graphPath: "release" }}
+          selectedDocumentId=""
+          onSelectHome={() => undefined}
+          onSelectGraph={() => undefined}
+          onOpenGraphViolations={() => undefined}
+          onOpenDocument={() => undefined}
+          onCreateGraph={() => undefined}
+          onCreateNode={() => undefined}
+          onRenameGraph={() => undefined}
+          onRenameNode={() => undefined}
+          onMoveNode={() => undefined}
+          onMoveGraph={() => undefined}
+          onDeleteNode={() => undefined}
+          onDeleteGraph={() => undefined}
+          onDownloadGraph={() => undefined}
+          onSetGraphColor={() => undefined}
+          onSetNodeColor={() => undefined}
+          onSetGraphCanvasDisabled={() => undefined}
+          onRebuildIndex={() => undefined}
+          revealGraphPath="execution"
+          onGraphRevealed={onGraphRevealed}
+        />
+      </SidebarProvider>,
+    );
+
+    // The requested graph is expanded without a manual Expand click.
+    const executionRow = screen.getByText("Execution").closest("li");
+    expect(executionRow).not.toBeNull();
+    await waitFor(() => {
+      expect(within(executionRow as HTMLElement).getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    });
+    // File rows render as siblings of the graph row li: expanded content is visible globally.
+    expect(screen.getByRole("button", { name: /overview\.md/i })).toBeInTheDocument();
+    // The row is scrolled into view and the reveal is reported exactly once.
+    await waitFor(() => expect(onGraphRevealed).toHaveBeenCalledTimes(1));
+    expect(scrolledTo).toBe("execution");
+    scrollSpy.mockRestore();
   });
 });

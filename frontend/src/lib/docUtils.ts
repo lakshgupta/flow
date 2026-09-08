@@ -41,6 +41,14 @@ export function formatDocumentType(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+export function isDocumentBodyChangeMeaningful(oldBody: string, newBody: string): boolean {
+  const oldNormalized = oldBody.trim();
+  const newNormalized = newBody.trim();
+  if (oldNormalized !== newNormalized) return true;
+  if (oldBody.length === newBody.length) return false;
+  return oldBody.endsWith("\n") !== newBody.endsWith("\n");
+}
+
 function pathSegments(path: string): string[] {
   return path.split("/").filter((segment) => segment !== "");
 }
@@ -83,6 +91,176 @@ export function headingDisplayText(value: string): string {
     .trim();
 }
 
+// commandBodyParts splits a command-node body at the reserved "## Output"
+// heading, mirroring the backend's SplitOutputSection: taskfile is the YAML
+// code block content; outputRaw keeps the raw text after the heading line.
+export function commandBodyParts(body: string): { taskfile: string; outputRaw: string; hasOutput: boolean } {
+  const lines = body.split("\n");
+  
+  // Find the YAML code block
+  let yamlStart = -1;
+  let yamlEnd = -1;
+  let inYamlBlock = false;
+  
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed === "```yaml" || trimmed === "```") {
+      if (!inYamlBlock) {
+        yamlStart = i + 1;
+        inYamlBlock = true;
+      } else {
+        yamlEnd = i;
+        break;
+      }
+    }
+  }
+  
+  // Find the ## Output heading
+  let outputIndex = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === "## Output") {
+      outputIndex = i;
+      break;
+    }
+  }
+  
+  const taskfile = yamlStart >= 0 && yamlEnd >= 0
+    ? lines.slice(yamlStart, yamlEnd).join("\n")
+    : "";
+  
+  if (outputIndex >= 0) {
+    return {
+      taskfile,
+      outputRaw: lines.slice(outputIndex + 1).join("\n"),
+      hasOutput: true,
+    };
+  }
+  
+  return { taskfile, outputRaw: "", hasOutput: false };
+}
+
+// commandTaskfileSection returns only the Taskfile YAML part of a command
+// node body: extracted from the YAML code block.
+export function commandTaskfileSection(body: string): string {
+  return commandBodyParts(body).taskfile;
+}
+
+// commandTaskfileSource resolves the Taskfile YAML source for a command-node
+// body, mirroring the backend's ExtractTaskfileYAML: prefer the fenced code
+// block inner content; otherwise treat the pre-Output body as raw YAML.
+export function commandTaskfileSource(body: string): string {
+  const { taskfile, hasOutput } = commandBodyParts(body);
+  if (taskfile.trim() !== "") {
+    return taskfile;
+  }
+  if (!hasOutput) {
+    return body;
+  }
+  const headingIndex = body.indexOf("## Output");
+  return headingIndex >= 0 ? body.slice(0, headingIndex) : body;
+}
+
+// commandTaskfileInSection returns the YAML code block section for editing.
+// This is what the rich editor should show for command nodes.
+export function commandTaskfileInSection(body: string): string {
+  const taskfile = commandTaskfileSection(body);
+  if (taskfile.trim() === "") {
+    return "```yaml\n\n```";
+  }
+  return "```yaml\n" + taskfile + "\n```";
+}
+
+// commandOutputSection returns the persisted run output from a command node
+// body: everything after the reserved "## Output" heading, or "" when the
+// body has no Output section yet. Mirrors the backend's reserved delimiter.
+export function commandOutputSection(body: string): string {
+  const { outputRaw, hasOutput } = commandBodyParts(body);
+  return hasOutput ? outputRaw.trim() : "";
+}
+
+// commandBodyWithTaskfile recomposes a command-node body from a new Taskfile
+// YAML draft and the previous body, preserving the persisted Output section
+// verbatim. The YAML is stored inside a fenced code block.
+export function commandBodyWithTaskfile(taskfile: string, previousBody: string): string {
+  const { outputRaw, hasOutput } = commandBodyParts(previousBody);
+  
+  // Build the YAML code block
+  const yamlBlock = "```yaml\n" + taskfile + "\n```";
+  
+  if (!hasOutput) {
+    return yamlBlock.trim();
+  }
+  
+  return `${yamlBlock}\n\n## Output\n${outputRaw}`;
+}
+
+// commandNodeStarterBody seeds new command nodes with a runnable Taskfile
+// inside a YAML code block so the YAML is part of the document content.
+export function commandNodeStarterBody(): string {
+  return [
+    "```yaml",
+    "version: '3'",
+    "",
+    "tasks:",
+    "  default:",
+    "    desc: Say hello",
+    "    cmds:",
+    "      - echo \"Hello from your first task. Edit this Taskfile.\"",
+    "```",
+    "",
+  ].join("\n");
+}
+
+// parseTaskfileYaml extracts task names and descriptions from a Taskfile YAML.
+// This is a lightweight parser for the Flow Taskfile format (not a full YAML parser).
+// It returns task entries with name and optional description.
+export function parseTaskfileYaml(yaml: string): Array<{ name: string; desc: string }> {
+  const tasks: Array<{ name: string; desc: string }> = [];
+  const lines = yaml.split("\n");
+  let inTasks = false;
+  let currentTaskName = "";
+  let currentTaskDesc = "";
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // Detect the tasks section
+    if (trimmed === "tasks:") {
+      inTasks = true;
+      continue;
+    }
+
+    if (!inTasks) continue;
+
+    // A task entry is indented with 2 spaces: "  taskname:"
+    const taskMatch = trimmed.match(/^([a-zA-Z0-9_-]+):$/);
+    if (taskMatch && line.startsWith("  ")) {
+      // Save the previous task if any
+      if (currentTaskName) {
+        tasks.push({ name: currentTaskName, desc: currentTaskDesc });
+      }
+      currentTaskName = taskMatch[1];
+      currentTaskDesc = "";
+      continue;
+    }
+
+    // Description is "    desc: ..."
+    const descMatch = trimmed.match(/^desc:\s*(.*)$/);
+    if (descMatch && line.startsWith("    ") && currentTaskName) {
+      currentTaskDesc = descMatch[1].trim();
+      continue;
+    }
+  }
+
+  // Don't forget the last task
+  if (currentTaskName) {
+    tasks.push({ name: currentTaskName, desc: currentTaskDesc });
+  }
+
+  return tasks;
+}
+
 export function createGraphDocumentPayload(type: GraphCreateType, graphPath: string, userFileName: string): CreateDocumentPayload {
   const baseName = fileNameFromPath(userFileName);
   const title = baseName
@@ -114,6 +292,7 @@ export function createGraphDocumentPayload(type: GraphCreateType, graphPath: str
       name: userFileName,
       env: {},
       run: `echo "Describe ${title.toLowerCase()}"`,
+      body: commandNodeStarterBody(),
     };
   }
 

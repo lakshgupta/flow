@@ -5,6 +5,7 @@ import type { RightRailSearchPanelProps, RightRailCalendarPanelProps, RightRailV
 import { RightRailSearchPanel, RightRailCalendarPanel, RightRailViolationsPanel } from "./RightRailPanels";
 import { DocumentEditorPane, type DocumentEditorPaneActions, type DocumentLinkDetail } from "./DocumentEditorPane";
 import { RichTextEditor } from "./editor/RichTextEditor";
+import { isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import type { HomeSurfaceActions } from "./HomeSurface";
 
 type RightSidebarPanelProps = {
@@ -37,6 +38,8 @@ type RightSidebarPanelProps = {
   rightRailDocumentActions: DocumentEditorPaneActions;
   // Search
   searchQuery: string;
+  /** Run id to adopt as the active run in the command tasks panel. */
+  commandRunId?: string;
   searchTagQuery: string;
   searchTitleQuery: string;
   searchDescriptionQuery: string;
@@ -93,6 +96,7 @@ function RightSidebarPanelComponent({
   editorScrollTarget,
   rightRailDocumentActions,
   searchQuery,
+  commandRunId = "",
   searchTagQuery,
   searchTitleQuery,
   searchDescriptionQuery,
@@ -140,7 +144,13 @@ function RightSidebarPanelComponent({
                   className="home-editor"
                   inlineReferences={homeInlineReferences}
                   ref={homeDocumentEditorRef}
-                  onChange={(value) => homeSurfaceActions.updateHomeFormField("body", value)}
+                  onChange={(value) => {
+							if (value !== homeFormState.body) {
+								homeSurfaceActions.updateHomeFormField("body", value);
+							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
+									homeSurfaceActions.updateHomeFormField("body", value);
+							}
+						}}
                   onReferenceOpen={homeSurfaceActions.openInlineReference}
                   onDateOpen={homeSurfaceActions.openDate}
                   onAssetOpenInThread={homeSurfaceActions.openThreadAsset}
@@ -170,6 +180,7 @@ function RightSidebarPanelComponent({
               rightRailDocumentEditorRef={rightRailDocumentEditorRef}
               editorScrollTarget={editorScrollTarget}
               actions={rightRailDocumentActions}
+              commandRunId={commandRunId}
             />
           )
         ) : rightPanelTab === "search" ? (

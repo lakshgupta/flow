@@ -58,6 +58,7 @@ function makeActions(): GraphCanvasOverlayActions {
     onNodeTitleSave: noop,
     onNodeStatusChange: noop,
     exportNodePdf: noop,
+    runCommandTask: noop,
     onNodeResizePreview: noop,
     onNodeResizeCommit: noop,
     onBringNodeToFront: noop,

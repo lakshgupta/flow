@@ -41,9 +41,10 @@ func writeInitHelp(w io.Writer) {
 }
 
 func writeConfigureHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow configure --gui-port <port> [--jira-host <url>] [--jira-project <key>]...")
-	fmt.Fprintln(w, "       flow -g configure --workspace <absolute-path> [--gui-port <port>] [--jira-host <url>] [--jira-project <key>]...")
+	fmt.Fprintln(w, "Usage: flow configure --gui-port <port> [--command-timeout <duration>] [--jira-host <url>] [--jira-project <key>]...")
+	fmt.Fprintln(w, "       flow -g configure --workspace <absolute-path> [--gui-port <port>] [--command-timeout <duration>] [--jira-host <url>] [--jira-project <key>]...")
 	fmt.Fprintln(w)
+	fmt.Fprintln(w, "--command-timeout bounds command-node task execution (Go duration, for example 10m or 1h; default 10m).")
 	fmt.Fprintln(w, "Jira credentials are read from the FLOW_JIRA_API_TOKEN environment variable at sync time; they are never stored in config.")
 }
 
@@ -207,7 +208,9 @@ func writeSearchHelp(w io.Writer) {
 }
 
 func writeRunHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow run <command-id-or-short-name>")
+	fmt.Fprintln(w, "Usage: flow run <command-id-or-short-name> [task] [--list]")
+	fmt.Fprintln(w, "Run a command node. Taskfile command nodes run the default task, a named task, or list tasks with --list.")
+	fmt.Fprintln(w, "Legacy command nodes (frontmatter run) execute their single shell step.")
 }
 
 func writeWorkspaceHelp(w io.Writer) {

@@ -2954,6 +2954,192 @@ pre {
   overflow-x: auto;
 }
 
+/* Command node: Taskfile YAML editing area. Plain monospace text area — the
+   YAML is written only here and stays exactly as typed. */
+.command-taskfile-textarea {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 220px;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink-strong);
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  tab-size: 2;
+  resize: vertical;
+  field-sizing: content;
+  overflow: auto;
+}
+
+.command-taskfile-textarea:focus {
+  outline: none;
+  border-color: rgba(167, 57, 43, 0.45);
+}
+
+.dark .command-taskfile-textarea {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Command node: task list rows — play button and task name share one baseline
+   via flex centering. */
+.command-tasks-section h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.command-task-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.command-task-refresh:hover {
+  border-color: rgba(167, 57, 43, 0.35);
+  color: var(--ink-strong);
+}
+
+.command-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.command-task-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.command-task-run {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--ink-strong);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.command-task-run:hover:not(:disabled) {
+  border-color: rgba(167, 57, 43, 0.35);
+  background: rgba(255, 255, 255, 0.95);
+}
+
+.command-task-run:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.command-task-name {
+  flex: 0 1 auto;
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-task-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+/* Command node: run status row and output pane. min-width: 0 lets the
+   wrapper shrink inside the grid-based .detail-section so long output lines
+   scroll horizontally inside .run-block instead of widening the pane. */
+.command-run-output {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.command-run-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.command-run-badge {
+  padding: 0.08rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+
+.command-run-badge-running {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.command-run-badge-success {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.3);
+}
+
+.command-run-badge-failed,
+.command-run-badge-timeout {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.3);
+}
+
+.command-run-task {
+  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.command-run-meta {
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+}
+
+.command-run-output .run-block {
+  min-height: 3.2rem;
+  max-height: 18rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre;
+}
+
 .markdown-body {
   padding: 1.25rem 1.5rem;
   border-radius: 1rem;
@@ -3834,6 +4020,15 @@ pre {
   background: color-mix(in srgb, #9fd6ff 52%, white 48%);
   border-color: color-mix(in srgb, #63b9f7 45%, white 55%);
   color: #1f4f73;
+}
+
+/* Node type badge is shared by the right-rail editor pane, thread panel
+   headers, and the expanded title row so all editor surfaces label document
+   types identically. */
+.dark .center-document-type-badge {
+  background: color-mix(in srgb, #63b9f7 26%, transparent);
+  border-color: color-mix(in srgb, #63b9f7 38%, transparent);
+  color: #9fd6ff;
 }
 
 .center-document-status-select {
@@ -7401,6 +7596,26 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
   height: 1px;
   margin: 0.25rem 0;
   background: var(--border);
+}
+
+/* Menu rows align icons and labels on one baseline: icons and swatches keep
+   a fixed box (never squashed by long labels), labels truncate with an
+   ellipsis instead of wrapping the row. */
+.canvas-context-menu .flow-dropdown-item svg,
+.canvas-context-menu .flow-dropdown-item .graph-color-swatch {
+  flex: 0 0 auto;
+}
+
+.canvas-context-menu .flow-dropdown-item {
+  min-width: 0;
+}
+
+.canvas-context-menu .flow-dropdown-item > :last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .graph-edge-toolbar {

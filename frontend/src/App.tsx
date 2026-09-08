@@ -46,7 +46,7 @@ import { Separator } from "./components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
-import { buildSearchRequestPath, requestJSON, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, uploadGraphFiles } from "./lib/api";
+import { buildSearchRequestPath, requestJSON, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
 import type { SearchFilters } from "./lib/api";
 import { getWailsCreate, getWailsCreateGraph, getWailsDelete, getWailsDeleteGraph, getWailsMerge, getWailsRenameGraph, getWailsUpdate, getWailsUpdateGraphCanvasDisabled, getWailsUpdateGraphColor, getWailsUpdateHome, type WailsUpdateDocumentPatch } from "./lib/imageUploader";
 import { useGraphCanvasSurfaceActions } from "./hooks/useGraphCanvasSurfaceActions";
@@ -629,6 +629,19 @@ function FlowApp() {
     current.scrollIntoView({ block: "center", behavior: "smooth" });
   }, []);
   const [sidebarView, setSidebarView] = useState<SidebarView>("content");
+  // Set when returning to the content tree from the TOC view: the tree expands
+  // and scrolls to this graph so the user does not have to hunt for it again.
+  const [treeRevealGraphPath, setTreeRevealGraphPath] = useState("");
+
+  // Back link from the sidebar TOC: return to the content tree scrolled to and
+  // expanded on the graph that owns the currently open document.
+  function handleBackToContentTree(): void {
+    setSidebarView("content");
+    const graphPath = selectedDocumentRef.current?.graph ?? "";
+    if (graphPath !== "") {
+      setTreeRevealGraphPath(graphPath);
+    }
+  }
   const [editorScrollTarget, setEditorScrollTarget] = useState<string | null>(null);
 
   const graphDirectoryColorsByPath = useMemo(() => {
@@ -3603,11 +3616,6 @@ function FlowApp() {
   }
 
   function handleCreateGraphDocument(type: GraphCreateType): void {
-    if (type === "command") {
-      clearMutationFeedback();
-      setMutationError("Command nodes are planned for a future release.");
-      return;
-    }
     if (selectedGraphPath === "") {
       return;
     }
@@ -3744,11 +3752,6 @@ function FlowApp() {
   }
 
   function handleSidebarCreateNode(graphPath: string, type: "note" | "task" | "command" = "note"): void {
-    if (type === "command") {
-      clearMutationFeedback();
-      setMutationError("Command nodes are planned for a future release.");
-      return;
-    }
     setCreateNodeDialog({ type, graphPath, origin: "sidebar" });
     setCreateNodeFileName("");
     setCreateNodeFileNameError("");
@@ -3803,6 +3806,53 @@ function FlowApp() {
     }
     void printNodesAsPdf([current.id]);
   }
+
+  const [activeCommandRunIds, setActiveCommandRunIds] = useState<Record<string, string>>({});
+
+  // Runs one task of a command node from the canvas context menu, opens the
+  // node in the right rail, and adopts the run in the tasks panel so its
+  // output streams live. The backend persists the output into the node's
+  // Output section when the run completes.
+  async function handleRunCommandTask(nodeId: string, taskName: string): Promise<void> {
+    clearMutationFeedback();
+    try {
+      const start = await startCommandRun(nodeId, taskName);
+      setActiveCommandRunIds((current) => ({ ...current, [nodeId]: start.runId }));
+      await openDocumentInRightRail(nodeId, documentGraphById.get(nodeId) || selectedGraphPath);
+    } catch (runError) {
+      setMutationError(toErrorMessage(runError));
+    }
+  }
+
+  // Re-fetches one open thread panel's document after a command run finishes so
+  // the panel shows the Output section the backend persisted. Panels keep their
+  // own draft state; a refresh only lands when the user has not typed unsaved
+  // edits into that panel (dirty drafts win over server content).
+  const refreshThreadDocument = useCallback(async (documentId: string): Promise<void> => {
+    const draft = threadFormStatesRef.current[documentId];
+    if (draft !== undefined && selectedDocumentRef.current?.id === documentId) {
+      const saved = selectedDocumentRef.current;
+      const draftChanged = draft.body !== saved.body || draft.title !== saved.title || draft.description !== saved.description;
+      if (draftChanged) {
+        return;
+      }
+    }
+    try {
+      const response = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(documentId)}`);
+      setThreadDocumentsById((current) => ({ ...current, [documentId]: response }));
+      setThreadFormStates((current) => {
+        if (current[documentId] === undefined) {
+          return current;
+        }
+        return { ...current, [documentId]: createDocumentFormState(response) };
+      });
+      if (selectedDocumentRef.current?.id === documentId) {
+        syncSelectedDocumentState(response);
+      }
+    } catch {
+      // Best-effort refresh; the run output is also visible in the live panel.
+    }
+  }, [syncSelectedDocumentState]);
 
   async function handleSidebarMoveNode(file: GraphTreeFileData, sourceGraphPath: string, targetGraphPath: string): Promise<void> {
     if (sourceGraphPath === targetGraphPath) {
@@ -3888,12 +3938,6 @@ function FlowApp() {
 
   async function handleConfirmCreateNode(): Promise<void> {
     if (createNodeDialog === null) {
-      return;
-    }
-    if (createNodeDialog.type === "command") {
-      setCreateNodeDialog(null);
-      clearMutationFeedback();
-      setMutationError("Command nodes are planned for a future release.");
       return;
     }
     const trimmed = createNodeFileName.trim();
@@ -4768,6 +4812,7 @@ function FlowApp() {
     resetThreadPanelWidth,
     registerThreadPanelEditor,
     unregisterThreadPanelEditor,
+    refreshThreadDocument,
     exportSelectedDocumentPdf: handleExportSelectedDocumentPdf,
   });
 
@@ -4858,6 +4903,7 @@ function FlowApp() {
     handleSetNodeColor,
     handleCanvasDeleteNode,
     handleExportNodePdf,
+    handleRunCommandTask,
     setShiftSelectedNodes,
     rfViewportRef,
   });
@@ -5448,10 +5494,12 @@ function FlowApp() {
             sidebarView={sidebarView}
             tocTitle={sidebarTOCTitle}
             tocItems={tocItems}
-            onBackToContent={() => setSidebarView("content")}
+            onBackToContent={handleBackToContentTree}
             onNavigateTOC={handleTOCNavigate}
             showTOCButton={activeSurface.kind === "home" || selectedDocumentId !== ""}
             onShowTOC={() => setSidebarView("toc")}
+            revealGraphPath={treeRevealGraphPath}
+            onGraphRevealed={() => setTreeRevealGraphPath("")}
           />
         }
 
@@ -5593,6 +5641,7 @@ function FlowApp() {
           rightRailDocumentEditorRef={rightRailDocumentEditorRef}
           editorScrollTarget={editorScrollTarget}
           rightRailDocumentActions={rightRailDocumentActions}
+          commandRunId={selectedDocument !== null ? activeCommandRunIds[selectedDocument.id] ?? "" : ""}
           searchQuery={searchQuery}
           searchTagQuery={searchTagQuery}
           searchTitleQuery={searchTitleQuery}

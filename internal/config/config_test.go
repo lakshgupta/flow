@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseValidWorkspaceConfig(t *testing.T) {
@@ -24,6 +25,82 @@ func TestParseValidWorkspaceConfig(t *testing.T) {
 
 	if workspace.GUI.PanelWidths.LeftRatio != 0.28 || workspace.GUI.PanelWidths.RightRatio != 0.22 {
 		t.Fatalf("workspace.GUI.PanelWidths = %#v, want 0.28/0.22", workspace.GUI.PanelWidths)
+	}
+}
+
+func TestCommandTimeoutDefaultsWhenUnset(t *testing.T) {
+	t.Parallel()
+
+	workspace, err := Parse([]byte("gui:\n  port: 4317\n"))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	if workspace.EffectiveCommandTimeout() != DefaultCommandTimeout {
+		t.Fatalf("EffectiveCommandTimeout() = %v, want %v", workspace.EffectiveCommandTimeout(), DefaultCommandTimeout)
+	}
+}
+
+func TestCommandTimeoutParsesConfiguredDuration(t *testing.T) {
+	t.Parallel()
+
+	workspace, err := Parse([]byte("gui:\n  port: 4317\ncommands:\n  timeout: 30m\n"))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	if workspace.EffectiveCommandTimeout() != 30*time.Minute {
+		t.Fatalf("EffectiveCommandTimeout() = %v, want 30m", workspace.EffectiveCommandTimeout())
+	}
+}
+
+func TestParseRejectsInvalidCommandTimeout(t *testing.T) {
+	t.Parallel()
+
+	_, err := Parse([]byte("gui:\n  port: 4317\ncommands:\n  timeout: forever\n"))
+	if err == nil {
+		t.Fatal("Parse() error = nil, want validation error")
+	}
+
+	if !strings.Contains(err.Error(), "commands.timeout") {
+		t.Fatalf("Parse() error = %v, want commands.timeout validation", err)
+	}
+}
+
+func TestParseRejectsNonPositiveCommandTimeout(t *testing.T) {
+	t.Parallel()
+
+	_, err := Parse([]byte("gui:\n  port: 4317\ncommands:\n  timeout: 0s\n"))
+	if err == nil {
+		t.Fatal("Parse() error = nil, want validation error")
+	}
+
+	if !strings.Contains(err.Error(), "greater than zero") {
+		t.Fatalf("Parse() error = %v, want positive-duration validation", err)
+	}
+}
+
+func TestWriteAndReadRoundTripPreservesCommandTimeout(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "flow.yaml")
+	workspace := DefaultWorkspace()
+	workspace.Commands.Timeout = "45m"
+
+	if err := Write(path, workspace); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+
+	readBack, err := Read(path)
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+
+	if readBack.Commands.Timeout != "45m" {
+		t.Fatalf("readBack.Commands.Timeout = %q, want 45m", readBack.Commands.Timeout)
+	}
+	if readBack.EffectiveCommandTimeout() != 45*time.Minute {
+		t.Fatalf("EffectiveCommandTimeout() = %v, want 45m", readBack.EffectiveCommandTimeout())
 	}
 }
 

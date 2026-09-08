@@ -96,6 +96,8 @@ export type GraphCanvasOverlayActions = {
   setNodeColor: (nodeId: string, colorId: string | null) => void;
   /** Deletes the canvas node after confirmation. */
   deleteNode: (nodeId: string) => void;
+  /** Runs one task of a command node through the backend taskfile engine. */
+  runCommandTask: (nodeId: string, taskName: string) => void;
   exportNodePdf: (nodeId: string) => void;
   createGraphDocument: (type: GraphCreateType) => void;
 };

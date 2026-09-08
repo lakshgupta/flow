@@ -3,9 +3,10 @@ import { Maximize2, Minimize2, Printer, Trash2, X } from "lucide-react";
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { CommandTasksPanel } from "./CommandTasksPanel";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 
-import { formatDocumentType } from "../lib/docUtils";
+import { commandBodyWithTaskfile, commandTaskfileSection, commandTaskfileInSection, formatDocumentType, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
@@ -45,6 +46,8 @@ export type DocumentEditorPaneProps = {
 	rightRailDocumentEditorRef: RefObject<RichTextEditorHandle | null>;
 	editorScrollTarget: string | null;
 	actions: DocumentEditorPaneActions;
+	/** Run id to adopt as the active run in the command tasks panel. */
+	commandRunId?: string;
 	searchQuery?: string;
 	searchIndex?: number;
 };
@@ -65,6 +68,7 @@ function DocumentEditorPaneComponent({
 	rightRailDocumentEditorRef,
 	editorScrollTarget,
 	actions,
+	commandRunId = "",
 	searchQuery = "",
 	searchIndex = 0,
 }: DocumentEditorPaneProps) {
@@ -78,7 +82,7 @@ function DocumentEditorPaneComponent({
 				<div className="center-document-toolbar-leading">
 					{selectedDocument !== null && (
 						<>
-							<Badge variant="outline">{formatDocumentType(selectedDocument.type)}</Badge>
+							<Badge variant="outline" className="center-document-type-badge">{formatDocumentType(selectedDocument.type)}</Badge>
 							{selectedDocument.type === "task" ? (
 								<select
 									className="center-document-status-select"
@@ -189,26 +193,64 @@ function DocumentEditorPaneComponent({
 								event.stopPropagation();
 							}}
 						>
-							<RichTextEditor
-								ariaLabel="Context document editor"
-								documentPath={selectedDocument.path}
-								inlineReferences={selectedDocument.inlineReferences}
-								onChange={(value) => actions.updateFormField("body", value)}
-								onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(documentId, graphPath)}
-								onDateOpen={actions.openDate}
-								onAssetOpenInThread={(assetHref, assetName, kind) => {
+							{selectedDocument.type === "command" ? (
+								<RichTextEditor
+									ariaLabel="Taskfile YAML editor"
+									documentPath={selectedDocument.path}
+									inlineReferences={selectedDocument.inlineReferences}
+									onChange={(value) => {
+									if (value !== formState.body) {
+										actions.updateFormField("body", value);
+									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
+										actions.updateFormField("body", value);
+									}
+									}}
+									onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(documentId, graphPath)}
+									onDateOpen={actions.openDate}
+									onAssetOpenInThread={(assetHref, assetName, kind) => {
 										actions.openThreadAsset(assetHref, assetName, kind);
-								}}
-								referenceLookupGraph={selectedDocument.graph}
-								ref={rightRailDocumentEditorRef}
-								onScrollCompleted={actions.clearEditorScrollTarget}
-								placeholder="Type / for headings, lists, quotes, links, and highlights"
-								scrollToHeadingSlug={editorScrollTarget}
-								value={formState.body}
-								searchQuery={searchQuery}
-								searchIndex={searchIndex}
-							/>
+									}}
+									referenceLookupGraph={selectedDocument.graph}
+									ref={rightRailDocumentEditorRef}
+									onScrollCompleted={actions.clearEditorScrollTarget}
+									placeholder="Edit the Taskfile YAML in the code block"
+									scrollToHeadingSlug={editorScrollTarget}
+									value={commandTaskfileInSection(formState.body)}
+									searchQuery={searchQuery}
+									searchIndex={searchIndex}
+								/>
+							) : (
+								<RichTextEditor
+									ariaLabel="Context document editor"
+									documentPath={selectedDocument.path}
+									inlineReferences={selectedDocument.inlineReferences}
+									onChange={(value) => {
+									if (value !== formState.body) {
+										actions.updateFormField("body", value);
+									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
+										actions.updateFormField("body", value);
+									}
+									}}
+									onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(documentId, graphPath)}
+									onDateOpen={actions.openDate}
+									onAssetOpenInThread={(assetHref, assetName, kind) => {
+										actions.openThreadAsset(assetHref, assetName, kind);
+									}}
+									referenceLookupGraph={selectedDocument.graph}
+									ref={rightRailDocumentEditorRef}
+									onScrollCompleted={actions.clearEditorScrollTarget}
+									placeholder="Type / for headings, lists, quotes, links, and highlights"
+									scrollToHeadingSlug={editorScrollTarget}
+									value={formState.body}
+									searchQuery={searchQuery}
+									searchIndex={searchIndex}
+								/>
+							)}
 						</div>
+
+						{selectedDocument.type === "command" && (
+							<CommandTasksPanel documentId={selectedDocument.id} body={formState.body} initialRunId={commandRunId} />
+						)}
 
 						{(selectedDocument.tags ?? []).length > 0 && (
 							<div className="chip-list">
@@ -260,12 +302,6 @@ function DocumentEditorPaneComponent({
 							</section>
 						)}
 
-						{selectedDocument.run && (
-							<section className="detail-section">
-								<h4>Run Command</h4>
-								<pre className="run-block">{selectedDocument.run}</pre>
-							</section>
-						)}
 					</div>
 
 				</div>

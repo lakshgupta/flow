@@ -3,6 +3,7 @@ import { memo, type RefObject } from "react";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 
 import type { HomeFormState, HomeResponse } from "../types";
+import { isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 
 export type HomeSurfaceActions = {
   updateHomeFormField: (field: keyof HomeFormState, value: string) => void;
@@ -61,7 +62,13 @@ function HomeSurfaceComponent({
             className="home-editor"
             inlineReferences={homeInlineReferences}
             ref={homeDocumentEditorRef}
-            onChange={(value) => actions.updateHomeFormField("body", value)}
+            onChange={(value) => {
+							if (value !== homeFormState.body) {
+								actions.updateHomeFormField("body", value);
+							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
+								actions.updateHomeFormField("body", value);
+							}
+						}}
             onReferenceOpen={actions.openInlineReference}
             onDateOpen={actions.openDate}
             onAssetOpenInThread={actions.openThreadAsset}

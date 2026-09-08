@@ -10,8 +10,6 @@ links:
     - node: manual/gui
 ---
 
-# Getting Started
-
 ## Install Flow
 
 Flow ships as a single binary for Linux, macOS (Intel and Apple Silicon), and Windows. Download the release archive for your platform and run the installer:
@@ -60,13 +58,9 @@ Everything under `data/content/` is canonical Markdown. The files in `config/` a
 ## Core concepts
 
 - **Graph** — A folder path under `.flow/data/content/`. Example: `manual/getting-started`.
-    
 - **Node** — A single Markdown document inside a graph. It can be a note, a task, or a command.
-    
 - **ID** — The unique address of a node, shaped like `<graph>/<file>` without the `.md` extension.
-    
 - **Edge** — A directed link from one node to another. You create edges to trace relationships between notes, tasks, and commands.
-    
 
 ## Quick first steps
 
@@ -77,7 +71,6 @@ Everything under `data/content/` is canonical Markdown. The files in `config/` a
     ```
     
     This starts a local web server and opens your browser.
-    
 2. Or open the desktop app:
     
     ```bash

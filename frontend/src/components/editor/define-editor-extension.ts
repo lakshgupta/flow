@@ -14,6 +14,7 @@ import { defineEditorCodeBlockHighlight } from './define-editor-highlight'
 import { defineHeadingExitKeymap } from './heading-exit-keymap'
 import { defineTableExitKeymap } from './table-exit-keymap'
 import { defineTableDeleteKeymap } from './table-delete-keymap'
+import { defineTabKeymap } from './tab-key-keymap'
 import { defineDoubleClickWordSelection } from './double-click-word-selection'
 import { defineImageIndentKeymap } from './image-indent-keymap'
 import { defineSearchHighlight } from './search-highlight'
@@ -56,6 +57,10 @@ export function defineEditorExtension(
     defineCodeBlockExitKeymap(),
     defineHeadingExitKeymap(),
     defineTableExitKeymap(),
+    // Registered before the table-delete keymap but after the basics: it must
+    // preempt the flat-list keymap's `Tab: indentListCommand`, which otherwise
+    // wraps the block following a list into the list when Tab is pressed.
+    defineTabKeymap(),
     defineDoubleClickWordSelection(),
     defineImageIndentKeymap(),
     defineHorizontalRule(),

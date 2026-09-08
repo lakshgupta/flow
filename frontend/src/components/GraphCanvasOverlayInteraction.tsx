@@ -1,6 +1,7 @@
-import { CheckSquare, FileText, Paintbrush, Printer, Terminal, Trash2, Wand2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckSquare, FileText, Paintbrush, Play, Printer, Terminal, Trash2, Wand2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
+import { loadCommandTasks, type CommandTaskInfo } from "../lib/api";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS } from "../lib/graphColors";
 import { edgeTypeFixLabel, graphCanvasEdgeViolations } from "../lib/graphCanvasUtils";
 
@@ -39,8 +40,44 @@ export function GraphCanvasOverlayInteraction({
     relationshipTagCatalog,
     edgeViolations,
   } = controller.state;
-  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, setNodeColor, deleteNode, exportNodePdf } = controller.actions;
+  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, setNodeColor, deleteNode, exportNodePdf, runCommandTask } = controller.actions;
   const [relationshipTagInput, setRelationshipTagInput] = useState<string>("");
+  const [commandMenuTasks, setCommandMenuTasks] = useState<{ nodeId: string; tasks: CommandTaskInfo[] } | null>(null);
+  const nodeMenuRef = useRef<HTMLDivElement | null>(null);
+  // Clamped top/left for the node context menu: the menu lives inside the
+  // canvas shell (overflow hidden), so without clamping it is cut off when
+  // opened near the shell's bottom or right edge.
+  const [nodeMenuPosition, setNodeMenuPosition] = useState<{ x: number; y: number } | null>(null);
+
+  // When the context menu opens on a command node, load its Taskfile task
+  // inventory for the Run section.
+  useEffect(() => {
+    if (nodeContextMenu === null) {
+      setCommandMenuTasks(null);
+      return;
+    }
+    const nodeId = nodeContextMenu.nodeId;
+    const node = controller.state.graphCanvasNodes.find((item) => item.id === nodeId);
+    if (node === undefined || node.data.type !== "command") {
+      setCommandMenuTasks(null);
+      return;
+    }
+    let cancelled = false;
+    loadCommandTasks(nodeId)
+      .then((tasks) => {
+        if (!cancelled) {
+          setCommandMenuTasks({ nodeId, tasks });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCommandMenuTasks({ nodeId, tasks: [] });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeContextMenu, controller.state.graphCanvasNodes]);
 
   const toolbarEdgeViolations = edgeToolbar === null
     ? []
@@ -52,6 +89,28 @@ export function GraphCanvasOverlayInteraction({
   useEffect(() => {
     setRelationshipTagInput("");
   }, [edgeToolbar?.edgeId]);
+
+  // Keep the node context menu inside the canvas shell: measure it after
+  // render (and again once async task rows arrive and change its height),
+  // then clamp against the shell's box. Runs synchronously before paint, so
+  // the menu never flashes at an overflowing position.
+  useLayoutEffect(() => {
+    if (nodeContextMenu === null) {
+      setNodeMenuPosition(null);
+      return;
+    }
+    const menu = nodeMenuRef.current;
+    if (menu === null) {
+      return;
+    }
+    const shell = menu.offsetParent;
+    const shellWidth = shell instanceof HTMLElement ? shell.clientWidth : 0;
+    const shellHeight = shell instanceof HTMLElement ? shell.clientHeight : 0;
+    const margin = 8;
+    const x = Math.max(margin, Math.min(nodeContextMenu.x, shellWidth - menu.offsetWidth - margin));
+    const y = Math.max(margin, Math.min(nodeContextMenu.y, shellHeight - menu.offsetHeight - margin));
+    setNodeMenuPosition({ x, y });
+  }, [nodeContextMenu, commandMenuTasks]);
 
   return (
     <>
@@ -112,8 +171,9 @@ export function GraphCanvasOverlayInteraction({
 
       {nodeContextMenu && (
         <div
+          ref={nodeMenuRef}
           className="canvas-context-menu canvas-node-context-menu"
-          style={{ left: nodeContextMenu.x, top: nodeContextMenu.y }}
+          style={{ left: nodeMenuPosition?.x ?? nodeContextMenu.x, top: nodeMenuPosition?.y ?? nodeContextMenu.y }}
           onContextMenu={(event) => event.preventDefault()}
         >
           <div className="canvas-context-menu-header">
@@ -146,6 +206,25 @@ export function GraphCanvasOverlayInteraction({
               {option.label}
             </button>
           ))}
+          {commandMenuTasks !== null && commandMenuTasks.nodeId === nodeContextMenu.nodeId && commandMenuTasks.tasks.length > 0 && (
+            <>
+              <div className="canvas-context-menu-separator" />
+              <div className="canvas-context-menu-header">
+                <span><Play size={12} /> Run</span>
+              </div>
+              {commandMenuTasks.tasks.map((task) => (
+                <button
+                  key={task.name}
+                  type="button"
+                  className="flow-dropdown-item"
+                  title={task.desc !== "" ? task.desc : `Run ${task.name}`}
+                  onClick={() => runCommandTask(commandMenuTasks.nodeId, task.name)}
+                >
+                  <Play size={13} /> {task.name}
+                </button>
+              ))}
+            </>
+          )}
           <div className="canvas-context-menu-separator" />
           <button
             type="button"

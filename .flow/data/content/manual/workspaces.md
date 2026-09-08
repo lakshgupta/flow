@@ -17,9 +17,7 @@ Flow supports two workspace modes: **global** and **local**.
 A single personal workspace that lives in your user config directory, independent of any project.
 
 - Use it as a personal knowledge base and task tracker that is always available.
-    
 - Run global commands from any directory by prefixing with `-g`.
-    
 
 Set it up once:
 
@@ -50,9 +48,7 @@ When you initialize a local workspace, it is automatically registered with the g
 When running the global web service (`flow -g service`), the sidebar shows a workspace selector listing:
 
 - The global workspace
-    
 - Every registered local workspace
-    
 
 Click any entry to switch context, browse its graphs, and edit its documents — all in the same browser tab.
 
@@ -73,18 +69,12 @@ Remove a stale entry from the global GUI using the settings dialog's **Workspace
 When using Flow in a Git project, commit these:
 
 - `.flow/data/content/**`
-    
 - `.flow/data/home.md`
-    
 - `.flow/.gitignore`
-    
 
 Do **not** commit generated files:
 
 - `.flow/config/flow.index`
-    
 - `.flow/config/flow.index.tmp`
-    
 - `.flow/config/gui-server.json`
-    
 - `.flow/logs/`

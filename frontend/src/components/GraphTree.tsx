@@ -248,6 +248,7 @@ function FileTreeRowComponent({
       <SidebarMenuSubItem
         className={`graph-tree-row group ${graphColorStyle ? "graph-tree-row-colored" : ""}${isDropTarget ? " graph-tree-row-drop-target" : ""}`}
         style={{ paddingLeft: `${depth * 0.75}rem`, ...graphColorStyle }}
+        data-graph-path={node.data.graphPath}
         draggable
         onDragStart={(event) => {
           if (draggedItem !== null) return;
@@ -681,9 +682,12 @@ type GraphTreeProps = {
   onSetNodeColor: (documentId: string, color: string | null) => void;
   onSetGraphCanvasDisabled: (graphPath: string, disabled: boolean) => void;
   onRebuildIndex: () => void;
+  /** When set, expands the graph (and its ancestors) and scrolls it into view; cleared via onGraphRevealed. */
+  revealGraphPath?: string;
+  onGraphRevealed?: () => void;
 };
 
-export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex }: GraphTreeProps) {
+export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed }: GraphTreeProps) {
   const { toggleFavorite, isFavorite } = useFavorites();
   const [contentExpanded, setContentExpanded] = useState(true);
   const [favoritesExpanded, setFavoritesExpanded] = useState(true);
@@ -697,6 +701,11 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
   const newGraphInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const dragScrollRAFRef = useRef<number>(0);
+  // Reveal request originating inside this tree (favorites click): the
+  // App-level revealGraphPath prop is reserved for external callers (TOC back
+  // link), so internal requests use their own state and feed the same effect.
+  const [selfRevealGraphPath, setSelfRevealGraphPath] = useState("");
+  const activeRevealGraphPath = revealGraphPath !== "" ? revealGraphPath : selfRevealGraphPath;
 
   useEffect(() => {
     if (addingGraph) {
@@ -717,6 +726,41 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
     collapsedInitializedRef.current = true;
     setCollapsed(new Set(allGraphs.map((g) => g.graphPath)));
   }, [allGraphs]);
+
+  // Reveal request (e.g. from the TOC back link or a favorites click): expand
+  // the target graph and every ancestor, then scroll its row into view once
+  // the expanded tree has re-rendered, and report completion so the request
+  // is not replayed.
+  useEffect(() => {
+    if (activeRevealGraphPath === "") return;
+    setCollapsed((prev) => {
+      const segments = activeRevealGraphPath.split("/");
+      const next = new Set(prev);
+      let prefix = "";
+      for (const segment of segments) {
+        prefix = prefix === "" ? segment : `${prefix}/${segment}`;
+        next.delete(prefix);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+    let cancelled = false;
+    const outerFrame = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (cancelled) return;
+        // Prefer the sidebar scroll container; fall back to the document when
+        // the tree is rendered outside a full Sidebar shell (tests).
+        const container = document.querySelector<HTMLElement>('[data-slot="sidebar-content"]') ?? document;
+        const row = container.querySelector<HTMLElement>(`[data-graph-path="${CSS.escape(activeRevealGraphPath)}"]`);
+        row?.scrollIntoView({ block: "nearest" });
+        onGraphRevealed?.();
+        setSelfRevealGraphPath("");
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(outerFrame);
+    };
+  }, [activeRevealGraphPath, onGraphRevealed]);
 
   function handleToggleCollapse(path: string) {
     setCollapsed((prev) => {
@@ -806,7 +850,12 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                       <SidebarMenuSubButton
                         className="graph-sub-button"
                         isActive={isActive}
-                        onClick={() => onSelectGraph(graph.graphPath)}
+                        onClick={() => {
+                          onSelectGraph(graph.graphPath);
+                          // Also reveal the graph in the Content tree: expand
+                          // it (and ancestors) and scroll its row into view.
+                          setSelfRevealGraphPath(graph.graphPath);
+                        }}
                         type="button"
                       >
                         <span className="graph-button-labels">

@@ -186,6 +186,7 @@ func agentsGuideForMode(mode string) string {
 	case "dev":
 		return `## Flow Workspace Workflow
 
+- Never modify the contents of any other workspace than this one — not the global workspace, not other local workspaces, and not their .flow/ directories. All writes stay inside this workspace.
 - This workspace uses Flow (.flow/) as its system of record. Use the flow CLI for all record keeping; the full protocol lives in .agents/skills/flow/SKILL.md.
 - Route each request to the matching stage: design (2.1), plan (2.2), implement (2.3), fix (2.4), refactor (2.5), test (2.6), review (2.7), commit (2.8), roadmap (2.9).
 - Plan several features up front as design notes plus task graphs, then develop them together with flow roadmap --next / --claim (one claimed task per session).
@@ -194,12 +195,14 @@ func agentsGuideForMode(mode string) string {
 	case "note":
 		return `## Flow Notes Workspace
 
+- Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for note taking. Use the flow CLI for all capture and organization; guidance lives in .agents/skills/flow/SKILL.md.
 - Notebooks are free-form graph directories (books/, manuals/, notebooks/...); date-prefix naming is not required.
 - Connect related notes with context-rich edges; search before reading bodies.`
 	case "pm":
 		return `## Flow Tracked-Work Workspace
 
+- Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for notes plus externally tracked work. Guidance lives in .agents/skills/flow/SKILL.md.
 - Nodes under external/ are read-only mirrors of tracker tickets; refresh them with flow sync jira, never by hand.
 - Link mirrored tickets into plans with context-rich edges instead of copying their content.`

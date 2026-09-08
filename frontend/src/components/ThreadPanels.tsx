@@ -2,6 +2,7 @@ import { memo, useMemo, type CSSProperties, type MouseEvent as ReactMouseEvent, 
 import { ChevronLeft, ChevronRight, Info, Maximize2, Minimize2, Printer, X } from "lucide-react";
 
 import type { DocumentPropertiesPanelProps } from "./DocumentPropertiesPanel";
+import { CommandTasksPanel } from "./CommandTasksPanel";
 import { DocumentPropertiesPanel } from "./DocumentPropertiesPanel";
 import { RenderedMarkdown } from "./RenderedMarkdown";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
@@ -9,7 +10,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
 
-import { createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated } from "../lib/docUtils";
+import { commandBodyWithTaskfile, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { parseFlowAssetHref, parseFlowDateHref, parseFlowReferenceHref } from "../richText";
@@ -54,7 +55,7 @@ type ThreadAssetEntry = {
   kind: "pdf" | "text";
 };
 
-type ThreadPanelActions = {
+export type ThreadPanelActions = {
   activateThreadDocument: (documentId: string, graphPath: string) => void;
   toggleThreadExpanded: () => void;
   togglePanelExpandMode: (documentId: string) => void;
@@ -83,6 +84,9 @@ type ThreadPanelActions = {
   exportPdf: () => void;
   registerThreadPanelEditor: (documentId: string, getMarkdown: () => string) => void;
   unregisterThreadPanelEditor: (documentId: string) => void;
+  /** Refresh a thread panel's document from the server so the panel picks up
+   *  the Output section the backend persisted after a run finished. */
+  refreshThreadDocument: (documentId: string) => void;
 };
 
 export type ThreadPanelStackProps = {
@@ -278,7 +282,13 @@ const ActiveHomePanel = memo(function ActiveHomePanel({
             searchIndex={searchIndex}
             inlineReferences={homeInlineReferences}
             ref={homeDocumentEditorRef}
-            onChange={(value) => actions.updateHomeFormField("body", value)}
+            onChange={(value) => {
+							if (value !== homeFormState.body) {
+								actions.updateHomeFormField("body", value);
+							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
+								actions.updateHomeFormField("body", value);
+							}
+						}}
             onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(homeThreadDocumentId, documentId, graphPath)}
             onDateOpen={actions.openDate}
             onAssetOpenInThread={(assetHref, assetName, kind) => {
@@ -305,7 +315,8 @@ const AUTO_SAVE_MAX_GAP_MS = 4000;
  * sit side by side and be edited without activating them, and switching focus
  * never remounts (or waits on) another panel's editor.
  */
-const EditableThreadDocumentPanel = memo(function EditableThreadDocumentPanel({
+// Exported for focused tests of the command-node Taskfile textarea behavior.
+export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentPanel({
   panel,
   panelDocument,
   formState,
@@ -426,7 +437,7 @@ const EditableThreadDocumentPanel = memo(function EditableThreadDocumentPanel({
         {isExpanded ? (
           <>
             <div className="thread-expanded-title-row">
-              <span className="graph-canvas-node-badge">{formatDocumentType(panelDocument.type)}</span>
+              <Badge variant="outline" className="center-document-type-badge">{formatDocumentType(panelDocument.type)}</Badge>
               <input
                 className="center-document-toolbar-title thread-expanded-title-input"
                 placeholder="Document title"
@@ -486,25 +497,65 @@ const EditableThreadDocumentPanel = memo(function EditableThreadDocumentPanel({
       >
         <div className="center-document-main home-document">
           <div className="home-document-body center-document-body">
-            <RichTextEditor
-              ariaLabel="Document body editor"
-              inlineReferences={panelDocument.inlineReferences}
-              onChange={(value) => handleFieldChange("body", value)}
-              onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
-              onDateOpen={actions.openDate}
-              onAssetOpenInThread={(assetHref, assetName, kind) => {
-                actions.openThreadAsset(panel.documentId, panel.graphPath, assetHref, assetName, kind);
-              }}
-              ref={editorRef}
-              onScrollCompleted={actions.clearEditorScrollTarget}
-              placeholder="Type / for headings, lists, quotes, links, and highlights"
-              scrollToHeadingSlug={editorScrollTarget}
-              value={formState.body}
-              searchQuery={searchQuery}
-              searchIndex={searchIndex}
-            />
+            {panelDocument.type === "command" ? (
+              <RichTextEditor
+                ariaLabel="Taskfile YAML editor"
+                inlineReferences={panelDocument.inlineReferences}
+                onChange={(value) => {
+									if (value !== formState.body) {
+										handleFieldChange("body", value);
+									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
+										handleFieldChange("body", value);
+									}
+								}}
+                onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
+                onDateOpen={actions.openDate}
+                onAssetOpenInThread={(assetHref, assetName, kind) => {
+                  actions.openThreadAsset(panel.documentId, panel.graphPath, assetHref, assetName, kind);
+                }}
+                ref={editorRef}
+                onScrollCompleted={actions.clearEditorScrollTarget}
+                placeholder="Edit the Taskfile YAML in the code block"
+                scrollToHeadingSlug={editorScrollTarget}
+                value={commandTaskfileInSection(formState.body)}
+                searchQuery={searchQuery}
+                searchIndex={searchIndex}
+              />
+            ) : (
+              <RichTextEditor
+                ariaLabel="Document body editor"
+                inlineReferences={panelDocument.inlineReferences}
+                onChange={(value) => {
+									if (value !== formState.body) {
+										handleFieldChange("body", value);
+									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
+										handleFieldChange("body", value);
+									}
+								}}
+                onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
+                onDateOpen={actions.openDate}
+                onAssetOpenInThread={(assetHref, assetName, kind) => {
+                  actions.openThreadAsset(panel.documentId, panel.graphPath, assetHref, assetName, kind);
+                }}
+                ref={editorRef}
+                onScrollCompleted={actions.clearEditorScrollTarget}
+                placeholder="Type / for headings, lists, quotes, links, and highlights"
+                scrollToHeadingSlug={editorScrollTarget}
+                value={formState.body}
+                searchQuery={searchQuery}
+                searchIndex={searchIndex}
+              />
+            )}
           </div>
         </div>
+
+        {panelDocument.type === "command" && (
+          <CommandTasksPanel
+            documentId={panel.documentId}
+            body={formState.body}
+            onRunFinished={() => actions.refreshThreadDocument(panel.documentId)}
+          />
+        )}
 
         {showCenterDocumentSidePanel && panel.isActive ? (
           <aside className="center-document-side-panel" aria-label={centerDocumentSidePanelLabel}>

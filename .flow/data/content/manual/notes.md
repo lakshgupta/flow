@@ -39,15 +39,10 @@ You can also create notes from the GUI by using the graph tree menu or the slash
 Open any note in the right-side editor panel. The editor is WYSIWYG:
 
 - Type `/` to open the **slash-command menu** for block actions.
-    
 - Select text to reveal a floating toolbar for **bold, italic, links, and highlight**.
-    
 - Highlighted text is saved as inline `<mark>` HTML inside the Markdown body.
-    
 - Drag images into the editor to upload and embed them.
-    
 - Fold and unfold nested list branches when reading rendered Markdown.
-    
 
 ## Linking notes together
 

@@ -1,0 +1,667 @@
+// Taskfile execution: command nodes whose body is a taskfile.dev Taskfile are
+// executed with the embedded go-task engine (github.com/go-task/task/v3).
+// Legacy command nodes (frontmatter run:/env:, no Taskfile body) synthesize a
+// one-task Taskfile so every command flows through the same engine.
+package execution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-task/task/v3"
+	taskErrors "github.com/go-task/task/v3/errors"
+	"github.com/lex/flow/internal/config"
+	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/workspace"
+)
+
+// OutputSectionHeading is the reserved Markdown delimiter that separates the
+// Taskfile YAML from the persisted run output in a command-node body. A line
+// whose trimmed content equals this heading starts the Output section; the
+// section never affects execution.
+const OutputSectionHeading = "## Output"
+
+// DefaultRunOutputLimit caps the in-memory captured output per run.
+const DefaultRunOutputLimit = 256 * 1024
+
+// PersistedOutputLimit caps the tail of output written into the node body.
+const PersistedOutputLimit = 64 * 1024
+
+// TaskRunStatus is the lifecycle state of one command-node task run.
+type TaskRunStatus string
+
+// Supported task run statuses.
+const (
+	TaskRunStatusRunning TaskRunStatus = "running"
+	TaskRunStatusSuccess TaskRunStatus = "success"
+	TaskRunStatusFailed  TaskRunStatus = "failed"
+	TaskRunStatusTimeout TaskRunStatus = "timeout"
+)
+
+// TaskRun is a snapshot of one command-node task run.
+type TaskRun struct {
+	ID         string
+	CommandID  string
+	TaskName   string
+	Status     TaskRunStatus
+	ExitCode   int
+	Error      string
+	Output     string
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Duration   time.Duration
+}
+
+// TaskInfo describes one runnable task inside a command node's Taskfile.
+type TaskInfo struct {
+	Name string `json:"name"`
+	Desc string `json:"desc"`
+}
+
+// TaskRunOptions tunes a single task run.
+type TaskRunOptions struct {
+	// Timeout bounds the run; <= 0 means DefaultCommandTimeout.
+	Timeout time.Duration
+	// OutputLimit caps the in-memory captured output tail.
+	OutputLimit int
+	// LiveOutput, when non-nil, additionally receives the captured
+	// stdout/stderr as the run progresses (used by the CLI).
+	LiveOutput io.Writer
+	// OnComplete, when non-nil, runs after the run reaches a terminal state
+	// with the final snapshot (used by transports to persist the Output
+	// section through the normal Markdown-first mutation path).
+	OnComplete func(run TaskRun)
+}
+
+// RunRegistry tracks command-node task runs for the lifetime of the process.
+type RunRegistry struct {
+	mu     sync.Mutex
+	nextID int
+	runs   map[string]*taskRunRecord
+	// subscribers are notified after every registry mutation of a run
+	// (output appended, status change). They back the SSE run stream.
+	subscribers []chan string
+}
+
+type taskRunRecord struct {
+	run   TaskRun
+	buf   *cappedBuffer
+	limit int
+}
+
+// NewRunRegistry creates an empty run registry.
+func NewRunRegistry() *RunRegistry {
+	return &RunRegistry{runs: map[string]*taskRunRecord{}}
+}
+
+// Subscribe registers a run-change notification channel. It receives the run
+// id after every mutation of any run (output chunk, status transition);
+// notifications are best-effort signals only — the channel is buffered and a
+// full channel drops the signal, since the subscriber re-snapshots run state
+// from the registry anyway.
+func (registry *RunRegistry) Subscribe() <-chan string {
+	channel := make(chan string, 32)
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	registry.subscribers = append(registry.subscribers, channel)
+	return channel
+}
+
+// Unsubscribe removes a previously registered notification channel.
+func (registry *RunRegistry) Unsubscribe(channel <-chan string) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	for index, existing := range registry.subscribers {
+		if existing == channel {
+			registry.subscribers = append(registry.subscribers[:index], registry.subscribers[index+1:]...)
+			return
+		}
+	}
+}
+
+// notify signals every subscriber that a run changed. Called with the mutex
+// already held (from start/finish); non-blocking sends keep the executor
+// goroutine unaffected by slow consumers.
+func (registry *RunRegistry) notify(runID string) {
+	for _, channel := range registry.subscribers {
+		select {
+		case channel <- runID:
+		default:
+		}
+	}
+}
+
+func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) (*taskRunRecord, string) {
+	if outputLimit <= 0 {
+		outputLimit = DefaultRunOutputLimit
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	registry.nextID++
+	id := fmt.Sprintf("run-%d", registry.nextID)
+	record := &taskRunRecord{
+		run: TaskRun{
+			ID:        id,
+			CommandID: commandID,
+			TaskName:  taskName,
+			Status:    TaskRunStatusRunning,
+		},
+		buf:   &cappedBuffer{limit: outputLimit},
+		limit: outputLimit,
+	}
+	registry.runs[id] = record
+	registry.notify(id)
+	return record, id
+}
+
+func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus, exitCode int, runErr error) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	now := time.Now()
+	record.run.FinishedAt = now
+	record.run.Duration = now.Sub(record.run.StartedAt)
+	record.run.Status = status
+	record.run.ExitCode = exitCode
+	record.run.Output = record.buf.String()
+	if runErr != nil {
+		record.run.Error = runErr.Error()
+	}
+	registry.notify(record.run.ID)
+}
+
+// Snapshot returns the current state of a run by id.
+func (registry *RunRegistry) Snapshot(runID string) (TaskRun, bool) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	record, ok := registry.runs[runID]
+	if !ok {
+		return TaskRun{}, false
+	}
+	snapshot := record.run
+	snapshot.Output = record.buf.String()
+	return snapshot, true
+}
+
+// LatestTerminalRunForCommand returns the most recently finished run of a
+// command node, regardless of completion order. Concurrent runs of the same
+// node finish in unpredictable order; only the last terminal run may rewrite
+// the persisted Output section.
+func (registry *RunRegistry) LatestTerminalRunForCommand(commandID string) (TaskRun, bool) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+
+	var latest *taskRunRecord
+	for _, record := range registry.runs {
+		if record.run.CommandID != commandID || record.run.Status == TaskRunStatusRunning {
+			continue
+		}
+		if latest == nil || record.run.FinishedAt.After(latest.run.FinishedAt) {
+			latest = record
+		}
+	}
+	if latest == nil {
+		return TaskRun{}, false
+	}
+	snapshot := latest.run
+	snapshot.Output = latest.buf.String()
+	return snapshot, true
+}
+
+// notifyingWriter wraps an io.Writer and notifies registry subscribers after
+// each successful write, driving the SSE run stream without polling.
+type notifyingWriter struct {
+	inner    io.Writer
+	registry *RunRegistry
+	runID    string
+}
+
+func (writer *notifyingWriter) Write(p []byte) (int, error) {
+	n, err := writer.inner.Write(p)
+	if n > 0 {
+		writer.registry.notify(writer.runID)
+	}
+	return n, err
+}
+
+// cappedBuffer is a concurrency-safe writer that keeps the output tail up to
+// limit bytes.
+type cappedBuffer struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (buffer *cappedBuffer) Write(p []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	buffer.buf = append(buffer.buf, p...)
+	if overflow := len(buffer.buf) - buffer.limit; overflow > 0 {
+		buffer.buf = buffer.buf[overflow:]
+	}
+	return len(p), nil
+}
+
+func (buffer *cappedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return string(buffer.buf)
+}
+
+// SplitOutputSection splits a command-node body at the reserved
+// OutputSectionHeading. The taskfile part is everything before the heading;
+// the output part (heading excluded) is the persisted run output.
+func SplitOutputSection(body string) (taskfilePart string, outputPart string, hasOutput bool) {
+	for _, line := range strings.SplitAfter(body, "\n") {
+		if strings.TrimSpace(line) == OutputSectionHeading {
+			index := strings.Index(body, line)
+			return strings.TrimSuffix(body[:index], "\n"), body[index+len(line):], true
+		}
+	}
+	return body, "", false
+}
+
+var fencePattern = regexp.MustCompile("(?m)^```[a-zA-Z0-9_-]*[ \\t]*$")
+
+// ExtractTaskfileYAML resolves the Taskfile YAML from the taskfile part of a
+// command-node body. Raw YAML must start (after comments/blank lines) with a
+// version declaration; alternatively the body may contain a single fenced
+// block whose inner YAML is used.
+func ExtractTaskfileYAML(taskfilePart string) (string, error) {
+	trimmed := strings.TrimSpace(taskfilePart)
+	if trimmed == "" {
+		return "", nil
+	}
+
+	if fencePattern.MatchString(trimmed) {
+		lines := strings.Split(trimmed, "\n")
+		var inner []string
+		opened := false
+		closed := false
+		for _, line := range lines {
+			switch {
+			case !opened && fencePattern.MatchString(line):
+				opened = true
+			case opened && !closed && fencePattern.MatchString(line):
+				closed = true
+			case opened && !closed:
+				inner = append(inner, line)
+			case closed && strings.TrimSpace(line) != "":
+				return "", fmt.Errorf("command node body must contain exactly one yaml fenced block")
+			case !opened && strings.TrimSpace(line) != "":
+				return "", fmt.Errorf("command node body mixes prose and a yaml fenced block; remove the prose or fence the whole Taskfile")
+			}
+		}
+		if !closed {
+			return "", fmt.Errorf("command node body has an unterminated yaml fenced block")
+		}
+		return strings.TrimSpace(strings.Join(inner, "\n")), nil
+	}
+
+	for _, line := range strings.Split(trimmed, "\n") {
+		content := strings.TrimSpace(line)
+		if content == "" || strings.HasPrefix(content, "#") {
+			continue
+		}
+		if !strings.HasPrefix(content, "version:") {
+			return "", fmt.Errorf("command node body must be a Taskfile starting with version: '3' or a single yaml fenced block")
+		}
+		break
+	}
+	return trimmed, nil
+}
+
+// BuildTaskfileSource builds the Taskfile YAML source for a command node:
+// the Output section is stripped, the remaining body is resolved to YAML, and
+// legacy nodes (no Taskfile body) synthesize a default task from frontmatter
+// run:/env:.
+func BuildTaskfileSource(document markdown.CommandDocument) (string, error) {
+	taskfilePart, _, _ := SplitOutputSection(document.Body)
+	source, err := ExtractTaskfileYAML(taskfilePart)
+	if err != nil {
+		if strings.TrimSpace(document.Metadata.Run) == "" {
+			return "", err
+		}
+		// Legacy node: a non-empty run frontmatter wins over a body that is
+		// not a Taskfile (prose notes describing the command, for example).
+		source = ""
+	}
+
+	if strings.TrimSpace(source) == "" {
+		if strings.TrimSpace(document.Metadata.Run) == "" {
+			return "", fmt.Errorf("command node has neither a Taskfile body nor a run frontmatter field")
+		}
+		source = synthesizeLegacyTaskfile(document.Metadata.Run, document.Metadata.Env)
+	}
+	return source, nil
+}
+
+func synthesizeLegacyTaskfile(run string, env map[string]string) string {
+	var builder strings.Builder
+	builder.WriteString("version: '3'\n\n")
+	if len(env) > 0 {
+		builder.WriteString("env:\n")
+		keys := make([]string, 0, len(env))
+		for key := range env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			builder.WriteString(fmt.Sprintf("  %s: %q\n", key, env[key]))
+		}
+		builder.WriteString("\n")
+	}
+	builder.WriteString("tasks:\n  default:\n    cmds:\n")
+	for _, line := range strings.Split(strings.ReplaceAll(run, "\r\n", "\n"), "\n") {
+		builder.WriteString(fmt.Sprintf("      - %q\n", line))
+	}
+	return builder.String()
+}
+
+// ResolveCommandDocument resolves a command selector (document id or short
+// name) to its parsed command document.
+func ResolveCommandDocument(root workspace.Root, selector string) (markdown.CommandDocument, error) {
+	trimmedSelector := strings.TrimSpace(selector)
+	if trimmedSelector == "" {
+		return markdown.CommandDocument{}, fmt.Errorf("command selector must not be empty")
+	}
+
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		return markdown.CommandDocument{}, err
+	}
+
+	if err := markdown.ValidateWorkspaceDocuments(documents); err != nil {
+		return markdown.CommandDocument{}, fmt.Errorf("validate workspace commands: %w", err)
+	}
+
+	byID := map[string]markdown.CommandDocument{}
+	byName := map[string]markdown.CommandDocument{}
+	for _, item := range documents {
+		commandDocument, ok := item.Document.(markdown.CommandDocument)
+		if !ok {
+			continue
+		}
+		byID[commandDocument.Metadata.ID] = commandDocument
+		byName[commandDocument.Metadata.Name] = commandDocument
+	}
+
+	if document, ok := byID[trimmedSelector]; ok {
+		return document, nil
+	}
+	if document, ok := byName[trimmedSelector]; ok {
+		return document, nil
+	}
+	return markdown.CommandDocument{}, fmt.Errorf("command %q not found", trimmedSelector)
+}
+
+// effectiveCommandTimeout resolves the per-workspace command timeout from
+// the workspace config, falling back to config.DefaultCommandTimeout.
+func effectiveCommandTimeout(root workspace.Root) time.Duration {
+	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	if err != nil {
+		return config.DefaultCommandTimeout
+	}
+	return workspaceConfig.EffectiveCommandTimeout()
+}
+
+func taskfileExecutor(root workspace.Root, taskfilePath string, stdout, stderr io.Writer) *task.Executor {
+	return task.NewExecutor(
+		task.WithDir(root.WorkspacePath),
+		task.WithEntrypoint(taskfilePath),
+		task.WithStdout(stdout),
+		task.WithStderr(stderr),
+		task.WithStdin(strings.NewReader("")),
+		task.WithVersionCheck(false),
+		task.WithOffline(true),
+	)
+}
+
+func writeTempTaskfile(root workspace.Root, source string) (string, error) {
+	tempDir := filepath.Join(root.FlowPath, "tmp", "taskfiles")
+	if err := os.MkdirAll(tempDir, 0o755); err != nil {
+		return "", fmt.Errorf("create taskfile temp dir: %w", err)
+	}
+	file, err := os.CreateTemp(tempDir, "taskfile-*.yml")
+	if err != nil {
+		return "", fmt.Errorf("create temp taskfile: %w", err)
+	}
+	if _, err := file.WriteString(source); err != nil {
+		file.Close()
+		os.Remove(file.Name())
+		return "", fmt.Errorf("write temp taskfile: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(file.Name())
+		return "", fmt.Errorf("close temp taskfile: %w", err)
+	}
+	return file.Name(), nil
+}
+
+// ListTaskfileTasks parses a command node's Taskfile and returns its runnable
+// tasks (internal tasks excluded).
+func ListTaskfileTasks(root workspace.Root, document markdown.CommandDocument) ([]TaskInfo, error) {
+	source, err := BuildTaskfileSource(document)
+	if err != nil {
+		return nil, err
+	}
+
+	taskfilePath, err := writeTempTaskfile(root, source)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(taskfilePath)
+
+	executor := taskfileExecutor(root, taskfilePath, io.Discard, io.Discard)
+	if err := executor.Setup(); err != nil {
+		return nil, fmt.Errorf("parse taskfile: %w", err)
+	}
+
+	tasks, err := executor.GetTaskList(task.FilterOutInternal)
+	if err != nil {
+		return nil, fmt.Errorf("list taskfile tasks: %w", err)
+	}
+
+	infos := make([]TaskInfo, 0, len(tasks))
+	for _, item := range tasks {
+		infos = append(infos, TaskInfo{Name: item.Task, Desc: item.Desc})
+	}
+	sort.Slice(infos, func(i, j int) bool { return infos[i].Name < infos[j].Name })
+	return infos, nil
+}
+
+// findTaskfileTask resolves the task to run: an empty name selects the
+// default task; otherwise the name must match exactly.
+func findTaskfileTask(executor *task.Executor, taskName string) (string, error) {
+	tasks, err := executor.GetTaskList()
+	if err != nil {
+		return "", fmt.Errorf("list taskfile tasks: %w", err)
+	}
+	available := make([]string, 0, len(tasks))
+	for _, item := range tasks {
+		available = append(available, item.Task)
+	}
+	sort.Strings(available)
+
+	selector := strings.TrimSpace(taskName)
+	if selector == "" {
+		for _, name := range available {
+			if name == "default" {
+				return name, nil
+			}
+		}
+		return "", fmt.Errorf("command node has no default task; available tasks: %s", strings.Join(available, ", "))
+	}
+
+	for _, name := range available {
+		if name == selector {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("task %q not found in command node; available tasks: %s", selector, strings.Join(available, ", "))
+}
+
+func exitCodeFromError(runErr error) int {
+	var taskRunError *taskErrors.TaskRunError
+	if errors.As(runErr, &taskRunError) {
+		return taskRunError.TaskExitCode()
+	}
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return 1
+}
+
+// RunTaskfileTask runs one task from a command node's Taskfile through the
+// embedded go-task engine and records it in the registry.
+func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markdown.CommandDocument, taskName string, options TaskRunOptions) (TaskRun, error) {
+	source, err := BuildTaskfileSource(document)
+	if err != nil {
+		return TaskRun{}, err
+	}
+
+	timeout := options.Timeout
+	if timeout <= 0 {
+		timeout = effectiveCommandTimeout(root)
+	}
+	outputLimit := options.OutputLimit
+	if outputLimit <= 0 {
+		outputLimit = DefaultRunOutputLimit
+	}
+
+	record, runID := registry.start(document.Metadata.ID, strings.TrimSpace(taskName), outputLimit)
+
+	taskfilePath, err := writeTempTaskfile(root, source)
+	if err != nil {
+		registry.finish(record, TaskRunStatusFailed, 1, err)
+		snapshot, _ := registry.Snapshot(runID)
+		return snapshot, err
+	}
+
+	// notifyWriter signals SSE subscribers after every output chunk so the
+	// stream pushes fresh output without polling. It is a pass-through writer.
+	notifyWriter := &notifyingWriter{inner: record.buf, registry: registry, runID: runID}
+	var stdout io.Writer = notifyWriter
+	var stderr io.Writer = notifyWriter
+	if options.LiveOutput != nil {
+		stdout = io.MultiWriter(notifyWriter, options.LiveOutput)
+		stderr = io.MultiWriter(notifyWriter, options.LiveOutput)
+	}
+
+	executor := taskfileExecutor(root, taskfilePath, stdout, stderr)
+
+	go func() {
+		defer os.Remove(taskfilePath)
+		registry.mu.Lock()
+		record.run.StartedAt = time.Now()
+		registry.mu.Unlock()
+
+		if err := executor.Setup(); err != nil {
+			registry.finish(record, TaskRunStatusFailed, 1, fmt.Errorf("parse taskfile: %w", err))
+			registry.complete(options, runID)
+			return
+		}
+
+		resolvedName, err := findTaskfileTask(executor, taskName)
+		if err != nil {
+			registry.finish(record, TaskRunStatusFailed, 1, err)
+			registry.complete(options, runID)
+			return
+		}
+
+		registry.mu.Lock()
+		record.run.TaskName = resolvedName
+		registry.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+
+		runErr := executor.Run(ctx, &task.Call{Task: resolvedName})
+		status := TaskRunStatusSuccess
+		exitCode := 0
+		if runErr != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				status = TaskRunStatusTimeout
+				runErr = fmt.Errorf("task timed out after %s", timeout)
+				exitCode = 1
+			} else {
+				status = TaskRunStatusFailed
+				exitCode = exitCodeFromError(runErr)
+			}
+		}
+		registry.finish(record, status, exitCode, runErr)
+		registry.complete(options, runID)
+	}()
+
+	snapshot, _ := registry.Snapshot(runID)
+	return snapshot, nil
+}
+
+func (registry *RunRegistry) complete(options TaskRunOptions, runID string) {
+	if options.OnComplete == nil {
+		return
+	}
+	snapshot, ok := registry.Snapshot(runID)
+	if !ok {
+		return
+	}
+	options.OnComplete(snapshot)
+}
+
+// HasTaskfileBody reports whether the command node body carries Taskfile
+// YAML (a raw version declaration or a single fenced block). Legacy nodes
+// (frontmatter run, prose body) return false.
+func HasTaskfileBody(document markdown.CommandDocument) bool {
+	taskfilePart, _, _ := SplitOutputSection(document.Body)
+	source, err := ExtractTaskfileYAML(taskfilePart)
+	return err == nil && strings.TrimSpace(source) != ""
+}
+
+// WaitForTaskRun polls the registry until the run reaches a terminal state.
+func (registry *RunRegistry) WaitForTaskRun(runID string, pollInterval time.Duration) (TaskRun, bool) {
+	if pollInterval <= 0 {
+		pollInterval = 50 * time.Millisecond
+	}
+	for {
+		snapshot, ok := registry.Snapshot(runID)
+		if !ok {
+			return TaskRun{}, false
+		}
+		if snapshot.Status != TaskRunStatusRunning {
+			return snapshot, true
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+// WriteOutputSection replaces or appends the Output section of a command-node
+// body with the given output, capped at PersistedOutputLimit bytes of tail.
+func WriteOutputSection(body string, output string) string {
+	if len(output) > PersistedOutputLimit {
+		output = output[len(output)-PersistedOutputLimit:]
+	}
+
+	taskfilePart, _, _ := SplitOutputSection(body)
+	var builder strings.Builder
+	builder.WriteString(strings.TrimRight(taskfilePart, "\n"))
+	if strings.TrimSpace(taskfilePart) != "" {
+		builder.WriteString("\n\n")
+	}
+	builder.WriteString(OutputSectionHeading)
+	builder.WriteString("\n\n")
+	if strings.TrimSpace(output) != "" {
+		builder.WriteString(strings.TrimRight(output, "\n"))
+		builder.WriteString("\n")
+	}
+	return builder.String()
+}

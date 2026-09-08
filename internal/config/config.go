@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,6 +16,10 @@ const FileName = "flow.yaml"
 
 // DefaultGUIPort is used when a workspace config is created without an explicit port.
 const DefaultGUIPort = 4317
+
+// DefaultCommandTimeout is used when a workspace config does not set
+// commands.timeout. It bounds command-node task execution.
+const DefaultCommandTimeout = 10 * time.Minute
 
 // Default panel width ratios for the desktop GUI shell.
 const (
@@ -45,7 +50,24 @@ const (
 // Workspace holds persisted workspace settings.
 type Workspace struct {
 	GUI          GUI          `yaml:"gui"`
+	Commands     Commands     `yaml:"commands,omitempty"`
 	Integrations Integrations `yaml:"integrations,omitempty"`
+}
+
+// Commands holds command-node execution settings.
+type Commands struct {
+	// Timeout bounds one command-node task run as a Go duration string
+	// (for example "10m", "45m", "1h"). Empty means DefaultCommandTimeout.
+	Timeout string `yaml:"timeout,omitempty"`
+}
+
+// EffectiveCommandTimeout resolves the workspace command timeout, falling
+// back to DefaultCommandTimeout when unset.
+func (workspace Workspace) EffectiveCommandTimeout() time.Duration {
+	if parsed, err := time.ParseDuration(strings.TrimSpace(workspace.Commands.Timeout)); err == nil && parsed > 0 {
+		return parsed
+	}
+	return DefaultCommandTimeout
 }
 
 // Integrations holds settings for external trackers. Credentials are never
@@ -206,6 +228,16 @@ func (workspace Workspace) Validate() error {
 
 	if workspace.GUI.PanelWidths.LeftRatio+workspace.GUI.PanelWidths.RightRatio >= 0.9 {
 		return fmt.Errorf("gui.panelWidths ratios must leave space for the middle panel")
+	}
+
+	if timeout := strings.TrimSpace(workspace.Commands.Timeout); timeout != "" {
+		parsed, err := time.ParseDuration(timeout)
+		if err != nil {
+			return fmt.Errorf("commands.timeout %q is not a valid duration (for example 10m or 1h)", timeout)
+		}
+		if parsed <= 0 {
+			return fmt.Errorf("commands.timeout must be greater than zero")
+		}
 	}
 
 	for graphPath, color := range workspace.GUI.GraphDirectoryColors {

@@ -122,6 +122,79 @@ export function buildSearchRequestPath(filters: SearchFilters, limit: number): s
   return `/api/search?${params.toString()}`;
 }
 
+// Command-node task types (Taskfile execution).
+
+export type CommandTaskInfo = {
+  name: string;
+  desc: string;
+};
+
+export type CommandRunStart = {
+  runId: string;
+};
+
+export type CommandRunStatus = {
+  runId: string;
+  commandId: string;
+  taskName: string;
+  status: "running" | "success" | "failed" | "timeout";
+  exitCode: number;
+  error: string;
+  output: string;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+};
+
+export async function loadCommandTasks(documentId: string): Promise<CommandTaskInfo[]> {
+  const response = await requestJSON<{ tasks: CommandTaskInfo[] }>(`/api/commands/${encodeURIComponent(documentId)}/tasks`);
+  return response.tasks;
+}
+
+export async function startCommandRun(documentId: string, task: string): Promise<CommandRunStart> {
+  return requestJSON<CommandRunStart>(`/api/commands/${encodeURIComponent(documentId)}/run`, {
+    method: "POST",
+    body: JSON.stringify({ task }),
+  });
+}
+
+export async function loadCommandRunStatus(runId: string): Promise<CommandRunStatus> {
+  return requestJSON<CommandRunStatus>(`/api/command-runs/${encodeURIComponent(runId)}`);
+}
+
+/** Subscribes to one command run via Server-Sent Events. The first event
+ *  carries the current snapshot; later events are pushed on output chunks and
+ *  status transitions. The stream ends after the first terminal snapshot.
+ *  Returns a disposer. `onError` fires on transport failure (the caller can
+ *  fall back to polling). */
+export function streamCommandRunStatus(
+  runId: string,
+  onUpdate: (status: CommandRunStatus) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  if (typeof EventSource === "undefined") {
+    onError(new Error("EventSource unsupported"));
+    return () => {};
+  }
+
+  const source = new EventSource(`/api/command-runs/${encodeURIComponent(runId)}/stream`);
+  source.addEventListener("run", (event) => {
+    try {
+      onUpdate(JSON.parse((event as MessageEvent<string>).data) as CommandRunStatus);
+    } catch (parseError) {
+      onError(parseError);
+    }
+  });
+  source.addEventListener("error", () => {
+    // EventSource fires `error` on connection loss; report it so the caller
+    // can fall back to polling. Do not auto-reconnect here: a terminal run
+    // also closes the stream server-side, which surfaces as an error event.
+    source.close();
+    onError(new Error("command run stream disconnected"));
+  });
+  return () => source.close();
+}
+
 export async function uploadGraphFiles(graphPath: string, files: FileList | File[]): Promise<GraphFileUploadResponse> {
   const form = new FormData();
   for (const file of Array.from(files)) {

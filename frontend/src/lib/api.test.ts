@@ -23,16 +23,16 @@ describe("buildSearchRequestPath", () => {
 });
 
 describe("requestJSON", () => {
-  const originalFetch = global.fetch;
-  afterEach(() => { global.fetch = originalFetch; vi.restoreAllMocks(); });
+  const originalFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
 
   it("throws with error payload when response not ok", async () => {
-    global.fetch = vi.fn(async () => ({ ok: false, status: 400, statusText: "Bad", json: async () => ({ error: "bad filter" }) } as Response));
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 400, statusText: "Bad", json: async () => ({ error: "bad filter" }) } as Response));
     await expect(requestJSON("/api/search?q=x")).rejects.toThrow("bad filter");
   });
 
   it("throws generic status when non-JSON error", async () => {
-    global.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: "Server Error", json: async () => { throw new Error("not json"); } } as Response));
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: "Server Error", json: async () => { throw new Error("not json"); } } as unknown as Response));
     await expect(requestJSON("/api/workspace")).rejects.toThrow("500 Server Error");
   });
 });

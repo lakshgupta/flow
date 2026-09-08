@@ -14,4 +14,5 @@ gui:
         development/20260505-002-FIX-editor-markdown-shortcuts: true
         development/20260509-001-FEAT-home-backlog: true
         development/20260606-001-FEAT-obsidian-editor-and-thread-loading: true
+        development/20260907-001-FEAT-command-taskfile-execution: true
         manual: true

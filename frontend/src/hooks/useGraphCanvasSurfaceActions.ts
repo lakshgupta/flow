@@ -86,6 +86,7 @@ type UseGraphCanvasSurfaceActionsArgs = {
   handleSetNodeColor: (nodeId: string, colorId: string | null) => Promise<void> | void;
   handleCanvasDeleteNode: (nodeId: string) => void;
   handleExportNodePdf: (nodeId: string) => void;
+  handleRunCommandTask: (nodeId: string, taskName: string) => void;
   setShiftSelectedNodes: (nodeIds: string[]) => void;
   rfViewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
 };
@@ -136,6 +137,7 @@ export function useGraphCanvasSurfaceActions({
   handleSetNodeColor,
   handleCanvasDeleteNode,
   handleExportNodePdf,
+  handleRunCommandTask,
   setShiftSelectedNodes,
   rfViewportRef,
 }: UseGraphCanvasSurfaceActionsArgs): {
@@ -178,6 +180,7 @@ export function useGraphCanvasSurfaceActions({
     handleSetNodeColor,
     handleCanvasDeleteNode,
     handleExportNodePdf,
+    handleRunCommandTask,
   });
 
   // Ref to track drag position during active drag, avoiding state updates on every frame
@@ -462,6 +465,11 @@ export function useGraphCanvasSurfaceActions({
     actionRefs.current.handleExportNodePdf(nodeId);
   }, [setNodeContextMenu]);
 
+  const runCommandTaskBridge = useCallback((nodeId: string, taskName: string) => {
+    setNodeContextMenu(null);
+    actionRefs.current.handleRunCommandTask(nodeId, taskName);
+  }, [setNodeContextMenu]);
+
   const graphCanvasOverlayActions = useMemo<GraphCanvasOverlayActions>(() => ({
     clearEdgeClickTimer,
     selectEdge: setSelectedEdgeId,
@@ -492,6 +500,7 @@ export function useGraphCanvasSurfaceActions({
     setNodeColor: setNodeColorBridge,
     deleteNode: deleteNodeBridge,
     exportNodePdf: exportNodePdfBridge,
+    runCommandTask: runCommandTaskBridge,
     createGraphDocument: handleGraphCanvasCreateDocumentBridge,
   }), [
     clearEdgeClickTimer,
@@ -501,6 +510,7 @@ export function useGraphCanvasSurfaceActions({
     setNodeColorBridge,
     deleteNodeBridge,
     exportNodePdfBridge,
+    runCommandTaskBridge,
     handleGraphCanvasClearHoveredTooltip,
     handleGraphCanvasCreateDocumentBridge,
     handleGraphCanvasDeleteEdgeBridge,
