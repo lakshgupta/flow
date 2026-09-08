@@ -3,7 +3,7 @@ id: development/20260908-004-FIX-command-run-ux/fix-4-editor-run-sync
 type: task
 graph: development/20260908-004-FIX-command-run-ux
 title: 'Run the saved Taskfile the user sees: flush edits before run and compose body on edit'
-description: 'AC: runs execute the YAML visible in the editor (flush-before-run ordering test); YAML edits preserve the Output section (composition tests); mid-edit block loss keeps previous Taskfile'
+description: '''AC: runs execute the YAML visible in the editor (flush-before-run ordering test); YAML edits preserve the Output section (composition tests); mid-edit block loss keeps previous Taskfile'' (commit: 7e3f6be)'
 tags:
     - fix
 status: Done
