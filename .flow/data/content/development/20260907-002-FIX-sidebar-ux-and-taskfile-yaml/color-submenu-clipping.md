@@ -3,7 +3,7 @@ id: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml/color-submenu-clip
 type: task
 graph: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml
 title: Fix vertically clipped graph color submenu
-description: 'Portal DropdownMenuSubContent so nested menus escape sidebar scroll clipping (commit: 8c2efcc)'
+description: 'Portal DropdownMenuSubContent so nested menus escape sidebar scroll clipping (commit: f7d7fca)'
 tags:
     - fix
     - frontend

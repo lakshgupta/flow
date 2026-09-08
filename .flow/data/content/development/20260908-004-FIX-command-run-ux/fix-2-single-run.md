@@ -3,7 +3,7 @@ id: development/20260908-004-FIX-command-run-ux/fix-2-single-run
 type: task
 graph: development/20260908-004-FIX-command-run-ux
 title: Allow one active run per command node
-description: '''AC: while a run is active all run buttons are disabled and a second POST /run for the same command returns 409; covered by component + httpapi tests'' (commit: 7e3f6be)'
+description: '''AC: while a run is active all run buttons are disabled and a second POST /run for the same command returns 409; covered by component + httpapi tests'' (commit: 4ec9d3a)'
 tags:
     - fix
 status: Done

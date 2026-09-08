@@ -3,7 +3,7 @@ id: development/20260906-002-FIX-pdf-export-entrypoints/flush-task
 type: task
 graph: development/20260906-002-FIX-pdf-export-entrypoints
 title: Restore designed PDF export entry points
-description: 'Add the two missing entry points from design/20260822-006-FEAT-pdf-export: node card context menu and editor header export action (validated: 330/330 vitest pass, tsc clean). Commit: d0a81e0'
+description: 'Add the two missing entry points from design/20260822-006-FEAT-pdf-export: node card context menu and editor header export action (validated: 330/330 vitest pass, tsc clean). Commit: 1c17b4f'
 tags:
     - fix
     - pdf-export

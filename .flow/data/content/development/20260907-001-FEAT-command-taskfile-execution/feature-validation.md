@@ -3,7 +3,7 @@ id: development/20260907-001-FEAT-command-taskfile-execution/feature-validation
 type: task
 graph: development/20260907-001-FEAT-command-taskfile-execution
 title: Feature-wide validation and manual smoke
-description: '''Full go test + vitest + tsc + deps smoke (design: Testing Strategy)'' (commit: 8c2efcc)'
+description: '''Full go test + vitest + tsc + deps smoke (design: Testing Strategy)'' (commit: f7d7fca)'
 tags:
     - test
 status: Done

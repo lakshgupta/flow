@@ -3,7 +3,7 @@ id: development/20260906-001-FIX-ui-node-save-sync/flush-note
 type: note
 graph: development/20260906-001-FIX-ui-node-save-sync
 title: Node edits lost on UI teardown — root cause and fix
-description: 'Root cause: UI actions unmount the active editor without flushing its live content. Fixed across 1e8ca90 (core) and ffe802d (rename flush + dirty-form-state check); settings work committed separately as 5ce55a7.'
+description: 'Root cause: UI actions unmount the active editor without flushing its live content. Fixed across 600c2a0 (core) and 338a5af (rename flush + dirty-form-state check); settings work committed separately as 120dde8.'
 tags:
     - fix
     - autosave

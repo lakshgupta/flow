@@ -3,7 +3,7 @@ id: development/20260907-003-FIX-backlog-command-ui-and-flow-init/validation
 type: task
 graph: development/20260907-003-FIX-backlog-command-ui-and-flow-init
 title: Validate all backlog fixes
-description: 'Run go test ./..., vitest, tsc, and flow init/CLI smoke for the fixes in this sub-graph. Done — all suites green. (commit: 8c2efcc)'
+description: 'Run go test ./..., vitest, tsc, and flow init/CLI smoke for the fixes in this sub-graph. Done — all suites green. (commit: f7d7fca)'
 tags:
     - test
 status: Done

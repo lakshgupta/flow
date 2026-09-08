@@ -3,7 +3,7 @@ id: design/20260907-001-FEAT-command-taskfile-execution/implement
 type: task
 graph: design/20260907-001-FEAT-command-taskfile-execution
 title: Implement command nodes as Taskfiles
-description: '''Implement command nodes as Taskfiles — all development tasks Done, feature validated (go/frontend suites + manual smoke). Validation: development/20260907-001-FEAT-command-taskfile-execution/feature-validation'' (commit: 8c2efcc)'
+description: '''Implement command nodes as Taskfiles — all development tasks Done, feature validated (go/frontend suites + manual smoke). Validation: development/20260907-001-FEAT-command-taskfile-execution/feature-validation'' (commit: f7d7fca)'
 tags:
     - feature
 status: Done

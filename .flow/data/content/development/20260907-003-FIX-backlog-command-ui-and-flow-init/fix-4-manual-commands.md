@@ -3,7 +3,7 @@ id: development/20260907-003-FIX-backlog-command-ui-and-flow-init/fix-4-manual-c
 type: task
 graph: development/20260907-003-FIX-backlog-command-ui-and-flow-init
 title: Document Working with Commands node in the manual
-description: '''Backlog: add a manual section explaining how to run commands via the CLI and the GUI.'' (commit: 8c2efcc)'
+description: '''Backlog: add a manual section explaining how to run commands via the CLI and the GUI.'' (commit: f7d7fca)'
 tags:
     - doc
 status: Done

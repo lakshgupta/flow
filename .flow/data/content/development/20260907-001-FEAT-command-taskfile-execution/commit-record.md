@@ -3,7 +3,7 @@ id: development/20260907-001-FEAT-command-taskfile-execution/commit-record
 type: note
 graph: development/20260907-001-FEAT-command-taskfile-execution
 title: 'Commit: command-Taskfile feature and companion fix streams'
-description: 'Commit 8c2efcc: scope, task-node mapping, validation status, and exclusions for the command-Taskfile work commit'
+description: 'Commit f7d7fca: scope, task-node mapping, validation status, and exclusions for the command-Taskfile work commit'
 tags:
     - commit
 links:

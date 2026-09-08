@@ -3,7 +3,7 @@ id: development/20260907-001-FEAT-command-taskfile-execution/taskfile-runtime
 type: task
 graph: development/20260907-001-FEAT-command-taskfile-execution
 title: Implement go-task runtime core in internal/execution
-description: '''go-task dep + taskfile.go: build source (Output split, legacy synth), list tasks, run task + registry, output persistence. Done: go test ./internal/execution/... ok (16 tests: legacy synth, raw/fenced YAML, Output-section exclusion incl. run-level, prose rejection, list+internal filter, success/failure exit-3/timeout/default/unknown-task, OnComplete, WriteOutputSection replace/append/64KB cap, registry concurrency); temp-file cleanup asserted empty; markdown validation relaxed (run OR Taskfile body) with legacy run-wins-over-prose preserved; full go test ./... 13 packages ok'' (commit: 8c2efcc)'
+description: '''go-task dep + taskfile.go: build source (Output split, legacy synth), list tasks, run task + registry, output persistence. Done: go test ./internal/execution/... ok (16 tests: legacy synth, raw/fenced YAML, Output-section exclusion incl. run-level, prose rejection, list+internal filter, success/failure exit-3/timeout/default/unknown-task, OnComplete, WriteOutputSection replace/append/64KB cap, registry concurrency); temp-file cleanup asserted empty; markdown validation relaxed (run OR Taskfile body) with legacy run-wins-over-prose preserved; full go test ./... 13 packages ok'' (commit: f7d7fca)'
 tags:
     - implementation
 status: Done

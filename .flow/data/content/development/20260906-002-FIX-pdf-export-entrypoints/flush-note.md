@@ -3,7 +3,7 @@ id: development/20260906-002-FIX-pdf-export-entrypoints/flush-note
 type: note
 graph: development/20260906-002-FIX-pdf-export-entrypoints
 title: PDF export missing entry points — root cause and fix
-description: 'PDF export code was never removed; two designed entry points were never implemented. Root cause, fix decision, and validation recorded in body. (commit: d0a81e0)'
+description: 'PDF export code was never removed; two designed entry points were never implemented. Root cause, fix decision, and validation recorded in body. (commit: 1c17b4f)'
 tags:
     - fix
     - pdf-export

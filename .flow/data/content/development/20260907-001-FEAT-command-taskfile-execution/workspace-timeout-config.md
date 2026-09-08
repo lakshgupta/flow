@@ -3,7 +3,7 @@ id: development/20260907-001-FEAT-command-taskfile-execution/workspace-timeout-c
 type: task
 graph: development/20260907-001-FEAT-command-taskfile-execution
 title: Add per-workspace command timeout config
-description: '''internal/config Commands{Timeout} + flow configure --command-timeout. Done: go test ./internal/config/... ok (5 new tests: default fallback, 30m parse, invalid duration, non-positive, write/read round-trip); CLI smoke on temp workspace persists commands.timeout: 45m in flow.yaml'' (commit: 8c2efcc)'
+description: '''internal/config Commands{Timeout} + flow configure --command-timeout. Done: go test ./internal/config/... ok (5 new tests: default fallback, 30m parse, invalid duration, non-positive, write/read round-trip); CLI smoke on temp workspace persists commands.timeout: 45m in flow.yaml'' (commit: f7d7fca)'
 tags:
     - config
 status: Done

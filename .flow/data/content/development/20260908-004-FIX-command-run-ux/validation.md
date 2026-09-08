@@ -3,7 +3,7 @@ id: development/20260908-004-FIX-command-run-ux/validation
 type: task
 graph: development/20260908-004-FIX-command-run-ux
 title: Validate command run UX fixes
-description: '''AC: go test ./... ok, npm test all pass, tsc --noEmit clean, graph validates'' (commit: 7e3f6be)'
+description: '''AC: go test ./... ok, npm test all pass, tsc --noEmit clean, graph validates'' (commit: 4ec9d3a)'
 tags:
     - test
 status: Done

@@ -3,7 +3,7 @@ id: development/20260908-004-FIX-command-run-ux/fix-1-phantom-tasks
 type: task
 graph: development/20260908-004-FIX-command-run-ux
 title: Stop rendering nested Taskfile keys as tasks
-description: '''AC: keys nested under a task (cmds:, deps:, env:) never render as runnable tasks; parser tests cover nested/shallow/comment cases'' (commit: 7e3f6be)'
+description: '''AC: keys nested under a task (cmds:, deps:, env:) never render as runnable tasks; parser tests cover nested/shallow/comment cases'' (commit: 4ec9d3a)'
 tags:
     - fix
 status: Done

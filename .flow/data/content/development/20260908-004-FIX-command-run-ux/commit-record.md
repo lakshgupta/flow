@@ -3,7 +3,7 @@ id: development/20260908-004-FIX-command-run-ux/commit-record
 type: note
 graph: development/20260908-004-FIX-command-run-ux
 title: Commit record — command-run UX fix stream
-description: Commit scope, task mapping, validation, and exclusions — committed as 7e3f6be
+description: Commit scope, task mapping, validation, and exclusions — committed as 4ec9d3a
 tags:
     - commit
 links:

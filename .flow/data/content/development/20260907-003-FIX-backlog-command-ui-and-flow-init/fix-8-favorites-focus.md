@@ -3,7 +3,7 @@ id: development/20260907-003-FIX-backlog-command-ui-and-flow-init/fix-8-favorite
 type: task
 graph: development/20260907-003-FIX-backlog-command-ui-and-flow-init
 title: Favorites click opens canvas and focuses graph in content tree
-description: '''Backlog: clicking a graph in the favorites section should open the canvas view and move focus to that graph in the content tree.'' (commit: 8c2efcc)'
+description: '''Backlog: clicking a graph in the favorites section should open the canvas view and move focus to that graph in the content tree.'' (commit: f7d7fca)'
 tags:
     - fix
     - frontend
