@@ -30,6 +30,10 @@ type UseThreadPanelActionsArgs = {
   updateFormField: (field: keyof DocumentFormState, value: string) => void;
   updateThreadFormField: (documentId: string, field: keyof DocumentFormState, value: string) => void;
   saveThreadDocument: (documentId: string) => void;
+  /** Flush every pending editor save (debounced emits + autosave timers) to
+   *  disk. Awaited before command runs so the backend executes what the user
+   *  sees, not the last autosaved snapshot. */
+  flushPendingSaves: () => Promise<void>;
   setThreadPanelSavePending: (documentId: string, pending: boolean) => void;
   toggleCenterDocumentSidePanel: (mode: "properties") => void;
   addOutgoingLink: (nodeId: string) => void;
@@ -60,6 +64,7 @@ export function useThreadPanelActions({
   updateFormField,
   updateThreadFormField,
   saveThreadDocument,
+  flushPendingSaves,
   setThreadPanelSavePending,
   toggleCenterDocumentSidePanel,
   addOutgoingLink,
@@ -87,6 +92,7 @@ export function useThreadPanelActions({
     updateFormField,
     updateThreadFormField,
     saveThreadDocument,
+    flushPendingSaves,
     setThreadPanelSavePending,
     toggleCenterDocumentSidePanel,
     addOutgoingLink,
@@ -160,6 +166,8 @@ export function useThreadPanelActions({
     actionRefs.current.setThreadPanelSavePending(documentId, pending);
   }, []);
 
+  const handleFlushPendingSaves = useCallback(() => actionRefs.current.flushPendingSaves(), []);
+
   const handleThreadCenterDocumentSidePanelToggle = useCallback((mode: "properties") => {
     actionRefs.current.toggleCenterDocumentSidePanel(mode);
   }, []);
@@ -216,6 +224,7 @@ export function useThreadPanelActions({
     updateFormField: handleThreadFormFieldChange,
     updateThreadFormField: handleThreadPanelFieldChange,
     saveThreadDocument: handleThreadPanelSave,
+    flushPendingSaves: handleFlushPendingSaves,
     setThreadPanelSavePending: handleThreadPanelSavePending,
     toggleCenterDocumentSidePanel: handleThreadCenterDocumentSidePanelToggle,
     addOutgoingLink: handleThreadAddOutgoingLink,
@@ -242,6 +251,7 @@ export function useThreadPanelActions({
     handleThreadFormFieldChange,
     handleThreadPanelFieldChange,
     handleThreadPanelSave,
+    handleFlushPendingSaves,
     handleThreadPanelSavePending,
     handleThreadHomeFormFieldChange,
     handleThreadInlineReferenceOpen,

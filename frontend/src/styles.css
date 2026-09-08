@@ -3119,6 +3119,36 @@ pre {
   border-color: rgba(220, 38, 38, 0.3);
 }
 
+.command-run-badge-cancelled {
+  background: rgba(107, 114, 128, 0.14);
+  color: var(--muted-foreground, #4b5563);
+  border-color: rgba(107, 114, 128, 0.3);
+}
+
+.command-run-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.command-run-cancel:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.16);
+}
+
+.command-run-cancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .command-run-task {
   font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
   font-size: 0.78rem;

@@ -113,38 +113,44 @@ func TestCommandRunStreamPushesLiveOutputWhileRunning(t *testing.T) {
 
 	start := performJSONRequestWithBody[commandRunStartResponse](t, handler, http.MethodPost, "/api/commands/cmd-tf-live/run", map[string]any{"task": ""})
 
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/command-runs/"+start.RunID+"/stream", nil)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		handler.ServeHTTP(recorder, request)
-	}()
+	// A real HTTP server keeps the streaming test race-free: an in-memory
+	// ResponseRecorder is not safe to read while the handler goroutine
+	// writes to it.
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	response, err := client.Get(server.URL + "/api/command-runs/" + start.RunID + "/stream")
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", response.StatusCode)
+	}
 
 	var snapshots []commandRunStatusResponse
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		events := readSSEEvents(t, recorder, 250*time.Millisecond)
-		for _, event := range events {
-			if event.Event != "run" {
-				continue
-			}
+	scanner := bufio.NewScanner(response.Body)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	var event, data string
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			data = strings.TrimPrefix(line, "data: ")
+		case line == "" && event == "run":
 			var payload commandRunStatusResponse
-			if err := json.Unmarshal([]byte(event.Data), &payload); err == nil {
+			if json.Unmarshal([]byte(data), &payload) == nil {
 				snapshots = append(snapshots, payload)
 			}
+			event, data = "", ""
 		}
-		terminal := false
-		for _, snapshot := range snapshots {
-			if snapshot.Status != "running" {
-				terminal = true
-			}
-		}
-		if terminal {
+		if len(snapshots) > 0 && snapshots[len(snapshots)-1].Status != "running" {
 			break
 		}
 	}
-	<-done
 
 	if len(snapshots) < 2 {
 		t.Fatalf("received %d snapshots, want at least 2 (running + terminal)", len(snapshots))

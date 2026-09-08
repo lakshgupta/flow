@@ -369,6 +369,87 @@ func TestRunTaskfileTaskTimesOutPerWorkspaceConfig(t *testing.T) {
 	}
 }
 
+func TestCancelRunTerminatesTaskWithCancelledStatus(t *testing.T) {
+	t.Parallel()
+
+	root := createExecutionTestWorkspace(t)
+	registry := NewRunRegistry()
+	body := "version: '3'\n\ntasks:\n  slow:\n    cmds:\n      - sleep 5\n"
+	writeCommandDocument(t, root, "commands/cancel.md", newTestCommand("cmd-cancel", body))
+
+	document, err := ResolveCommandDocument(root, "cmd-cancel")
+	if err != nil {
+		t.Fatalf("ResolveCommandDocument() error = %v", err)
+	}
+
+	started, err := registry.RunTaskfileTask(root, document, "slow", TaskRunOptions{})
+	if err != nil {
+		t.Fatalf("RunTaskfileTask() error = %v", err)
+	}
+
+	run, ok := registry.CancelRun(started.ID)
+	if !ok {
+		t.Fatalf("CancelRun() ok = false, want true")
+	}
+	if run.Status != TaskRunStatusCancelled {
+		t.Fatalf("status = %q, want cancelled (error: %s)", run.Status, run.Error)
+	}
+	if run.Error != "task cancelled" {
+		t.Fatalf("error = %q, want task cancelled", run.Error)
+	}
+	if run.FinishedAt.IsZero() {
+		t.Fatalf("FinishedAt not set on cancelled run")
+	}
+
+	// Terminal runs cannot be cancelled again.
+	if _, ok := registry.CancelRun(started.ID); ok {
+		t.Fatalf("CancelRun() on terminal run ok = true, want false")
+	}
+	assertTempTaskfilesCleaned(t, root)
+}
+
+func TestCancelRunUnknownRunIsNoOp(t *testing.T) {
+	t.Parallel()
+
+	registry := NewRunRegistry()
+	if _, ok := registry.CancelRun("run-does-not-exist"); ok {
+		t.Fatalf("CancelRun() on unknown run ok = true, want false")
+	}
+}
+
+func TestActiveRunForCommandTracksRunningTask(t *testing.T) {
+	t.Parallel()
+
+	root := createExecutionTestWorkspace(t)
+	registry := NewRunRegistry()
+	body := "version: '3'\n\ntasks:\n  slow:\n    cmds:\n      - sleep 5\n"
+	writeCommandDocument(t, root, "commands/active.md", newTestCommand("cmd-active", body))
+
+	document, err := ResolveCommandDocument(root, "cmd-active")
+	if err != nil {
+		t.Fatalf("ResolveCommandDocument() error = %v", err)
+	}
+
+	started, err := registry.RunTaskfileTask(root, document, "slow", TaskRunOptions{})
+	if err != nil {
+		t.Fatalf("RunTaskfileTask() error = %v", err)
+	}
+
+	active, ok := registry.ActiveRunForCommand("cmd-active")
+	if !ok || active.ID != started.ID {
+		t.Fatalf("ActiveRunForCommand() = %#v, %v; want running run %s", active, ok, started.ID)
+	}
+	if _, ok := registry.ActiveRunForCommand("cmd-other"); ok {
+		t.Fatalf("ActiveRunForCommand() for unrelated command ok = true, want false")
+	}
+
+	registry.CancelRun(started.ID)
+	waitForTerminalRun(t, registry, started.ID)
+	if _, ok := registry.ActiveRunForCommand("cmd-active"); ok {
+		t.Fatalf("ActiveRunForCommand() after terminal run ok = true, want false")
+	}
+}
+
 func TestRunTaskfileTaskInvokesOnComplete(t *testing.T) {
 	t.Parallel()
 

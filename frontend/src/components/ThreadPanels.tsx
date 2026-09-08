@@ -10,7 +10,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
 
-import { commandBodyWithTaskfile, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
+import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { parseFlowAssetHref, parseFlowDateHref, parseFlowReferenceHref } from "../richText";
@@ -72,6 +72,10 @@ export type ThreadPanelActions = {
   updateThreadFormField: (documentId: string, field: keyof DocumentFormState, value: string) => void;
   /** Persist one thread panel's document from its own form state. */
   saveThreadDocument: (documentId: string) => void;
+  /** Flush every pending editor save (debounced emits + autosave timers) to
+   *  disk. Awaited before command runs so the backend executes what the user
+   *  sees, not the last autosaved snapshot. */
+  flushPendingSaves: () => Promise<void>;
   /** Track whether a panel has a debounced save in flight (unload flush). */
   setThreadPanelSavePending: (documentId: string, pending: boolean) => void;
   toggleCenterDocumentSidePanel: (mode: "properties") => void;
@@ -502,12 +506,17 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
                 ariaLabel="Taskfile YAML editor"
                 inlineReferences={panelDocument.inlineReferences}
                 onChange={(value) => {
-									if (value !== formState.body) {
-										handleFieldChange("body", value);
-									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
-										handleFieldChange("body", value);
-									}
-								}}
+                  // The editor shows only the fenced YAML block; recompose the
+                  // full body (preserving the persisted Output section) so a
+                  // YAML edit never drops run history and the saved file keeps
+                  // the composed shape the run path executes.
+                  const nextBody = commandBodyFromEditorDraft(value, formState.body);
+                  if (nextBody !== formState.body) {
+                    handleFieldChange("body", nextBody);
+                  } else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
+                    handleFieldChange("body", value);
+                  }
+                }}
                 onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
                 onDateOpen={actions.openDate}
                 onAssetOpenInThread={(assetHref, assetName, kind) => {
@@ -547,13 +556,12 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
               />
             )}
           </div>
-        </div>
-
-        {panelDocument.type === "command" && (
+        </div>            {panelDocument.type === "command" && (
           <CommandTasksPanel
             documentId={panel.documentId}
             body={formState.body}
             onRunFinished={() => actions.refreshThreadDocument(panel.documentId)}
+            beforeRun={actions.flushPendingSaves}
           />
         )}
 

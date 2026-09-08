@@ -31,6 +31,8 @@ type UseRightRailDocumentActionsArgs = {
   exportSelectedDocumentPdf: () => void;
   handleGraphCanvasFilesDrop: (files: FileList | File[]) => Promise<void> | void;
   handleInspectDocument: (documentId: string, graphPath: string) => void;
+  /** Flush pending debounced editor saves to disk (awaited before command runs). */
+  flushPendingSaves: () => Promise<void>;
   selectedDocumentRef: MutableRefObject<DocumentResponse | null>;
 };
 
@@ -46,6 +48,7 @@ export function useRightRailDocumentActions({
   exportSelectedDocumentPdf,
   handleGraphCanvasFilesDrop,
   handleInspectDocument,
+  flushPendingSaves,
   selectedDocumentRef,
 }: UseRightRailDocumentActionsArgs): DocumentEditorPaneProps["actions"] {
   const actionRefs = useLatestRef({
@@ -60,6 +63,7 @@ export function useRightRailDocumentActions({
   exportSelectedDocumentPdf,
     handleGraphCanvasFilesDrop,
     handleInspectDocument,
+    flushPendingSaves,
   });
 
   const handleRightRailDocumentToggleMaximize = useCallback(() => {
@@ -106,6 +110,8 @@ export function useRightRailDocumentActions({
     void actionRefs.current.handleGraphCanvasFilesDrop(files);
   }, []);
 
+  const handleRightRailDocumentFlushPendingSaves = useCallback(() => actionRefs.current.flushPendingSaves(), []);
+
   const handleRightRailDocumentInspect = useCallback((documentId: string, graphPath: string) => {
     actionRefs.current.handleInspectDocument(documentId, graphPath);
   }, []);
@@ -122,6 +128,7 @@ export function useRightRailDocumentActions({
     exportPdf: handleRightRailDocumentExportPdf,
     handleFilesDrop: handleRightRailDocumentFilesDrop,
     inspectDocument: handleRightRailDocumentInspect,
+    flushPendingSaves: handleRightRailDocumentFlushPendingSaves,
   }), [
     handleRightRailDocumentAssetOpen,
     handleRightRailDocumentClearEditorScrollTarget,
@@ -129,6 +136,7 @@ export function useRightRailDocumentActions({
     handleRightRailDocumentClose,
     handleRightRailDocumentDateOpen,
     handleRightRailDocumentFilesDrop,
+    handleRightRailDocumentFlushPendingSaves,
     handleRightRailDocumentFormFieldChange,
     handleRightRailDocumentInlineReferenceOpen,
     handleRightRailDocumentInspect,

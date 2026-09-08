@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fileNameFromPath, generateTOC, headingDisplayText, headingIdFromText, normalizeHomeBodyForSave } from "./docUtils";
+import { commandBodyFromEditorDraft, fileNameFromPath, generateTOC, headingDisplayText, headingIdFromText, normalizeHomeBodyForSave, parseTaskfileYaml } from "./docUtils";
 
 describe("docUtils", () => {
   it("normalizes heading text into stable ids", () => {
@@ -35,6 +35,68 @@ describe("docUtils", () => {
   it("extracts the file name from slash-separated paths", () => {
     expect(fileNameFromPath("graphs/execution/task.md")).toBe("task.md");
     expect(fileNameFromPath("note.md")).toBe("note.md");
+  });
+
+  it("parses task entries without treating nested keys as tasks", () => {
+    const yaml = [
+      "version: '3'",
+      "",
+      "tasks:",
+      "  default:",
+      "    desc: Say hello",
+      "    cmds:",
+      "      - echo one",
+      "      - echo two",
+      "  build:",
+      "    deps: [test]",
+      "    cmds:",
+      "      - go build",
+      "    env:",
+      "      FOO: bar",
+    ].join("\n");
+    expect(parseTaskfileYaml(yaml)).toEqual([
+      { name: "default", desc: "Say hello" },
+      { name: "build", desc: "" },
+    ]);
+  });
+
+  it("stops the tasks section at a shallower key", () => {
+    const yaml = ["tasks:", "  default:", "    cmds:", "      - echo one", "version: '3'"].join("\n");
+    expect(parseTaskfileYaml(yaml)).toEqual([{ name: "default", desc: "" }]);
+  });
+
+  it("ignores comments, blank lines, and list items inside task bodies", () => {
+    const yaml = [
+      "tasks:",
+      "  # comment at task level",
+      "  default:",
+      "    # nested comment",
+      "    cmds:",
+      "      - echo one",
+      "",
+      "  second:",
+      "    desc: Two",
+    ].join("\n");
+    expect(parseTaskfileYaml(yaml)).toEqual([
+      { name: "default", desc: "" },
+      { name: "second", desc: "Two" },
+    ]);
+  });
+
+  it("recomposes the body from an editor draft while preserving the Output section", () => {
+    const previous = "```yaml\nversion: '3'\n\ntasks:\n  default:\n    cmds:\n      - echo hi\n```\n\n## Output\n\nold output\n";
+    const draft = "```yaml\nversion: '3'\n\ntasks:\n  default:\n    cmds:\n      - echo hi there\n```";
+    const next = commandBodyFromEditorDraft(draft, previous);
+    expect(next).toBe("```yaml\nversion: '3'\n\ntasks:\n  default:\n    cmds:\n      - echo hi there\n```\n\n## Output\n\nold output\n");
+    // The run path parses the YAML from the composed body.
+    expect(parseTaskfileYaml(next)).toEqual([{ name: "default", desc: "" }]);
+  });
+
+  it("keeps the previous Taskfile when the draft has no yaml block yet", () => {
+    const previous = "```yaml\ntasks:\n  default:\n    cmds:\n      - echo hi\n```\n\n## Output\n\nhello\n";
+    // Mid-edit drafts can transiently lose the fenced block; the previous
+    // Taskfile must survive so an in-progress edit cannot gut the runner.
+    expect(commandBodyFromEditorDraft("", previous)).toBe("```yaml\ntasks:\n  default:\n    cmds:\n      - echo hi\n```\n\n## Output\n\nhello\n");
   });
 
   it("normalizes Home body saves when content is only empty paragraphs", () => {

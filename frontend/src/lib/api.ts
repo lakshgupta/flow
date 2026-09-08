@@ -137,7 +137,7 @@ export type CommandRunStatus = {
   runId: string;
   commandId: string;
   taskName: string;
-  status: "running" | "success" | "failed" | "timeout";
+  status: "running" | "success" | "failed" | "timeout" | "cancelled";
   exitCode: number;
   error: string;
   output: string;
@@ -160,6 +160,14 @@ export async function startCommandRun(documentId: string, task: string): Promise
 
 export async function loadCommandRunStatus(runId: string): Promise<CommandRunStatus> {
   return requestJSON<CommandRunStatus>(`/api/command-runs/${encodeURIComponent(runId)}`);
+}
+
+/** Cancels a running task run. Resolves with the terminal (cancelled)
+ *  snapshot; rejects when the run is unknown or already finished. */
+export async function cancelCommandRun(runId: string): Promise<CommandRunStatus> {
+  return requestJSON<CommandRunStatus>(`/api/command-runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+  });
 }
 
 /** Subscribes to one command run via Server-Sent Events. The first event

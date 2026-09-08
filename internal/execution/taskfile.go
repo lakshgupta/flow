@@ -42,10 +42,11 @@ type TaskRunStatus string
 
 // Supported task run statuses.
 const (
-	TaskRunStatusRunning TaskRunStatus = "running"
-	TaskRunStatusSuccess TaskRunStatus = "success"
-	TaskRunStatusFailed  TaskRunStatus = "failed"
-	TaskRunStatusTimeout TaskRunStatus = "timeout"
+	TaskRunStatusRunning   TaskRunStatus = "running"
+	TaskRunStatusSuccess   TaskRunStatus = "success"
+	TaskRunStatusFailed    TaskRunStatus = "failed"
+	TaskRunStatusTimeout   TaskRunStatus = "timeout"
+	TaskRunStatusCancelled TaskRunStatus = "cancelled"
 )
 
 // TaskRun is a snapshot of one command-node task run.
@@ -97,6 +98,11 @@ type taskRunRecord struct {
 	run   TaskRun
 	buf   *cappedBuffer
 	limit int
+	// ctx is the run's cancelable context; cancel aborts it. Set in start
+	// when the run is created; ctx is nil and cancel is nil once the run is
+	// terminal.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // NewRunRegistry creates an empty run registry.
@@ -149,6 +155,7 @@ func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) 
 	defer registry.mu.Unlock()
 	registry.nextID++
 	id := fmt.Sprintf("run-%d", registry.nextID)
+	ctx, cancel := context.WithCancel(context.Background())
 	record := &taskRunRecord{
 		run: TaskRun{
 			ID:        id,
@@ -156,8 +163,10 @@ func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) 
 			TaskName:  taskName,
 			Status:    TaskRunStatusRunning,
 		},
-		buf:   &cappedBuffer{limit: outputLimit},
-		limit: outputLimit,
+		buf:    &cappedBuffer{limit: outputLimit},
+		limit:  outputLimit,
+		ctx:    ctx,
+		cancel: cancel,
 	}
 	registry.runs[id] = record
 	registry.notify(id)
@@ -176,6 +185,8 @@ func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus,
 	if runErr != nil {
 		record.run.Error = runErr.Error()
 	}
+	record.ctx = nil
+	record.cancel = nil
 	registry.notify(record.run.ID)
 }
 
@@ -189,6 +200,62 @@ func (registry *RunRegistry) Snapshot(runID string) (TaskRun, bool) {
 	}
 	snapshot := record.run
 	snapshot.Output = record.buf.String()
+	return snapshot, true
+}
+
+// ActiveRunForCommand returns the currently running run of a command node, if
+// any. The single-active-run guarantee is enforced by callers: the HTTP run
+// endpoint refuses to start a second run while this returns a run.
+func (registry *RunRegistry) ActiveRunForCommand(commandID string) (TaskRun, bool) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	var latestID string
+	for id, record := range registry.runs {
+		if record.run.CommandID != commandID || record.run.Status != TaskRunStatusRunning {
+			continue
+		}
+		if latestID == "" || id > latestID {
+			latestID = id
+		}
+	}
+	if latestID == "" {
+		return TaskRun{}, false
+	}
+	snapshot := registry.runs[latestID].run
+	snapshot.Output = registry.runs[latestID].buf.String()
+	return snapshot, true
+}
+
+// CancelRun aborts a running task: it cancels the run's context (the executor
+// goroutine observes the cancellation, marks the run cancelled, and releases
+// resources) and returns the resulting snapshot. Cancelling an unknown or
+// already-terminal run is a no-op reported by the returned bool.
+func (registry *RunRegistry) CancelRun(runID string) (TaskRun, bool) {
+	registry.mu.Lock()
+	record, ok := registry.runs[runID]
+	if !ok || record.run.Status != TaskRunStatusRunning {
+		registry.mu.Unlock()
+		return TaskRun{}, false
+	}
+	cancel := record.cancel
+	registry.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, ok := registry.Snapshot(runID)
+		if !ok {
+			return TaskRun{}, false
+		}
+		if snapshot.Status != TaskRunStatusRunning {
+			return snapshot, true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snapshot, _ := registry.Snapshot(runID)
 	return snapshot, true
 }
 
@@ -564,7 +631,13 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 		defer os.Remove(taskfilePath)
 		registry.mu.Lock()
 		record.run.StartedAt = time.Now()
+		runCtx := record.ctx
 		registry.mu.Unlock()
+		if runCtx == nil {
+			// The run reached a terminal state before the executor started
+			// (e.g. cancelled pre-run); nothing to execute.
+			return
+		}
 
 		if err := executor.Setup(); err != nil {
 			registry.finish(record, TaskRunStatusFailed, 1, fmt.Errorf("parse taskfile: %w", err))
@@ -583,18 +656,23 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 		record.run.TaskName = resolvedName
 		registry.mu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(runCtx, timeout)
 		defer cancel()
 
 		runErr := executor.Run(ctx, &task.Call{Task: resolvedName})
 		status := TaskRunStatusSuccess
 		exitCode := 0
 		if runErr != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
 				status = TaskRunStatusTimeout
 				runErr = fmt.Errorf("task timed out after %s", timeout)
 				exitCode = 1
-			} else {
+			case errors.Is(ctx.Err(), context.Canceled):
+				status = TaskRunStatusCancelled
+				runErr = fmt.Errorf("task cancelled")
+				exitCode = 1
+			default:
 				status = TaskRunStatusFailed
 				exitCode = exitCodeFromError(runErr)
 			}

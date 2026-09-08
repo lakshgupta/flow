@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditableThreadDocumentPanel, type ThreadPanelActions } from "./ThreadPanels";
-import { loadCommandTasks, startCommandRun, loadCommandRunStatus, streamCommandRunStatus } from "../lib/api";
+import { loadCommandTasks, startCommandRun, loadCommandRunStatus, streamCommandRunStatus, cancelCommandRun } from "../lib/api";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
 vi.mock("../lib/api", () => ({
@@ -10,12 +10,14 @@ vi.mock("../lib/api", () => ({
   startCommandRun: vi.fn(),
   loadCommandRunStatus: vi.fn(),
   streamCommandRunStatus: vi.fn(),
+  cancelCommandRun: vi.fn(),
 }));
 
 const mockedLoadTasks = vi.mocked(loadCommandTasks);
 const mockedStartRun = vi.mocked(startCommandRun);
 const mockedRunStatus = vi.mocked(loadCommandRunStatus);
 const mockedStreamStatus = vi.mocked(streamCommandRunStatus);
+const mockedCancelRun = vi.mocked(cancelCommandRun);
 
 function makeCommandDocument(body: string): DocumentResponse {
   return {
@@ -64,6 +66,7 @@ function makeActions(): ThreadPanelActions {
     updateFormField: vi.fn(),
     updateThreadFormField: vi.fn(),
     saveThreadDocument: vi.fn(),
+    flushPendingSaves: vi.fn(() => Promise.resolve()),
     setThreadPanelSavePending: vi.fn(),
     toggleCenterDocumentSidePanel: vi.fn(),
     addOutgoingLink: vi.fn(),
@@ -81,6 +84,7 @@ function makeActions(): ThreadPanelActions {
 const YAML_BODY = "version: '3'\ntasks:\n  default:\n    cmds:\n      - echo hi\n";
 const YAML_BODY_WITH_CODEBLOCK = "```yaml\n" + YAML_BODY + "```";
 const BODY_WITH_OUTPUT = `${YAML_BODY_WITH_CODEBLOCK}\n\n## Output\n\nhello-from-run\n`;
+const TWO_TASK_BODY = "```yaml\nversion: '3'\n\ntasks:\n  default:\n    cmds:\n      - echo hi\n  second:\n    desc: Second task\n    cmds:\n      - echo two\n```";
 
 function renderPanel(body: string) {
   const actions = makeActions();
@@ -394,5 +398,174 @@ describe("EditableThreadDocumentPanel command documents", () => {
     await waitFor(() => {
       expect(screen.getByText("boom")).toBeDefined();
     });
+  });
+
+  it("disables other run buttons while a task is running", async () => {
+    renderPanel(TWO_TASK_BODY);
+
+    // Fall back to polling so the terminal transition below is observed.
+    mockedStreamStatus.mockImplementation((_runId, _onUpdate, onError) => {
+      queueMicrotask(() => onError(new Error("no sse")));
+      return () => {};
+    });
+    mockedStartRun.mockResolvedValue({ runId: "run-conc" });
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-conc",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "running",
+      exitCode: 0,
+      error: "",
+      output: "",
+      startedAt: new Date().toISOString(),
+      finishedAt: "",
+      durationMs: 0,
+    });
+
+    fireEvent.click(await screen.findByLabelText("Run default"));
+
+    // While the run is active, the other task's run button is disabled and
+    // the running task's own button is disabled too.
+    await waitFor(() => {
+      expect(screen.getByLabelText("Run second")).toBeDisabled();
+    });
+    expect(screen.getByLabelText("Run default")).toBeDisabled();
+
+    // Terminal status re-enables the buttons.
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-conc",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "success",
+      exitCode: 0,
+      error: "",
+      output: "done\n",
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: 3,
+    });
+    await waitFor(
+      () => {
+        expect(screen.getByLabelText("Run second")).toBeEnabled();
+      },
+      { timeout: 5000 },
+    );
+  });
+
+  it("cancels a running task and shows the cancelled state", async () => {
+    renderPanel(YAML_BODY);
+
+    // Fall back to polling deterministically (overriding any stream mock a
+    // previous test installed) and keep the polled status running.
+    mockedStreamStatus.mockImplementation((_runId, _onUpdate, onError) => {
+      queueMicrotask(() => onError(new Error("no sse")));
+      return () => {};
+    });
+    mockedStartRun.mockResolvedValue({ runId: "run-cancel" });
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-cancel",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "running",
+      exitCode: 0,
+      error: "",
+      output: "partial output\n",
+      startedAt: new Date().toISOString(),
+      finishedAt: "",
+      durationMs: 0,
+    });
+    mockedCancelRun.mockResolvedValue({
+      runId: "run-cancel",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "cancelled",
+      exitCode: 1,
+      error: "task cancelled",
+      output: "partial output\n",
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: 42,
+    });
+
+    fireEvent.click(await screen.findByLabelText("Run default"));
+
+    const cancelButton = await screen.findByRole("button", { name: "Cancel run" });
+    expect(cancelButton).toBeEnabled();
+    fireEvent.click(cancelButton);
+
+    await waitFor(() => {
+      expect(mockedCancelRun).toHaveBeenCalledWith("run-cancel");
+    });
+    await waitFor(() => {
+      expect(screen.getByText("cancelled")).toBeDefined();
+    });
+  });
+
+  it("flushes pending editor saves before starting a run", async () => {
+    const actions = renderPanel(YAML_BODY);
+
+    // Gate the flush so we can observe the ordering: startCommandRun must
+    // wait for the flush to resolve (the backend executes the saved file).
+    let releaseFlush: (() => void) | undefined;
+    const flushGate = new Promise<void>((resolve) => {
+      releaseFlush = resolve;
+    });
+    vi.mocked(actions.flushPendingSaves).mockImplementation(() => flushGate);
+
+    mockedStartRun.mockResolvedValue({ runId: "run-flush" });
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-flush",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "success",
+      exitCode: 0,
+      error: "",
+      output: "done\n",
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: 2,
+    });
+
+    fireEvent.click(await screen.findByLabelText("Run default"));
+
+    await waitFor(() => {
+      expect(actions.flushPendingSaves).toHaveBeenCalled();
+    });
+    expect(mockedStartRun).not.toHaveBeenCalled();
+
+    releaseFlush?.();
+
+    await waitFor(() => {
+      expect(mockedStartRun).toHaveBeenCalledWith("cmd-1", "default");
+    });
+    await waitFor(() => {
+      expect(screen.getByText("success")).toBeDefined();
+    });
+  });
+
+  it("hides the cancel button once the run is terminal", async () => {
+    renderPanel(YAML_BODY);
+
+    mockedStartRun.mockResolvedValue({ runId: "run-done" });
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-done",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "success",
+      exitCode: 0,
+      error: "",
+      output: "done\n",
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: 2,
+    });
+
+    fireEvent.click(await screen.findByLabelText("Run default"));
+
+    await waitFor(() => {
+      expect(screen.getByText("success")).toBeDefined();
+    });
+    expect(screen.queryByRole("button", { name: "Cancel run" })).toBeNull();
+    expect(screen.getByLabelText("Run default")).toBeEnabled();
   });
 });

@@ -50,6 +50,7 @@ function makeActions(): DocumentEditorPaneActions {
     clearEditorScrollTarget: vi.fn(),
     handleFilesDrop: vi.fn(),
     inspectDocument: vi.fn(),
+    flushPendingSaves: vi.fn(() => Promise.resolve()),
   };
 }
 

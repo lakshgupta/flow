@@ -6,7 +6,7 @@ import { Button } from "./ui/button";
 import { CommandTasksPanel } from "./CommandTasksPanel";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 
-import { commandBodyWithTaskfile, commandTaskfileSection, commandTaskfileInSection, formatDocumentType, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
+import { commandBodyFromEditorDraft, commandTaskfileInSection, formatDocumentType, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
@@ -28,6 +28,10 @@ export type DocumentEditorPaneActions = {
 	clearEditorScrollTarget: () => void;
 	handleFilesDrop: (files: FileList | File[]) => void;
 	inspectDocument: (documentId: string, graphPath: string) => void;
+	/** Flush pending debounced editor saves to disk. Awaited before a command
+	 * run starts so the backend executes the saved Markdown, not the last
+	 * autosaved snapshot of the Taskfile. */
+	flushPendingSaves: () => Promise<void>;
 };
 
 export type DocumentEditorPaneProps = {
@@ -199,8 +203,13 @@ function DocumentEditorPaneComponent({
 									documentPath={selectedDocument.path}
 									inlineReferences={selectedDocument.inlineReferences}
 									onChange={(value) => {
-									if (value !== formState.body) {
-										actions.updateFormField("body", value);
+									// The editor shows only the fenced YAML block; recompose the
+									// full body (preserving the persisted Output section) so a
+									// YAML edit never drops run history and the saved file keeps
+									// the composed shape the run path executes.
+									const nextBody = commandBodyFromEditorDraft(value, formState.body);
+									if (nextBody !== formState.body) {
+										actions.updateFormField("body", nextBody);
 									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
 										actions.updateFormField("body", value);
 									}
@@ -249,7 +258,7 @@ function DocumentEditorPaneComponent({
 						</div>
 
 						{selectedDocument.type === "command" && (
-							<CommandTasksPanel documentId={selectedDocument.id} body={formState.body} initialRunId={commandRunId} />
+							<CommandTasksPanel documentId={selectedDocument.id} body={formState.body} initialRunId={commandRunId} beforeRun={actions.flushPendingSaves} />
 						)}
 
 						{(selectedDocument.tags ?? []).length > 0 && (

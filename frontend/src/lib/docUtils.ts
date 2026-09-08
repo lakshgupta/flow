@@ -194,6 +194,20 @@ export function commandBodyWithTaskfile(taskfile: string, previousBody: string):
   return `${yamlBlock}\n\n## Output\n${outputRaw}`;
 }
 
+// commandBodyFromEditorDraft converts a Taskfile YAML editor draft (the
+// fenced ```yaml block the command editors render) into the full command-node
+// body to persist: the fenced YAML from the draft plus the previous body's
+// persisted Output section, preserved verbatim so runs never wipe history.
+// When the draft loses its fenced yaml block (e.g. the user deleted it mid
+// edit), the previous YAML is kept so an in-progress edit cannot silently
+// gut the runnable Taskfile, and the Output section is still preserved.
+export function commandBodyFromEditorDraft(editorValue: string, previousBody: string): string {
+  const draft = commandBodyParts(editorValue);
+  const previousTaskfile = commandTaskfileSection(previousBody);
+  const taskfile = draft.taskfile.trim() !== "" ? draft.taskfile : previousTaskfile;
+  return commandBodyWithTaskfile(taskfile, previousBody);
+}
+
 // commandNodeStarterBody seeds new command nodes with a runnable Taskfile
 // inside a YAML code block so the YAML is part of the document content.
 export function commandNodeStarterBody(): string {
@@ -213,7 +227,10 @@ export function commandNodeStarterBody(): string {
 
 // parseTaskfileYaml extracts task names and descriptions from a Taskfile YAML.
 // This is a lightweight parser for the Flow Taskfile format (not a full YAML parser).
-// It returns task entries with name and optional description.
+// It returns task entries with name and optional description. Task entries are
+// the keys directly under "tasks:" (fixed two-space indent); any deeper key
+// (cmds:, deps:, env:, …) belongs to a task's body and must never appear as a
+// runnable task.
 export function parseTaskfileYaml(yaml: string): Array<{ name: string; desc: string }> {
   const tasks: Array<{ name: string; desc: string }> = [];
   const lines = yaml.split("\n");
@@ -221,43 +238,65 @@ export function parseTaskfileYaml(yaml: string): Array<{ name: string; desc: str
   let currentTaskName = "";
   let currentTaskDesc = "";
 
+  const endTask = () => {
+    if (currentTaskName) {
+      tasks.push({ name: currentTaskName, desc: currentTaskDesc });
+    }
+    currentTaskName = "";
+    currentTaskDesc = "";
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
 
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      continue;
+    }
+
     // Detect the tasks section
     if (trimmed === "tasks:") {
+      endTask();
       inTasks = true;
       continue;
     }
 
     if (!inTasks) continue;
 
-    // A task entry is indented with 2 spaces: "  taskname:"
-    const taskMatch = trimmed.match(/^([a-zA-Z0-9_-]+):$/);
-    if (taskMatch && line.startsWith("  ")) {
-      // Save the previous task if any
-      if (currentTaskName) {
-        tasks.push({ name: currentTaskName, desc: currentTaskDesc });
-      }
+    // Compute indentation width (spaces and tabs) for block-structure checks.
+    const indent = line.length - line.trimStart().length;
+
+    // A non-key line (list item, continuation, block scalar) belongs to the
+    // current task body and never starts a task.
+    const isKey = /^([a-zA-Z0-9_-]+):(?:\s|$)/.test(trimmed);
+
+    // A key at a shallower level than a task entry (e.g. "version: '3'") ends
+    // the tasks section entirely.
+    if (inTasks && isKey && indent < 2) {
+      endTask();
+      inTasks = false;
+      continue;
+    }
+
+    // A task entry is a key at exactly two spaces: "  taskname:". Deeper keys
+    // ("    cmds:") and non-key lines are task body content.
+    const taskMatch = isKey && indent === 2 ? trimmed.match(/^([a-zA-Z0-9_-]+):/) : null;
+    if (taskMatch) {
+      endTask();
       currentTaskName = taskMatch[1];
       currentTaskDesc = "";
       continue;
     }
 
-    // Description is "    desc: ..."
+    // Description is a deeper "desc: ..." key inside the current task body.
     const descMatch = trimmed.match(/^desc:\s*(.*)$/);
-    if (descMatch && line.startsWith("    ") && currentTaskName) {
+    if (descMatch && indent > 2 && currentTaskName) {
       currentTaskDesc = descMatch[1].trim();
       continue;
     }
   }
 
-  // Don't forget the last task
-  if (currentTaskName) {
-    tasks.push({ name: currentTaskName, desc: currentTaskDesc });
-  }
-
+  endTask();
   return tasks;
 }
 

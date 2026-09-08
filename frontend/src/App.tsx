@@ -3811,11 +3811,13 @@ function FlowApp() {
 
   // Runs one task of a command node from the canvas context menu, opens the
   // node in the right rail, and adopts the run in the tasks panel so its
-  // output streams live. The backend persists the output into the node's
-  // Output section when the run completes.
+  // output streams live. Pending editor saves are flushed first: the backend
+  // executes the saved Markdown, so a run started right after typing must not
+  // read a stale Taskfile.
   async function handleRunCommandTask(nodeId: string, taskName: string): Promise<void> {
     clearMutationFeedback();
     try {
+      await flushAllPendingSaves();
       const start = await startCommandRun(nodeId, taskName);
       setActiveCommandRunIds((current) => ({ ...current, [nodeId]: start.runId }));
       await openDocumentInRightRail(nodeId, documentGraphById.get(nodeId) || selectedGraphPath);
@@ -4803,6 +4805,7 @@ function FlowApp() {
     updateFormField,
     updateThreadFormField,
     saveThreadDocument,
+    flushPendingSaves: flushAllPendingSaves,
     setThreadPanelSavePending,
     toggleCenterDocumentSidePanel,
     addOutgoingLink,
@@ -4827,6 +4830,7 @@ function FlowApp() {
     setEditorScrollTarget,
     handleGraphCanvasFilesDrop,
     handleInspectDocument,
+    flushPendingSaves: flushAllPendingSaves,
     exportSelectedDocumentPdf: handleExportSelectedDocumentPdf,
     selectedDocumentRef,
   });

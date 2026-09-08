@@ -184,6 +184,75 @@ func TestCommandRunNamedTaskAndRerunReplacesOutput(t *testing.T) {
 	}
 }
 
+func TestCommandRunRejectsSecondRunWhileOneIsActive(t *testing.T) {
+	t.Parallel()
+
+	body := "version: '3'\n\ntasks:\n  slow:\n    cmds:\n      - sleep 5\n"
+	handler, _ := newTaskfileEndpointTestHandler(t, "commands/tf", body)
+
+	// First run starts.
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/commands/commands/tf/run", strings.NewReader(`{"task":"slow"}`)))
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("first run status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var started commandRunStartResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&started); err != nil {
+		t.Fatalf("decode start response: %v", err)
+	}
+
+	// Second run for the same command is rejected with 409 while the first
+	// is still active.
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/api/commands/commands/tf/run", strings.NewReader(`{"task":"slow"}`)))
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second run status = %d, body = %s, want 409", second.Code, second.Body.String())
+	}
+
+	// Cancelling the first run frees the command for a new run.
+	cancelRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(cancelRecorder, httptest.NewRequest(http.MethodPost, "/api/command-runs/"+started.RunID+"/cancel", nil))
+	if cancelRecorder.Code != http.StatusOK {
+		t.Fatalf("cancel status = %d, body = %s", cancelRecorder.Code, cancelRecorder.Body.String())
+	}
+	var cancelled taskRunStatusPayload
+	if err := json.NewDecoder(cancelRecorder.Body).Decode(&cancelled); err != nil {
+		t.Fatalf("decode cancel response: %v", err)
+	}
+	if cancelled.Status != "cancelled" {
+		t.Fatalf("cancelled run status = %q, want cancelled", cancelled.Status)
+	}
+
+	afterCancel := httptest.NewRecorder()
+	handler.ServeHTTP(afterCancel, httptest.NewRequest(http.MethodPost, "/api/commands/commands/tf/run", strings.NewReader(`{"task":"slow"}`)))
+	if afterCancel.Code != http.StatusAccepted {
+		t.Fatalf("run after cancel status = %d, body = %s, want 202", afterCancel.Code, afterCancel.Body.String())
+	}
+	var restarted commandRunStartResponse
+	if err := json.NewDecoder(afterCancel.Body).Decode(&restarted); err != nil {
+		t.Fatalf("decode restart response: %v", err)
+	}
+	// Cancel the restarted run so the test leaves nothing running.
+	cleanup := httptest.NewRecorder()
+	handler.ServeHTTP(cleanup, httptest.NewRequest(http.MethodPost, "/api/command-runs/"+restarted.RunID+"/cancel", nil))
+	if cleanup.Code != http.StatusOK {
+		t.Fatalf("cleanup cancel status = %d, body = %s", cleanup.Code, cleanup.Body.String())
+	}
+	waitForTerminalRunStatus(t, handler, restarted.RunID)
+}
+
+func TestCommandRunCancelUnknownRunReturns409(t *testing.T) {
+	t.Parallel()
+
+	handler, _ := newTaskfileEndpointTestHandler(t, "commands/tf", taskfileEndpointBody)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/command-runs/run-unknown/cancel", nil))
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("cancel unknown run status = %d, body = %s, want 409", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestCommandRunUnknownTaskReturns400WithTaskList(t *testing.T) {
 
 	handler, _ := newTaskfileEndpointTestHandler(t, "cmd-tf", taskfileEndpointBody)

@@ -525,6 +525,8 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleCommandTasks(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/commands/") && strings.HasSuffix(request.URL.Path, "/run") && request.Method == http.MethodPost:
 		handler.handleCommandRun(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/command-runs/") && strings.HasSuffix(request.URL.Path, "/cancel") && request.Method == http.MethodPost:
+		handler.handleCommandRunCancel(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/command-runs/") && strings.HasSuffix(request.URL.Path, "/stream") && request.Method == http.MethodGet:
 		handler.handleCommandRunStream(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/command-runs/") && request.Method == http.MethodGet:
@@ -1580,6 +1582,14 @@ func (handler *apiHandler) handleCommandRun(writer http.ResponseWriter, request 
 		return
 	}
 
+	// Single active run per command node: a second run would interleave
+	// output and make the persisted Output section ambiguous. The frontend
+	// disables the run buttons while a run is active; this guards the API.
+	if active, ok := handler.commandRunRegistry().ActiveRunForCommand(document.Metadata.ID); ok {
+		writeError(writer, http.StatusConflict, fmt.Sprintf("command %s already has a running task %q (run %s); cancel it or wait for completion", document.Metadata.ID, active.TaskName, active.ID))
+		return
+	}
+
 	tasks, err := execution.ListTaskfileTasks(handler.resolvedRoot(), document)
 	if err != nil {
 		writeError(writer, http.StatusUnprocessableEntity, err.Error())
@@ -1615,6 +1625,36 @@ func (handler *apiHandler) handleCommandRun(writer http.ResponseWriter, request 
 	}
 
 	writeJSON(writer, http.StatusAccepted, commandRunStartResponse{RunID: run.ID})
+}
+
+// handleCommandRunCancel serves POST /api/command-runs/{runId}/cancel: it
+// aborts a running task through the registry. Unknown or already-terminal
+// runs answer 409 without side effects.
+func (handler *apiHandler) handleCommandRunCancel(writer http.ResponseWriter, request *http.Request) {
+	runID := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/api/command-runs/"), "/cancel")
+	if strings.TrimSpace(runID) == "" {
+		writeError(writer, http.StatusBadRequest, "run id must not be empty")
+		return
+	}
+
+	run, ok := handler.commandRunRegistry().CancelRun(runID)
+	if !ok {
+		writeError(writer, http.StatusConflict, fmt.Sprintf("run %q is not running; nothing to cancel", runID))
+		return
+	}
+
+	writeJSON(writer, http.StatusOK, commandRunStatusResponse{
+		RunID:      run.ID,
+		CommandID:  run.CommandID,
+		TaskName:   run.TaskName,
+		Status:     string(run.Status),
+		ExitCode:   run.ExitCode,
+		Error:      run.Error,
+		Output:     run.Output,
+		StartedAt:  run.StartedAt.Format(time.RFC3339Nano),
+		FinishedAt: run.FinishedAt.Format(time.RFC3339Nano),
+		DurationMS: run.Duration.Milliseconds(),
+	})
 }// persistCommandOutput returns the OnComplete hook that appends the latest
 // run output to the node body's reserved Output section through the normal
 // Markdown-first mutation path. Only the most recently finished run of the

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Play, RefreshCw } from "lucide-react";
+import { Play, RefreshCw, Square } from "lucide-react";
 
-import { loadCommandRunStatus, loadCommandTasks, startCommandRun, streamCommandRunStatus, type CommandRunStatus, type CommandTaskInfo } from "../lib/api";
+import { cancelCommandRun, loadCommandRunStatus, loadCommandTasks, startCommandRun, streamCommandRunStatus, type CommandRunStatus, type CommandTaskInfo } from "../lib/api";
 import { commandBodyParts, commandOutputSection, commandTaskfileSource, parseTaskfileYaml } from "../lib/docUtils";
 
 type CommandTasksPanelProps = {
@@ -9,13 +9,15 @@ type CommandTasksPanelProps = {
   /** Editor body draft; the persisted Output section is parsed from it. */
   body: string;
   /** Run id to adopt as the active run (e.g. started from the canvas context menu). */
-  initialRunId?: string;
-  /** Called when a run finishes so the host can refresh the document body
-   *  (the backend persists the Output section on completion). */
+  initialRunId?: string;  /** Called when a run finishes so the host can refresh the document body
+   * (the backend persists the Output section on completion). */
   onRunFinished?: () => void;
+  /** Awaited before a run starts so pending debounced editor saves land on
+   * disk first — the backend executes the saved Markdown, not the live draft. */
+  beforeRun?: () => Promise<void>;
 };
 
-export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFinished }: CommandTasksPanelProps) {
+export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFinished, beforeRun }: CommandTasksPanelProps) {
   // Parse tasks from the Taskfile YAML code block in the body. Works whether
   // or not a persisted Output section follows the code block.
   const yamlTasks = useMemo(() => parseTaskfileYaml(commandTaskfileSource(body)), [body]);
@@ -28,6 +30,7 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
   const [activeRun, setActiveRun] = useState<CommandRunStatus | null>(null);
   const [runError, setRunError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // Stream mode for the active run: "sse" pushes snapshots over
   // Server-Sent Events; "poll" is the fallback when SSE fails or is
   // unsupported. Resolved per run, starting on SSE.
@@ -149,7 +152,9 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
       });
       setStreamMode("sse");
       setActiveRunId("");
-      startCommandRun(documentId, taskName)
+      const beginRun = beforeRun ?? (() => Promise.resolve());
+      beginRun()
+        .then(() => startCommandRun(documentId, taskName))
         .then((start) => {
           setActiveRunId(start.runId);
           return loadCommandRunStatus(start.runId);
@@ -166,11 +171,35 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
         })
         .finally(() => setStarting(false));
     },
-    [documentId, onRunFinished],
+    [documentId, onRunFinished, beforeRun],
   );
 
   const persistedOutput = commandOutputSection(body);
   const liveOutput = activeRun?.output ?? "";
+
+  // One active run per command node: while a run is starting or streaming,
+  // every other task's run button is disabled (the backend rejects a second
+  // run for the same command with 409 as well).
+  const runInProgress = starting || activeRun?.status === "running";
+  // Cancel is available exactly while a backend-identified run is in flight:
+  // the placeholder run (runId "") has no backend identity to cancel yet.
+  const canCancel = activeRun !== null && activeRun.status === "running" && activeRunId !== "" && !cancelling;
+
+  const handleCancel = useCallback(() => {
+    if (activeRunId === "" || activeRun === null || activeRun.status !== "running" || cancelling) {
+      return;
+    }
+    setCancelling(true);
+    cancelCommandRun(activeRunId)
+      .then((status) => {
+        setActiveRun(status);
+        if (onRunFinished !== undefined) {
+          onRunFinished();
+        }
+      })
+      .catch((err: unknown) => setRunError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setCancelling(false));
+  }, [activeRunId, activeRun, cancelling, onRunFinished]);
 
   return (
     <section className="detail-section command-tasks-section" aria-label="Command tasks">
@@ -188,9 +217,9 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
               type="button"
               className="command-task-run"
               onClick={() => runTask(task.name)}
-              disabled={starting}
+              disabled={runInProgress}
               aria-label={`Run ${task.name}`}
-              title={`Run ${task.name}`}
+              title={runInProgress ? "A task is already running" : `Run ${task.name}`}
             >
               <Play size={12} />
             </button>
@@ -208,6 +237,19 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
           <div className="command-run-status">
             <span className={`command-run-badge command-run-badge-${activeRun.status}`}>{activeRun.status}</span>
             <span className="command-run-task">{activeRun.taskName}</span>
+            {activeRun.status === "running" && (
+              <button
+                type="button"
+                className="command-run-cancel"
+                onClick={handleCancel}
+                disabled={!canCancel}
+                aria-label="Cancel run"
+                title={canCancel ? "Cancel the running task" : cancelling ? "Cancelling…" : "Starting…"}
+              >
+                <Square size={10} />
+                {cancelling ? "Cancelling…" : "Cancel"}
+              </button>
+            )}
             {activeRun.status !== "running" && (
               <span className="command-run-meta">
                 exit {activeRun.exitCode} · {activeRun.durationMs} ms
