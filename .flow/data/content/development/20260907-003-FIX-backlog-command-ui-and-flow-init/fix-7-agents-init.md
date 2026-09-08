@@ -3,7 +3,7 @@ id: development/20260907-003-FIX-backlog-command-ui-and-flow-init/fix-7-agents-i
 type: task
 graph: development/20260907-003-FIX-backlog-command-ui-and-flow-init
 title: flow init writes cross-workspace safety statement to AGENTS.md
-description: 'Backlog: flow init AGENTS.md content must state that no workspace other than its own may be modified.'
+description: '''Backlog: flow init AGENTS.md content must state that no workspace other than its own may be modified.'' (commit: 8c2efcc)'
 tags:
     - fix
     - cli

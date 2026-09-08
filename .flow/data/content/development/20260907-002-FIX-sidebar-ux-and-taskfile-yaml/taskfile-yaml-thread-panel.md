@@ -3,7 +3,7 @@ id: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml/taskfile-yaml-thre
 type: task
 graph: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml
 title: Stop Taskfile YAML corruption in the thread/expanded panel
-description: Command documents render the YAML textarea instead of the ProseKit rich editor in EditableThreadDocumentPanel
+description: 'Command documents render the YAML textarea instead of the ProseKit rich editor in EditableThreadDocumentPanel (commit: 8c2efcc)'
 tags:
     - fix
     - frontend

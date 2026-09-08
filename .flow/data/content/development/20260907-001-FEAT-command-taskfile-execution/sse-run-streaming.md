@@ -3,7 +3,7 @@ id: development/20260907-001-FEAT-command-taskfile-execution/sse-run-streaming
 type: task
 graph: development/20260907-001-FEAT-command-taskfile-execution
 title: Stream command run output over SSE
-description: 'Replace polling with Server-Sent Events for run output (user-directed 2026-09-07). Registry change notifications + GET /api/command-runs/{runId}/stream + EventSource client with polling fallback. Done: 4 new httptest cases (unknown-run 404, terminal snapshot + close, live push while running, payload shape parity with polling); go test ./... 13 packages ok; vitest 42 files / 347 tests ok incl. 2 new SSE tests (fallback to polling on stream error, pushed snapshot renders); tsc clean for source.'
+description: '''Replace polling with Server-Sent Events for run output (user-directed 2026-09-07). Registry change notifications + GET /api/command-runs/{runId}/stream + EventSource client with polling fallback. Done: 4 new httptest cases (unknown-run 404, terminal snapshot + close, live push while running, payload shape parity with polling); go test ./... 13 packages ok; vitest 42 files / 347 tests ok incl. 2 new SSE tests (fallback to polling on stream error, pushed snapshot renders); tsc clean for source.'' (commit: 8c2efcc)'
 tags:
     - backend
     - frontend

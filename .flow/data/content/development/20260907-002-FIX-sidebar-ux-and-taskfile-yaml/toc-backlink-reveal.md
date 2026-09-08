@@ -3,7 +3,7 @@ id: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml/toc-backlink-revea
 type: task
 graph: development/20260907-002-FIX-sidebar-ux-and-taskfile-yaml
 title: Fix TOC back link to reveal the node's graph in the tree
-description: Back link expands and scrolls the content tree to the open document's graph
+description: 'Back link expands and scrolls the content tree to the open document''s graph (commit: 8c2efcc)'
 tags:
     - fix
     - frontend
