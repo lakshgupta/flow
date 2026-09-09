@@ -128,19 +128,18 @@ jobs:
             dist/flow-${{ steps.project-version.outputs.value }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.sha256
           retention-days: 1
 
-      # The shared installer scripts (dist/install.sh, dist/flow-install.sh) are
-      # staged by build-release.sh into dist/ but do not match the per-platform
-      # artifact glob above. Upload them once (from the linux/amd64 leg, which
-      # always stages them) so the publish job can attach them to the release.
-      # Without this, GitHub releases ship no installer assets and the README
-      # one-liner (curl .../releases/latest/download/flow-install.sh) 404s.
+      # The generated installer script (dist/flow-install.sh) is staged by
+      # build-release.sh into dist/ but does not match the per-platform artifact
+      # glob above. Upload it once (from the linux/amd64 leg, which always
+      # stages it) so the publish job can attach it to the release. Without
+      # this, GitHub releases ship no installer asset and the README one-liner
+      # (curl .../releases/latest/download/flow-install.sh) 404s.
       - name: Upload installer scripts
         if: matrix.target_os == 'linux' && matrix.target_arch == 'amd64'
         uses: actions/upload-artifact@v4
         with:
           name: installers
           path: |
-            dist/install.sh
             dist/flow-install.sh
           retention-days: 1
 
@@ -193,5 +192,4 @@ jobs:
             dist/flow-${{ steps.project-version.outputs.value }}-windows-amd64.sha256
             dist/flow-${{ steps.project-version.outputs.value }}-windows-arm64.zip
             dist/flow-${{ steps.project-version.outputs.value }}-windows-arm64.sha256
-            dist/install.sh
             dist/flow-install.sh

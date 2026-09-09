@@ -28,20 +28,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Generate dist installer artifact
-        run: |
-          mkdir -p dist
-          install -m 0755 scripts/install.sh dist/install.sh
-
       - name: Generate root installer artifact
         run: |
           bash scripts/gen-flow-install.sh dist/flow-install.sh
 
       - name: Validate scripts installer syntax
         run: bash -n scripts/install.sh
-
-      - name: Validate generated dist installer syntax
-        run: bash -n dist/install.sh
 
       - name: Validate generated root installer syntax
         run: bash -n dist/flow-install.sh
@@ -53,14 +45,6 @@ jobs:
           FLOW_TARGET_ARCH: ${{ matrix.target_arch }}
         run: |
           bash scripts/install.sh 0.2.0
-
-      - name: Validate generated dist installer supported target
-        env:
-          FLOW_INSTALL_DRY_RUN: "1"
-          FLOW_TARGET_OS: ${{ matrix.target_os }}
-          FLOW_TARGET_ARCH: ${{ matrix.target_arch }}
-        run: |
-          bash dist/install.sh 0.2.0
 
       - name: Validate generated root installer supported target
         env:

@@ -35,7 +35,8 @@ STAGING_DIR="$DIST_DIR/${TARGET_OS}-${TARGET_ARCH}"
 VERSION="$(release_version)"
 ARCHIVE_NAME="$(release_archive_name "$VERSION" "$TARGET_OS" "$TARGET_ARCH")"
 CHECKSUM_NAME="$(release_checksum_name "$VERSION" "$TARGET_OS" "$TARGET_ARCH")"
-INSTALLER_NAME="install.sh"
+# Single published installer asset: flow-install.sh, generated from
+# scripts/install.sh by scripts/gen-flow-install.sh.
 ROOT_INSTALLER_NAME="flow-install.sh"
 
 rm -rf "$STAGING_DIR"
@@ -108,9 +109,8 @@ pushd "$ROOT_DIR" >/dev/null
 popd >/dev/null
 
 cp "$ROOT_DIR/LICENSE" "$STAGING_DIR/LICENSE"
-install -m 0755 "$ROOT_DIR/scripts/install.sh" "$DIST_DIR/$INSTALLER_NAME"
-# flow-install.sh is generated from scripts/install.sh (single source of truth
-# for installer logic) so the two published installers can never drift.
+# flow-install.sh is the single published installer asset, generated from
+# scripts/install.sh (single source of truth for installer logic).
 bash "$ROOT_DIR/scripts/gen-flow-install.sh" "$DIST_DIR/$ROOT_INSTALLER_NAME"
 
 if [[ "$TARGET_OS" == "windows" ]]; then
@@ -135,5 +135,4 @@ write_sha256_file "$DIST_DIR/$ARCHIVE_NAME" "$DIST_DIR/$CHECKSUM_NAME"
 echo "Staged release artifacts for ${TARGET_OS}/${TARGET_ARCH}:"
 echo "- $DIST_DIR/$ARCHIVE_NAME"
 echo "- $DIST_DIR/$CHECKSUM_NAME"
-echo "- $DIST_DIR/$INSTALLER_NAME"
 echo "- $DIST_DIR/$ROOT_INSTALLER_NAME"

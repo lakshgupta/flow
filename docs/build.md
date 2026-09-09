@@ -177,6 +177,6 @@ The release workflow (`.github/workflows/release.yml`) publishes:
 
 - `.tar.gz` + `.sha256` archives for Linux/macOS
 - `.zip` + `.sha256` archives for Windows
-- shared installer assets `install.sh` and `flow-install.sh` (`flow-install.sh` is generated from `scripts/install.sh` by `scripts/gen-flow-install.sh`)
+- generated installer asset `flow-install.sh` (`flow-install.sh` is generated from `scripts/install.sh` by `scripts/gen-flow-install.sh` and is the only installer release asset)
 
 Linux `.deb` and macOS `.dmg` packages are built locally with the packaging scripts above (and their per-version assets are not published by the workflow).

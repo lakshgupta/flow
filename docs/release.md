@@ -18,10 +18,9 @@ The release workflow publishes these assets for each version:
 - `flow-<version>-windows-amd64.sha256`
 - `flow-<version>-windows-arm64.zip`
 - `flow-<version>-windows-arm64.sha256`
-- `install.sh`
 - `flow-install.sh`
 
-Both installers auto-detect `linux/amd64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`. `scripts/install.sh` is the single source of truth for installer logic; `flow-install.sh` is generated from it by `scripts/gen-flow-install.sh` and must never be edited directly.
+The only installer asset is `flow-install.sh`, generated from `scripts/install.sh` by `scripts/gen-flow-install.sh`; `scripts/install.sh` is the single source of truth for installer logic and is not published as a release asset.
 
 ## Release Order
 
@@ -32,7 +31,7 @@ Both installers auto-detect `linux/amd64`, `darwin/amd64`, `darwin/arm64`, `wind
 5. Commit the version change and any generated release updates.
 6. Create and push the matching git tag.
 7. Let GitHub Actions publish the release assets.
-8. Verify the uploaded archives, checksums, and installer assets (`install.sh`, `flow-install.sh`) on the GitHub release page.
+8. Verify the uploaded archives, checksums, and installer asset (`flow-install.sh`) on the GitHub release page.
 
 ## What To Commit
 
@@ -137,7 +136,7 @@ The workflow at `.github/workflows/release.yml`:
 - verifies the tag matches `internal/buildinfo/VERSION`,
 - builds Linux, macOS, and Windows release archives (Windows is a CLI-only cross-compile from Ubuntu),
 - uploads the per-target `.tar.gz`/`.zip` and `.sha256` files,
-- uploads the shared `install.sh` and `flow-install.sh` scripts as a dedicated `installers` artifact (staged by `scripts/build-release.sh` into `dist/`),
+- uploads the generated `flow-install.sh` script as a dedicated `installers` artifact (staged by `scripts/build-release.sh` into `dist/`),
 - publishes all archives, checksums, and installer scripts as release assets.
 
 ## Installer Commands
@@ -145,9 +144,9 @@ The workflow at `.github/workflows/release.yml`:
 From a downloaded release asset:
 
 ```bash
-bash ./install.sh
-bash ./install.sh 0.1.0
-bash ./install.sh v0.1.0
+bash ./flow-install.sh
+bash ./flow-install.sh 0.1.0
+bash ./flow-install.sh v0.1.0
 ```
 
 From a repository checkout:

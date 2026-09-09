@@ -287,7 +287,7 @@ Repository layout:
 - `scripts/build-release-linux-amd64.sh`: compatibility wrapper for the Linux amd64 release build
 - `scripts/install-local-release.sh`: local installer for the release archive matching the current machine
 - `scripts/install-linux-amd64.sh`: compatibility wrapper for the Linux amd64 local installer
-- `scripts/install.sh`: standalone GitHub release installer artifact
+- `scripts/install.sh`: maintained source for the generated `flow-install.sh` release installer (the published asset; not published itself)
 
 Common development workflow:
 

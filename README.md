@@ -224,7 +224,7 @@ Flow provides release assets for:
 curl -fsSL https://github.com/lakshgupta/flow/releases/latest/download/flow-install.sh | bash
 ```
 
-`flow-install.sh` is generated from `scripts/install.sh` — both are published as release assets and behave identically.
+`flow-install.sh` is the only installer release asset, generated from `scripts/install.sh` — the single source of truth for installer logic.
 
 **Install a specific version**:
 
@@ -233,15 +233,17 @@ curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/downlo
 chmod +x flow-install.sh && ./flow-install.sh 0.6.0
 ```
 
-**Or download and run the release asset manually**:
+**Or run the installer from a downloaded release archive checkout**:
 
 ```bash
-bash ./install.sh
-bash ./install.sh 0.1.0
-bash ./install.sh v0.1.0
+bash ./flow-install.sh
+bash ./flow-install.sh 0.1.0
+bash ./flow-install.sh v0.1.0
 ```
 
-If running installer from a repository checkout:
+Note: releases published before mid-2026 also shipped an `install.sh` asset; current releases no longer do — use `flow-install.sh`.
+
+If installing from a repository checkout:
 
 ```bash
 bash ./scripts/install-local-release.sh

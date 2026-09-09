@@ -64,7 +64,7 @@ No Apple signing, no `.deb`/`.dmg`. Built by `scripts/build-release.sh <os> <arc
 | `windows/amd64` | `flow-<ver>-windows-amd64.zip` | `flow.exe` + `LICENSE` |
 | `windows/arm64` | `flow-<ver>-windows-arm64.zip` | `flow.exe` + `LICENSE` |
 
-Each archive has a `.sha256`. Published alongside: `install.sh` (=`scripts/install.sh`) and `flow-install.sh` (generated from `scripts/install.sh` by `scripts/gen-flow-install.sh` — single source of truth, no manual copy).
+Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated from `scripts/install.sh` by `scripts/gen-flow-install.sh` — single source of truth and the only published installer asset (no manual copy, no separate `install.sh` asset).
 
 **Installers:** auto-detect `OS/arch` (`FLOW_TARGET_OS`/`FLOW_TARGET_ARCH` override), pick `tar.gz` vs `zip`, verify SHA-256, install to `FLOW_INSTALL_DIR` (default `~/.local/bin`, `flow.exe` on Windows), and warn/hint if `INSTALL_DIR` is not on `PATH` (PowerShell `setx`, Bash/Zsh rc).
 
