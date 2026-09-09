@@ -46,6 +46,8 @@ internal/httpapi/static/**
 # Go binaries (root-anchored so cmd/flow/ sources stay trackable)
 bin/
 dist/
+# Root installer is generated from scripts/install.sh by scripts/gen-flow-install.sh
+/flow-install.sh
 /Flow
 /flow
 

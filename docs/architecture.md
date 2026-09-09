@@ -64,7 +64,7 @@ No Apple signing, no `.deb`/`.dmg`. Built by `scripts/build-release.sh <os> <arc
 | `windows/amd64` | `flow-<ver>-windows-amd64.zip` | `flow.exe` + `LICENSE` |
 | `windows/arm64` | `flow-<ver>-windows-arm64.zip` | `flow.exe` + `LICENSE` |
 
-Each archive has a `.sha256`. Published alongside: `install.sh` (=`scripts/install.sh`) and `flow-install.sh` (root copy).
+Each archive has a `.sha256`. Published alongside: `install.sh` (=`scripts/install.sh`) and `flow-install.sh` (generated from `scripts/install.sh` by `scripts/gen-flow-install.sh` — single source of truth, no manual copy).
 
 **Installers:** auto-detect `OS/arch` (`FLOW_TARGET_OS`/`FLOW_TARGET_ARCH` override), pick `tar.gz` vs `zip`, verify SHA-256, install to `FLOW_INSTALL_DIR` (default `~/.local/bin`, `flow.exe` on Windows), and warn/hint if `INSTALL_DIR` is not on `PATH` (PowerShell `setx`, Bash/Zsh rc).
 
@@ -155,7 +155,7 @@ Each archive has a `.sha256`. Published alongside: `install.sh` (=`scripts/insta
 | `internal/core` | **Shared orchestration** — `cli`/`server`/`desktop` agnostic |
 | `internal/desktop` | Wails adapter: `runner.go`, `runner_wails.go` (`//go:build wails`) vs `runner_stub.go` (`!wails`), `backend.go`/`app.go`, `icon_*`/`linux_integration.go` |
 | `internal/buildinfo` | `VERSION` constant |
-| `scripts/*` | `build-release.sh`, `lib/version.sh`/`checksums.sh`, `sync-frontend-version.sh`, `install.sh`/`flow-install.sh` |
+| `scripts/*` | `build-release.sh`, `lib/version.sh`/`checksums.sh`, `sync-frontend-version.sh`, `install.sh`, `gen-flow-install.sh` (generates `flow-install.sh`) |
 
 ### Frontend (`frontend/src`)
 

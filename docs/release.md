@@ -14,12 +14,14 @@ The release workflow publishes these assets for each version:
 - `flow-<version>-darwin-amd64.sha256`
 - `flow-<version>-darwin-arm64.tar.gz`
 - `flow-<version>-darwin-arm64.sha256`
-- `flow_<version>_amd64.deb`
-- `flow_<version>_darwin_amd64.dmg`
-- `flow_<version>_darwin_arm64.dmg`
+- `flow-<version>-windows-amd64.zip`
+- `flow-<version>-windows-amd64.sha256`
+- `flow-<version>-windows-arm64.zip`
+- `flow-<version>-windows-arm64.sha256`
 - `install.sh`
+- `flow-install.sh`
 
-`install.sh` auto-detects `linux/amd64`, `darwin/amd64`, and `darwin/arm64`.
+Both installers auto-detect `linux/amd64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`. `scripts/install.sh` is the single source of truth for installer logic; `flow-install.sh` is generated from it by `scripts/gen-flow-install.sh` and must never be edited directly.
 
 ## Release Order
 
@@ -30,7 +32,7 @@ The release workflow publishes these assets for each version:
 5. Commit the version change and any generated release updates.
 6. Create and push the matching git tag.
 7. Let GitHub Actions publish the release assets.
-8. Verify the uploaded archives, checksums, installable desktop packages, and installer asset on the GitHub release page.
+8. Verify the uploaded archives, checksums, and installer assets (`install.sh`, `flow-install.sh`) on the GitHub release page.
 
 ## What To Commit
 
@@ -86,8 +88,11 @@ Build release archives locally:
 
 ```bash
 bash ./scripts/build-release.sh linux amd64
+# darwin builds are CGO desktop builds: run them on macOS
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin amd64
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin arm64
+# windows is a CLI-only cross-compile (no CGO) and works from any host
+bash ./scripts/build-release.sh windows amd64
 ```
 
 Build installable desktop packages locally:
@@ -130,12 +135,10 @@ The workflow at `.github/workflows/release.yml`:
 
 - accepts either `${version}` or `v${version}` tags,
 - verifies the tag matches `internal/buildinfo/VERSION`,
-- builds Linux and macOS archives in order,
-- builds a Linux `.deb` package,
-- builds macOS `.dmg` packages for `amd64` and `arm64`,
-- uploads the per-target `.tar.gz` and `.sha256` files,
-- uploads `.deb` and `.dmg` package assets,
-- uploads one shared `install.sh` asset.
+- builds Linux, macOS, and Windows release archives (Windows is a CLI-only cross-compile from Ubuntu),
+- uploads the per-target `.tar.gz`/`.zip` and `.sha256` files,
+- uploads the shared `install.sh` and `flow-install.sh` scripts as a dedicated `installers` artifact (staged by `scripts/build-release.sh` into `dist/`),
+- publishes all archives, checksums, and installer scripts as release assets.
 
 ## Installer Commands
 

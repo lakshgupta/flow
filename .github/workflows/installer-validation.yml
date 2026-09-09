@@ -33,11 +33,18 @@ jobs:
           mkdir -p dist
           install -m 0755 scripts/install.sh dist/install.sh
 
+      - name: Generate root installer artifact
+        run: |
+          bash scripts/gen-flow-install.sh dist/flow-install.sh
+
       - name: Validate scripts installer syntax
         run: bash -n scripts/install.sh
 
       - name: Validate generated dist installer syntax
         run: bash -n dist/install.sh
+
+      - name: Validate generated root installer syntax
+        run: bash -n dist/flow-install.sh
 
       - name: Validate scripts installer supported target
         env:
@@ -55,6 +62,14 @@ jobs:
         run: |
           bash dist/install.sh 0.2.0
 
+      - name: Validate generated root installer supported target
+        env:
+          FLOW_INSTALL_DRY_RUN: "1"
+          FLOW_TARGET_OS: ${{ matrix.target_os }}
+          FLOW_TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          bash dist/flow-install.sh 0.2.0
+
   validate-installer-unsupported-target:
     runs-on: ubuntu-latest
 
@@ -70,5 +85,17 @@ jobs:
         run: |
           if bash scripts/install.sh 0.2.0; then
             echo "Installer unexpectedly accepted unsupported target linux/arm64" >&2
+            exit 1
+          fi
+
+      - name: Validate generated root installer rejects unsupported target
+        env:
+          FLOW_INSTALL_DRY_RUN: "1"
+          FLOW_TARGET_OS: linux
+          FLOW_TARGET_ARCH: arm64
+        run: |
+          bash scripts/gen-flow-install.sh dist/flow-install.sh
+          if bash dist/flow-install.sh 0.2.0; then
+            echo "Root installer unexpectedly accepted unsupported target linux/arm64" >&2
             exit 1
           fi

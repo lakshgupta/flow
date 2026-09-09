@@ -109,7 +109,9 @@ popd >/dev/null
 
 cp "$ROOT_DIR/LICENSE" "$STAGING_DIR/LICENSE"
 install -m 0755 "$ROOT_DIR/scripts/install.sh" "$DIST_DIR/$INSTALLER_NAME"
-install -m 0755 "$ROOT_DIR/flow-install.sh" "$DIST_DIR/$ROOT_INSTALLER_NAME"
+# flow-install.sh is generated from scripts/install.sh (single source of truth
+# for installer logic) so the two published installers can never drift.
+bash "$ROOT_DIR/scripts/gen-flow-install.sh" "$DIST_DIR/$ROOT_INSTALLER_NAME"
 
 if [[ "$TARGET_OS" == "windows" ]]; then
 	# Windows releases ship as zip (flow.exe + LICENSE).

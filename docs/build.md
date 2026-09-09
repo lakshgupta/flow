@@ -176,6 +176,7 @@ flow service stop
 The release workflow (`.github/workflows/release.yml`) publishes:
 
 - `.tar.gz` + `.sha256` archives for Linux/macOS
-- Linux `.deb`
-- macOS `.dmg` (`amd64` and `arm64`)
-- shared `install.sh`
+- `.zip` + `.sha256` archives for Windows
+- shared installer assets `install.sh` and `flow-install.sh` (`flow-install.sh` is generated from `scripts/install.sh` by `scripts/gen-flow-install.sh`)
+
+Linux `.deb` and macOS `.dmg` packages are built locally with the packaging scripts above (and their per-version assets are not published by the workflow).
