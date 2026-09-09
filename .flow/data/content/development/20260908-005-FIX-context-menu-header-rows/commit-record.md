@@ -3,7 +3,7 @@ id: development/20260908-005-FIX-context-menu-header-rows/commit-record
 type: note
 graph: development/20260908-005-FIX-context-menu-header-rows
 title: Commit record — context-menu header rows
-description: Commit scope, task mapping, validation, and exclusions for the header-row fix commit
+description: Commit scope, task mapping, validation, and exclusions — committed as bb3a18a
 tags:
     - commit
 links:
