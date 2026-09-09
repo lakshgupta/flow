@@ -2813,6 +2813,14 @@ pre {
   letter-spacing: 0.08em;
 }
 
+/* Field label spans render an icon followed by the label text; keep them on
+   one row (icon first) even though preflight makes svg block-level. */
+.editor-field > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .editor-field input,
 .editor-field textarea,
 .editor-field select {
@@ -7590,6 +7598,12 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 }
 
 /* Header row inside canvas context menus (e.g. the node color picker). */
+.canvas-context-menu-header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
 .canvas-context-menu-header {
   display: flex;
   align-items: center;
