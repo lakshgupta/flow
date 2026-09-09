@@ -229,16 +229,16 @@ curl -fsSL https://github.com/lakshgupta/flow/releases/latest/download/flow-inst
 **Install a specific version**:
 
 ```bash
-curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.6.0/flow-install.sh
-chmod +x flow-install.sh && ./flow-install.sh 0.6.0
+curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.11.3/flow-install.sh
+chmod +x flow-install.sh && ./flow-install.sh 0.11.3
 ```
 
 **Or run the installer from a downloaded release archive checkout**:
 
 ```bash
 bash ./flow-install.sh
-bash ./flow-install.sh 0.1.0
-bash ./flow-install.sh v0.1.0
+bash ./flow-install.sh 0.11.3
+bash ./flow-install.sh v0.11.3
 ```
 
 Note: releases published before mid-2026 also shipped an `install.sh` asset; current releases no longer do — use `flow-install.sh`.
