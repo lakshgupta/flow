@@ -119,6 +119,8 @@ if grep -qE '(^|[^-])install\.sh accepts' "$TMP_OUTPUT" || grep -qE '(^|[^-])ins
 	exit 1
 fi
 
+mkdir -p "$(dirname "$OUTPUT_PATH")"
+
 if command -v install >/dev/null 2>&1; then
 	install -m 0755 "$TMP_OUTPUT" "$OUTPUT_PATH"
 else
