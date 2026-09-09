@@ -226,6 +226,8 @@ download_release_assets() {
 	local tag
 	local base_url
 	local requested_version
+	local error_log
+	local attempt_error
 
 	requested_version="$version_arg"
 	if [[ -z "$requested_version" ]]; then
@@ -246,14 +248,24 @@ download_release_assets() {
 		return 0
 	fi
 
+	error_log=""
 	while IFS= read -r tag; do
 		base_url="${base_release_url}/${tag}"
 
-		if download "$base_url/$archive_name" "$archive_path" && download "$base_url/$checksum_name" "$checksum_path"; then
-			return 0
-		fi
+		# Candidate tags are tried in order (0.1.2 then v0.1.2), so early
+		# attempts are expected to fail. Capture their download errors and
+		# only surface them if every candidate fails, so successful installs
+		# stay free of interim 404 noise.
+		attempt_error="$( {
+			download "$base_url/$archive_name" "$archive_path" &&
+				download "$base_url/$checksum_name" "$checksum_path"
+		} 2>&1 )" && return 0
+		error_log+="- tag ${tag}: ${attempt_error}"$'\n'
 	done < <(release_tag_candidates "$requested_version")
 
+	if [[ -n "$error_log" ]]; then
+		printf '%s' "$error_log" >&2
+	fi
 	if [[ -z "$version_arg" ]]; then
 		echo "Could not download the latest release assets for ${os_name}/${arch_name} from ${repo_slug}." >&2
 	else
