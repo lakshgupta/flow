@@ -30,6 +30,8 @@ go.work.sum
 # agents
 .antigravitycli
 .agents/skills/
+.codegraph
+.opencode
 
 # Frontend artifacts
 frontend/node_modules/
