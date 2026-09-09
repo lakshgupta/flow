@@ -3,7 +3,7 @@ id: development/20260908-010-FIX-installer-404-noise/fix-404-noise
 type: task
 graph: development/20260908-010-FIX-installer-404-noise
 title: Silence interim 404 noise during tag-candidate retries in installer
-description: 'Per-tag download errors are captured and only printed when every candidate fails; successful installs are clean (status: Done, commit: pending)'
+description: 'Per-tag download errors are captured and only printed when every candidate fails; successful installs are clean (status: Done, commit: a93ec79)'
 tags:
     - fix
 status: Done
