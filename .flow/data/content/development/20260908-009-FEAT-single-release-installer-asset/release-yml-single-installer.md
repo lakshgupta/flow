@@ -3,7 +3,7 @@ id: development/20260908-009-FEAT-single-release-installer-asset/release-yml-sin
 type: task
 graph: development/20260908-009-FEAT-single-release-installer-asset
 title: Drop dist/install.sh from release.yml artifact and publish lists
-description: 'Drop dist/install.sh from release.yml installers artifact and publish list (status: Done, commit: d5bdb60)'
+description: 'Drop dist/install.sh from release.yml installers artifact and publish list (status: Done, commit: e8b66cb)'
 tags:
     - implementation
 status: Done

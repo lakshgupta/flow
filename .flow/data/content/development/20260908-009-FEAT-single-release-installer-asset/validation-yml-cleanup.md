@@ -3,7 +3,7 @@ id: development/20260908-009-FEAT-single-release-installer-asset/validation-yml-
 type: task
 graph: development/20260908-009-FEAT-single-release-installer-asset
 title: Remove dist/install.sh steps from installer-validation.yml
-description: 'Remove dist/install.sh staging and validation steps from installer-validation.yml (status: Done, commit: d5bdb60)'
+description: 'Remove dist/install.sh staging and validation steps from installer-validation.yml (status: Done, commit: e8b66cb)'
 tags:
     - implementation
 status: Done

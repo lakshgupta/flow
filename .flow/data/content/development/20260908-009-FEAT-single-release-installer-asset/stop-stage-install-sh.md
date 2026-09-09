@@ -3,7 +3,7 @@ id: development/20260908-009-FEAT-single-release-installer-asset/stop-stage-inst
 type: task
 graph: development/20260908-009-FEAT-single-release-installer-asset
 title: Stop staging dist/install.sh in build-release.sh
-description: 'build-release.sh no longer stages dist/install.sh; INSTALLER_NAME removed (status: Done, commit: d5bdb60)'
+description: 'build-release.sh no longer stages dist/install.sh; INSTALLER_NAME removed (status: Done, commit: e8b66cb)'
 tags:
     - implementation
 status: Running
