@@ -15,3 +15,8 @@ links:
         - relates-to
 ---
 
+Fix: header label spans are inline-flex (small gap) so the icon renders first and the label shares the row, in the node context menu (Run, Node color) and the Properties-panel Node color field header (.editor-field > span). Root cause: Tailwind preflight sets svg display block; the plain inline span broke the line between icon and text.
+
+Acceptance criteria: the Run and Node color headers render icon then label on one row in the node context menu; the Properties-panel Node color header behaves the same; no other menu rows change layout.
+
+Evidence: GraphCanvasOverlayInteraction.test.tsx + DocumentEditorPane.test.tsx 20/20 pass; full npm test 360/360; npx tsc --noEmit clean. Commit: bb3a18a.

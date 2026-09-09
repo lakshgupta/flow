@@ -14,3 +14,8 @@ links:
         - depends-on
 ---
 
+Validation run for the header-row fix before commit.
+
+Acceptance criteria: all suites that mount the affected headers pass and tsc is clean.
+
+Evidence: npx vitest run GraphCanvasOverlayInteraction.test.tsx DocumentEditorPane.test.tsx → 2 files / 20 tests passed; npm test → 360/360 passed; npx tsc --noEmit → exit 0. Commit: bb3a18a.
