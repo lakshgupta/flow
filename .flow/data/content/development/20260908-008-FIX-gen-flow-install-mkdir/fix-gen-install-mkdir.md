@@ -3,7 +3,7 @@ id: development/20260908-008-FIX-gen-flow-install-mkdir/fix-gen-install-mkdir
 type: task
 graph: development/20260908-008-FIX-gen-flow-install-mkdir
 title: Fix gen-flow-install.sh failing when output parent directory is missing
-description: 'install(1) branch lacked mkdir -p on the output path, breaking CI job validate-installer-unsupported-target (status: Done, commit: pending)'
+description: 'install(1) branch lacked mkdir -p on the output path, breaking CI job validate-installer-unsupported-target (status: Done, commit: 2850e44)'
 tags:
     - fix
 status: Done
