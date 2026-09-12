@@ -4583,10 +4583,19 @@ pre {
   display: none;
 }
 
+/* Collapsible items get a double-wide gutter: the marker keeps prosekit's
+   first slot and the inline chevron (pulled back one slot below) occupies
+   the second, so marker and chevron sit side by side instead of stacking.
+   Toggle lists are excluded — their marker IS the disclosure control and
+   they never render a chevron. */
+.prosemirror-flat-list[data-list-collapsable]:not([data-list-kind="toggle"]) > .list-content {
+  margin-inline-start: 3em;
+}
+
 .flow-list-collapse-toggle {
-  /* Sits inside the item's text block, left of the item text. The editor
-     gutter (list-marker) is 1.5em wide and the content is indented to match,
-     so pull the chevron into the gutter instead of eating into the text. */
+  /* Sits inside the item's text block. The editor gutter is 1.5em wide and
+     collapsible items indent their content to 3em, so pulling the chevron
+     back 1.5em places it in its own gutter slot right after the marker. */
   display: inline-flex;
   align-items: center;
   justify-content: center;
