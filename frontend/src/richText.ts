@@ -4,6 +4,8 @@ import markdownItKaTeX from "@traptitech/markdown-it-katex";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 
+const COLLAPSED_TOKEN = "<!-- collapsed -->";
+
 import { slugifyValue } from "./lib/docUtils";
 import type { InlineReference } from "./types";
 
@@ -130,6 +132,24 @@ turndown.addRule("listItemParagraph", {
     return content.trim();
   },
 });
+// Persist list collapse state: prosekit renders every list item as
+// li.prosemirror-flat-list carrying data-list-* attributes, but Turndown's
+// default list-item rule drops them. Rather than reimplementing the li rule
+// (nested-list indentation, ordered markers), collapsed items are stamped
+// with a placeholder span before Turndown runs (see stampCollapseTokens);
+// this rule emits the HTML comment token in the item's first line and the
+// default li rule handles the rest. The import pass applyCollapsedListTokens
+// converts the token back to data-list-collapsed on reload. The token is
+// valid CommonMark, invisible when rendered, and inert in other tools (worst
+// case: the item shows expanded).
+turndown.addRule("collapsedToken", {
+  filter(node: any) {
+    return node instanceof Element && node.classList.contains("flow-collapsed-token");
+  },
+  replacement() {
+    return `${COLLAPSED_TOKEN} `;
+  },
+});
 turndown.addRule("mark", {
   filter: "mark",
   replacement(content: any) {
@@ -183,17 +203,55 @@ export function markdownToHTML(value: string, inlineReferences?: InlineReference
   }
 
   const html = markdown.render(renderResolvedInlineReferences(normalizedValue, inlineReferences));
-  return linkifyDates(html);
+  return linkifyDates(applyCollapsedListTokens(html));
 }
 
 export function editorHTMLToMarkdown(value: string): string {
-  const normalizedHTML = normalizeEmptyParagraphMarkup(value);
+  const normalizedHTML = stampCollapseTokens(normalizeEmptyParagraphMarkup(value));
   const normalized = normalizeMarkdownListSpacing(normalizeInlineReferenceTokens(turndown.turndown(normalizedHTML))).trim();
   if (normalized === "") {
     return "";
   }
 
   return `${normalized}\n`;
+}
+
+/**
+ * Replace data-list-collapsed on each list item with a placeholder span that
+ * the collapsedToken Turndown rule serializes as the persistence token. The
+ * span goes into the item's first paragraph so the default li rule keeps
+ * handling markers and nested-list indentation.
+ */
+function stampCollapseTokens(html: string): string {
+  if (!html.includes("data-list-collapsed")) {
+    return html;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const item of Array.from(template.content.querySelectorAll("li[data-list-collapsed]"))) {
+    if (!(item instanceof Element)) continue;
+    const token = document.createElement("span");
+    token.className = "flow-collapsed-token";
+    // Turndown routes blank nodes (empty textContent) to its blank rule
+    // without consulting custom rules, so the span needs a placeholder text
+    // child. The collapsedToken rule discards the content and emits the
+    // token, so the placeholder never reaches the output.
+    token.textContent = "*";
+    const firstParagraph = item.querySelector("p");
+    if (firstParagraph !== null) {
+      firstParagraph.insertBefore(token, firstParagraph.firstChild);
+    } else {
+      item.insertBefore(token, item.firstChild);
+    }
+    // The import pass leaves a leading space on the text after the removed
+    // comment; trim it so token + text serialize with exactly one separating
+    // space on every round-trip (byte-stable output).
+    const next = token.nextSibling;
+    if (next !== null && next.nodeType === Node.TEXT_NODE) {
+      next.textContent = (next.textContent ?? "").replace(/^\s+/, "");
+    }
+  }
+  return template.innerHTML;
 }
 
 function normalizeEmptyParagraphMarkup(value: string): string {
@@ -369,6 +427,50 @@ function buildFlowReferenceHref(reference: InlineReference): string {
 
 function normalizeInlineReferenceTokens(value: string): string {
   return value.replace(ESCAPED_INLINE_REFERENCE_PATTERN, '[[$1]]');
+}
+
+/**
+ * Convert the '<!-- collapsed -->' persistence token (see collapsedToken)
+ * back into data-list-collapsed on the enclosing list item. Only a comment
+ * in the item's first-line content position counts: the first node of the li
+ * (markdown-it renders tight list items without <p> wrappers) or the first
+ * node of the li's first <p> (loose lists). Anything else is left untouched.
+ * The comment node is removed so it never renders.
+ */
+function applyCollapsedListTokens(html: string): string {
+  if (!html.includes("collapsed")) {
+    return html;
+  }
+  if (typeof document === "undefined") {
+    return html;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const item of Array.from(template.content.querySelectorAll("li"))) {
+    if (!(item instanceof Element)) continue;
+    const firstParagraph = item.querySelector("p");
+    if (consumeCollapsedComment(item) || (firstParagraph !== null && consumeCollapsedComment(firstParagraph))) {
+      item.setAttribute("data-list-collapsed", "");
+    }
+  }
+  return template.innerHTML;
+}
+
+/** Removes a leading collapsed comment node from `element`; true when one was removed. */
+function consumeCollapsedComment(element: Element): boolean {
+  // Skip whitespace-only text nodes (markdown-it's HTML output is pretty-printed).
+  let node: ChildNode | null = element.firstChild;
+  while (node !== null && node.nodeType === Node.TEXT_NODE && /^\s*$/.test(node.textContent ?? "")) {
+    node = node.nextSibling;
+  }
+  if (node === null || node.nodeType !== Node.COMMENT_NODE) {
+    return false;
+  }
+  if ((node.textContent ?? "").trim() !== "collapsed") {
+    return false;
+  }
+  node.remove();
+  return true;
 }
 
 function normalizeMarkdownListSpacing(value: string): string {

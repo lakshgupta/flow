@@ -12,6 +12,7 @@ import { createFlowImageUploader } from '../../lib/imageUploader'
 import { defineCodeBlockExitKeymap } from './code-block-exit-keymap'
 import { defineEditorCodeBlockHighlight } from './define-editor-highlight'
 import { defineHeadingExitKeymap } from './heading-exit-keymap'
+import { defineListCollapse } from './list-collapse'
 import { defineTableExitKeymap } from './table-exit-keymap'
 import { defineTableDeleteKeymap } from './table-delete-keymap'
 import { defineTabKeymap } from './tab-key-keymap'
@@ -56,6 +57,9 @@ export function defineEditorExtension(
     }),
     defineCodeBlockExitKeymap(),
     defineHeadingExitKeymap(),
+    // Collapse chevrons for bullet/ordered/task lists (toggle lists collapse
+    // via their own marker) plus the child-hiding behavior.
+    defineListCollapse(),
     defineTableExitKeymap(),
     // Registered before the table-delete keymap but after the basics: it must
     // preempt the flat-list keymap's `Tab: indentListCommand`, which otherwise

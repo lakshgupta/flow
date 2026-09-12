@@ -4573,6 +4573,50 @@ pre {
   margin-bottom: 0;
 }
 
+/* ===== List collapse (bullet / ordered / task) =====
+   The list-collapse extension renders a chevron widget on collapsible
+   non-toggle list items; clicking it flips the node's collapsed attribute.
+   prosekit's child-hiding rule is keyed to toggle lists only, so the
+   broadened rule below hides children for every kind. */
+
+.prosemirror-flat-list[data-list-collapsable][data-list-collapsed] > .list-content > :nth-child(n+2) {
+  display: none;
+}
+
+.flow-list-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.15em;
+  vertical-align: -0.1em;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  user-select: none;
+}
+
+.flow-list-collapse-toggle::before {
+  content: "";
+  width: 0.7em;
+  height: 0.7em;
+  background-color: currentColor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  /* Open chevron (down) when expanded. */
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpolygon points='6,9 12,15 18,9' fill='currentColor'/%3E%3C/svg%3E");
+}
+
+.flow-list-collapse-toggle[aria-expanded="false"]::before {
+  /* Closed chevron (right) when collapsed. */
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpolygon points='9,6 15,12 9,18' fill='currentColor'/%3E%3C/svg%3E");
+}
+
+.flow-list-collapse-toggle:hover {
+  color: var(--foreground);
+}
+
 .flow-nested-list-toggle {
   margin-right: 0.35rem;
   border: 0;
