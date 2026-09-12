@@ -3,7 +3,7 @@ id: development/20260911-004-FEAT-detached-desktop-lifecycle/child-process
 type: task
 graph: development/20260911-004-FEAT-detached-desktop-lifecycle
 title: Add desktop child-process mode with graceful shutdown
-description: 'Add desktop child-process mode with graceful shutdown (status: Done)'
+description: 'Add desktop child-process mode with graceful shutdown (status: Done, commit: 403352e)'
 status: Done
 links:
     - node: development/20260911-004-FEAT-detached-desktop-lifecycle/desktop-state

@@ -3,7 +3,7 @@ id: development/20260911-004-FEAT-detached-desktop-lifecycle/tests-and-docs
 type: task
 graph: development/20260911-004-FEAT-detached-desktop-lifecycle
 title: Add lifecycle tests and update docs
-description: 'Add lifecycle tests and update docs (status: Done)'
+description: 'Add lifecycle tests and update docs (status: Done, commit: 403352e)'
 status: Done
 links:
     - node: development/20260911-004-FEAT-detached-desktop-lifecycle/launcher-and-stop

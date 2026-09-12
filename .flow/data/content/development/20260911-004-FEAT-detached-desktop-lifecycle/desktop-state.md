@@ -3,7 +3,7 @@ id: development/20260911-004-FEAT-detached-desktop-lifecycle/desktop-state
 type: task
 graph: development/20260911-004-FEAT-detached-desktop-lifecycle
 title: Add DesktopState tracking in internal/execution
-description: 'Add DesktopState tracking in internal/execution (status: Done)'
+description: 'Add DesktopState tracking in internal/execution (status: Done, commit: 403352e)'
 status: Done
 ---
 

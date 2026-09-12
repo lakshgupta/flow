@@ -3,7 +3,7 @@ id: development/20260911-004-FEAT-detached-desktop-lifecycle/launcher-and-stop
 type: task
 graph: development/20260911-004-FEAT-detached-desktop-lifecycle
 title: Rework flow desktop start/stop around the detached child
-description: 'Rework flow desktop start/stop around the detached child (status: Done)'
+description: 'Rework flow desktop start/stop around the detached child (status: Done, commit: 403352e)'
 status: Done
 links:
     - node: development/20260911-004-FEAT-detached-desktop-lifecycle/desktop-state
