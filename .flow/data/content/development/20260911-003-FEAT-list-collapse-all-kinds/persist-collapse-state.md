@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/persist-collapse-state
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Persist collapsed state through the Markdown round-trip
-description: 'Persist collapsed state through the Markdown round-trip (status: Done, commit: fc89111)'
+description: 'Persist collapsed state through the Markdown round-trip (status: Done, commit: cee97a1)'
 tags:
     - implementation
     - editor

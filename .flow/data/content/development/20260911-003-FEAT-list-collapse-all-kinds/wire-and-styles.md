@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/wire-and-styles
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Wire extension into editor and add collapse CSS
-description: 'Wire extension into editor and add collapse CSS (status: Done, commit: fc89111)'
+description: 'Wire extension into editor and add collapse CSS (status: Done, commit: cee97a1)'
 tags:
     - implementation
     - editor

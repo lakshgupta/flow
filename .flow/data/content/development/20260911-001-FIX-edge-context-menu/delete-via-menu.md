@@ -3,7 +3,7 @@ id: development/20260911-001-FIX-edge-context-menu/delete-via-menu
 type: task
 graph: development/20260911-001-FIX-edge-context-menu
 title: Open context menu on edge right-click instead of instant delete
-description: 'Replace instant edge deletion on right-click with a context menu offering Delete (status: Done, commit: 9db59fa)'
+description: 'Replace instant edge deletion on right-click with a context menu offering Delete (status: Done, commit: 1821cb7)'
 tags:
     - implementation
 status: Done
@@ -31,4 +31,4 @@ Acceptance Criteria:
 - The targeted edge is visually highlighted while the menu is open.
 - The menu appears at the cursor (shell-relative coordinates).
 
-Evidence: npx tsc --noEmit -p tsconfig.json clean; vitest run full frontend suite 42 files / 371 tests passed (commit: 9db59fa)
+Evidence: npx tsc --noEmit -p tsconfig.json clean; vitest run full frontend suite 42 files / 371 tests passed (commit: 1821cb7)
