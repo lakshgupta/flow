@@ -24,9 +24,15 @@ flow -g init                       # Initialize the global workspace
 ```bash
 flow service                       # Start the web service and open the browser
 flow service stop                  # Stop the web service
-flow desktop                       # Open the desktop app
-flow desktop stop                  # Close the desktop app
+flow desktop                       # Start the desktop app in the background and return immediately
+flow desktop stop                  # Stop the running desktop app
 ```
+
+The desktop app runs as a background process: it keeps running when the
+terminal is closed, and re-running `flow desktop` restarts it. The desktop
+app and the web service are tracked independently — both can run at the same
+time, and stopping one never affects the other. Use `flow -g desktop` to
+launch against the global workspace.
 
 ## Creating documents
 

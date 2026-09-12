@@ -204,7 +204,7 @@ func TestFlowSubcommandHelpOptions(t *testing.T) {
 		{name: "init", args: []string{"init", "--help"}, wantSnippet: "Usage: flow [-g] init"},
 		{name: "configure", args: []string{"configure", "--help"}, wantSnippet: "Usage: flow configure --gui-port <port>"},
 		{name: "service", args: []string{"service", "--help"}, wantSnippet: "Usage: flow [-g] service [start|stop]"},
-		{name: "desktop", args: []string{"desktop", "--help"}, wantSnippet: "Usage: flow [-g] desktop [stop]"},
+		{name: "desktop", args: []string{"desktop", "--help"}, wantSnippet: "Start the desktop app in the background and return immediately"},
 		{name: "create", args: []string{"create", "--help"}, wantSnippet: "Usage: flow create <note|task|command> --file <name> --graph <graph> [options]"},
 		{name: "update", args: []string{"update", "--help"}, wantSnippet: "Usage: flow update --path <relative-path> [field options]"},
 		{name: "delete", args: []string{"delete", "--help"}, wantSnippet: "Usage: flow delete --path <relative-path>"},

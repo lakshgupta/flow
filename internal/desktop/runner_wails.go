@@ -16,6 +16,10 @@ import (
 	"github.com/lex/flow/internal/workspace"
 )
 
+// WailsRuntimeAvailable reports that this binary was compiled with the Wails
+// desktop runtime (native window host, no TCP port for the UI).
+const WailsRuntimeAvailable = true
+
 // runDesktopMode is the Wails runtime entrypoint compiled in when the binary is
 // built with the "wails" tag. It reuses the existing httpapi.NewMux handler as
 // the Wails asset server so the React frontend works without modification — all
@@ -35,19 +39,26 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 		// launch-time root after a workspace switch.
 		OnRootChanged: func(root workspace.Root) {
 			app.backend.SetRoot(root)
-		},
-		// Stop quits the Wails window from within the HTTP API (e.g. when the
-		// user selects a different workspace and the app needs to restart).
-		Stop: func() error {
-			if app.ctx != nil {
-				wailsruntime.Quit(app.ctx)
-			}
-			return nil
-		},
+		},	// Stop quits the Wails window from within the HTTP API (e.g. when the
+	// user selects a different workspace and the app needs to restart).
+	Stop: func() error {
+		if app.ctx != nil {
+			wailsruntime.Quit(app.ctx)
+		}
+		return nil
+	},
 	})
 	if err != nil {
 		return err
 	}
+
+	// Expose the window quit to non-HTTP callers (the CLI child's signal
+	// handler) so SIGTERM triggers a graceful quit and deferred cleanup runs.
+	RegisterDesktopShutdown(func() {
+		if app.ctx != nil {
+			wailsruntime.Quit(app.ctx)
+		}
+	})
 
 	if runtime.GOOS == "linux" {
 		// GNOME/Wayland often resolves taskbar icons from .desktop metadata.

@@ -38,22 +38,23 @@ const defaultGUIPort = 4317
 const guiLogRetentionWindow = 15 * 24 * time.Hour
 
 type commandEnv struct {
-	stdout           io.Writer
-	stderr           io.Writer
-	stdin            io.Reader
-	stdinIsTerminal  bool
-	getwd            func() (string, error)
-	environ          func() []string
-	userConfigDir    func() (string, error)
-	userHomeDir      func() (string, error)
-	guiRuntime       *execution.GUIRuntime
-	openBrowser      func(string) error
-	startCommand     func(execution.CommandExecution, io.Writer, io.Writer) error
-	launchGUIProcess func(bool, workspace.Root) error
-	signalProcess    func(int, syscall.Signal) error
-	waitForGUI       func(string) error
-	waitForGUIState  func(string, bool) error
-	waitForShutdown  func(string) error
+	stdout               io.Writer
+	stderr               io.Writer
+	stdin                io.Reader
+	stdinIsTerminal      bool
+	getwd                func() (string, error)
+	environ              func() []string
+	userConfigDir        func() (string, error)
+	userHomeDir          func() (string, error)
+	guiRuntime           *execution.GUIRuntime
+	openBrowser          func(string) error
+	startCommand         func(execution.CommandExecution, io.Writer, io.Writer) error
+	launchGUIProcess     func(bool, workspace.Root) error
+	launchDesktopProcess func(bool, workspace.Root) error
+	signalProcess        func(int, syscall.Signal) error
+	waitForGUI           func(string) error
+	waitForGUIState      func(string, bool) error
+	waitForShutdown      func(string) error
 }
 
 var processGUIRuntime = execution.NewGUIRuntime()
@@ -197,6 +198,9 @@ func withDefaultCommandEnv(env commandEnv) commandEnv {
 
 	if env.signalProcess == nil {
 		env.signalProcess = signalProcess
+	}
+	if env.launchDesktopProcess == nil {
+		env.launchDesktopProcess = launchDesktopProcessImpl
 	}
 
 	if env.waitForGUI == nil {
@@ -682,12 +686,24 @@ func runDesktopCommand(global bool, args []string, env commandEnv) error {
 		writeDesktopHelp(env.stdout)
 	}
 
+	// --app-internal runs the desktop app in-process; it is used by the
+	// launcher to start the detached child process (see desktop.go).
+	appInternal := flagSet.Bool("app-internal", false, "internal: run the desktop app in-process")
+
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeDesktopHelp)
 	if err != nil {
 		return err
 	}
 	if helpShown {
 		return nil
+	}
+
+	if *appInternal {
+		if flagSet.NArg() != 0 {
+			return fmt.Errorf("flow desktop --app-internal does not accept positional arguments")
+		}
+
+		return runDesktopServe(global, env)
 	}
 
 	if flagSet.NArg() > 0 {
@@ -703,7 +719,7 @@ func runDesktopCommand(global bool, args []string, env commandEnv) error {
 		}
 	}
 
-	return desktop.Run(desktop.Options{Global: global})
+	return runDesktopStart(global, env)
 }
 
 func runGUIStart(global bool, env commandEnv) error {
@@ -838,22 +854,11 @@ func runGUIStop(global bool, env commandEnv) error {
 	return nil
 }
 
-// runDesktopStop stops the running desktop process for the resolved workspace.
-// The desktop app writes the same GUI state file as the web service, so this
-// reuses the same stop mechanism.
+// runDesktopStop stops the running desktop app for the resolved workspace.
+// The desktop child records its PID in a desktop-specific state file
+// (.flow/config/desktop-app.json); see desktop.go for the implementation.
 func runDesktopStop(global bool, env commandEnv) error {
-	root, err := resolveGUIRoot(global, env)
-	if err != nil {
-		return err
-	}
-
-	_, err = stopRunningGUI(root, env)
-	if err != nil {
-		return err
-	}
-
-	fmt.Fprintf(env.stdout, "Stopped desktop app for %s\n", root.WorkspacePath)
-	return nil
+	return runDesktopStopImpl(global, env)
 }
 
 func runCreate(global bool, args []string, env commandEnv) error {

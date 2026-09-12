@@ -95,8 +95,11 @@ func writeDesktopHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow [-g] desktop [stop]")
 	fmt.Fprintln(w, "Open or close the desktop app window.")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  flow desktop          Open the desktop window")
-	fmt.Fprintln(w, "  flow desktop stop     Close the desktop window (stop the running process)")
+	fmt.Fprintln(w, "  flow desktop          Start the desktop app in the background and return immediately")
+	fmt.Fprintln(w, "  flow desktop stop     Stop the running desktop app")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The app keeps running when the terminal is closed. Re-running `flow desktop`")
+	fmt.Fprintln(w, "restarts it. The desktop app and `flow service` run independently.")
 }
 
 func writeCreateHelp(w io.Writer) {
