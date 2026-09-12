@@ -418,6 +418,7 @@ function FlowApp() {
   const [isResizingRight, setIsResizingRight] = useState<boolean>(false);
   const [canvasContextMenu, setCanvasContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [nodeContextMenu, setNodeContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
+  const [edgeContextMenu, setEdgeContextMenu] = useState<{ x: number; y: number; edgeId: string } | null>(null);
   const [shiftSelectedNodes, setShiftSelectedNodes] = useState<string[]>([]);
   const [graphCanvasIntersectingNodeIds, setGraphCanvasIntersectingNodeIds] = useState<string[]>([]);
   const [graphCanvasIntersectionSourceId, setGraphCanvasIntersectionSourceId] = useState<string | null>(null);
@@ -668,11 +669,11 @@ function FlowApp() {
   ]);
   graphCanvasNodesRef.current = graphCanvasNodes;
   const graphCanvasEdges = useMemo(() => {
-    const raw = buildGraphCanvasFlowEdges(graphCanvasData, selectedCanvasNodeId, graphEdgeViolations);
+    const raw = buildGraphCanvasFlowEdges(graphCanvasData, selectedCanvasNodeId, graphEdgeViolations, edgeContextMenu?.edgeId ?? "");
     return selectedEdgeId === ""
       ? raw
       : raw.map((e) => e.id === selectedEdgeId ? { ...e, selected: true } : e);
-  }, [graphCanvasData, graphEdgeViolations, selectedCanvasNodeId, selectedEdgeId]);
+  }, [graphCanvasData, graphEdgeViolations, selectedCanvasNodeId, selectedEdgeId, edgeContextMenu?.edgeId]);
   // Editable link edges that a sidebar quick fix can patch ("fromID\u0000toID").
   const fixableViolationEdgeKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -4904,6 +4905,7 @@ function FlowApp() {
     setSelectedCanvasNodeId,
     setCanvasContextMenu,
     setNodeContextMenu,
+    setEdgeContextMenu,
     handleSetNodeColor,
     handleCanvasDeleteNode,
     handleExportNodePdf,
@@ -4929,6 +4931,7 @@ function FlowApp() {
       connectingTarget,
       canvasContextMenu,
       nodeContextMenu,
+      edgeContextMenu,
       connectingFrom,
       connectingPointerPos,
       connectingStartPos,
@@ -4937,6 +4940,7 @@ function FlowApp() {
   }), [
     canvasContextMenu,
     nodeContextMenu,
+    edgeContextMenu,
     connectingFrom,
     connectingPointerPos,
     connectingStartPos,

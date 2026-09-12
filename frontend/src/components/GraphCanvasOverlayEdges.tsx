@@ -1,4 +1,5 @@
 import { getSmoothStepPath } from "@xyflow/react";
+import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
 
 import {
   edgeTypeFixLabel,
@@ -12,10 +13,13 @@ import type { GraphCanvasOverlayController } from "./graphCanvasOverlayControlle
 
 export interface GraphCanvasOverlayEdgesProps {
   controller: GraphCanvasOverlayController;
+  /** Canvas shell ref; context-menu coordinates are converted to shell-relative space when available. */
+  graphCanvasShellRef?: RefObject<HTMLDivElement | null>;
 }
 
 export function GraphCanvasOverlayEdges({
   controller,
+  graphCanvasShellRef,
 }: GraphCanvasOverlayEdgesProps) {
   const {
     edges,
@@ -24,6 +28,7 @@ export function GraphCanvasOverlayEdges({
     rfViewport,
     selectedCanvasNodeId,
     selectedEdgeId,
+    edgeContextMenu,
     hoveredEdgeTooltip,
   } = controller.state;
   const {
@@ -33,7 +38,7 @@ export function GraphCanvasOverlayEdges({
     handleGraphCanvasEdgeHover,
     clearHoveredEdgeTooltip,
     handleGraphCanvasEdgeDoubleClick,
-    handleDeleteEdge,
+    openEdgeContextMenu,
     quickFixEdge,
   } = controller.actions;
 
@@ -82,6 +87,7 @@ export function GraphCanvasOverlayEdges({
                 selectedCanvasNodeId,
                 selectedEdgeId,
                 graphCanvasEdgeViolationSeverity(edge, edgeViolations),
+                edgeContextMenu !== null && edgeContextMenu.edgeId === edge.id,
               );
               const isEditableEdge = isEditableGraphCanvasEdge(edge);
               const ports = pickBestEdgePorts(sourceNode, targetNode);
@@ -144,13 +150,22 @@ export function GraphCanvasOverlayEdges({
                       event.stopPropagation();
                       handleGraphCanvasEdgeDoubleClick(edge.source, edge.target, edge.context ?? "", edge.id);
                     }}
-                    onContextMenu={(event) => {
+                    onContextMenu={(event: ReactMouseEvent<SVGPathElement>) => {
                       if (!isEditableEdge) {
                         return;
                       }
                       event.preventDefault();
                       event.stopPropagation();
-                      void handleDeleteEdge(edge.source, edge.target);
+                      // The menu is absolutely positioned inside the canvas
+                      // shell, so convert viewport coordinates to shell space
+                      // (same as the node context menu).
+                      const shell = graphCanvasShellRef?.current ?? null;
+                      if (shell !== null) {
+                        const rect = shell.getBoundingClientRect();
+                        openEdgeContextMenu(event.clientX - rect.left, event.clientY - rect.top, edge.id);
+                      } else {
+                        openEdgeContextMenu(event.clientX, event.clientY, edge.id);
+                      }
                     }}
                   />
                   <path

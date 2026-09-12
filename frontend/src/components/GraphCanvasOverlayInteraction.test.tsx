@@ -61,6 +61,9 @@ function makeActions(): GraphCanvasOverlayActions {
     closeCanvasContextMenu: noop,
     openNodeContextMenu: noop,
     closeNodeContextMenu: noop,
+    openEdgeContextMenu: noop,
+    closeEdgeContextMenu: noop,
+    deleteEdgeFromContextMenu: noop,
     setNodeColor: noop,
     deleteNode: noop,
     exportNodePdf: noop,
@@ -89,7 +92,9 @@ function makeController(overrides?: {
   violations?: EdgeTypeViolation[];
   fixAllEdgeViolations?: GraphCanvasOverlayActions["fixAllEdgeViolations"];
   nodeContextMenu?: { x: number; y: number; nodeId: string } | null;
+  edgeContextMenu?: { x: number; y: number; edgeId: string } | null;
   exportNodePdf?: GraphCanvasOverlayActions["exportNodePdf"];
+  deleteEdgeFromContextMenu?: GraphCanvasOverlayActions["deleteEdgeFromContextMenu"];
 }): GraphCanvasOverlayController {
   const actions = makeActions();
   return {
@@ -109,12 +114,18 @@ function makeController(overrides?: {
       connectingTarget: null,
       canvasContextMenu: overrides?.canvasContextMenu !== undefined ? overrides.canvasContextMenu : { x: 10, y: 20 },
       nodeContextMenu: overrides?.nodeContextMenu !== undefined ? overrides.nodeContextMenu : null,
+      edgeContextMenu: overrides?.edgeContextMenu !== undefined ? overrides.edgeContextMenu : null,
       connectingFrom: null,
       connectingPointerPos: null,
       connectingStartPos: null,
     },
-    actions: overrides?.fixAllEdgeViolations || overrides?.exportNodePdf
-      ? { ...actions, fixAllEdgeViolations: overrides?.fixAllEdgeViolations ?? actions.fixAllEdgeViolations, exportNodePdf: overrides?.exportNodePdf ?? actions.exportNodePdf }
+    actions: overrides?.fixAllEdgeViolations || overrides?.exportNodePdf || overrides?.deleteEdgeFromContextMenu
+      ? {
+          ...actions,
+          fixAllEdgeViolations: overrides?.fixAllEdgeViolations ?? actions.fixAllEdgeViolations,
+          exportNodePdf: overrides?.exportNodePdf ?? actions.exportNodePdf,
+          deleteEdgeFromContextMenu: overrides?.deleteEdgeFromContextMenu ?? actions.deleteEdgeFromContextMenu,
+        }
       : actions,
   };
 }
@@ -227,5 +238,52 @@ describe("GraphCanvasOverlayInteraction node context menu run section", () => {
 
     expect(screen.queryByText("Run")).toBeNull();
     expect(screen.queryByRole("button", { name: "deploy" })).toBeNull();
+  });
+});
+
+describe("GraphCanvasOverlayInteraction edge context menu", () => {
+  it("renders the edge menu with a Delete edge option for the open edge", () => {
+    const controller = makeController({
+      edgeContextMenu: { x: 20, y: 30, edgeId: "link:task-a:note-a" },
+    });
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    expect(screen.getByText("Edge")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete edge" })).toBeInTheDocument();
+  });
+
+  it("deletes via the bridge with the edge id and closes the menu", () => {
+    const deleteEdgeFromContextMenu = vi.fn();
+    const controller = makeController({
+      edgeContextMenu: { x: 20, y: 30, edgeId: "link:task-a:note-a" },
+      deleteEdgeFromContextMenu,
+    });
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete edge" }));
+
+    expect(deleteEdgeFromContextMenu).toHaveBeenCalledTimes(1);
+    expect(deleteEdgeFromContextMenu).toHaveBeenCalledWith("link:task-a:note-a");
+  });
+
+  it("closes the menu when the close button is clicked", () => {
+    const closeEdgeContextMenu = vi.fn();
+    const controller = makeController({
+      edgeContextMenu: { x: 20, y: 30, edgeId: "link:task-a:note-a" },
+    });
+    controller.actions.closeEdgeContextMenu = closeEdgeContextMenu;
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close edge menu" }));
+
+    expect(closeEdgeContextMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders no edge menu when none is open", () => {
+    const controller = makeController();
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    expect(screen.queryByText("Edge")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete edge" })).toBeNull();
   });
 });

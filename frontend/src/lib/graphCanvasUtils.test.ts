@@ -289,6 +289,33 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
     expect(visual.markerId).toBe("graph-canvas-arrow-warn");
   });
 
+  it("highlights a delete-pending edge with destructive styling", () => {
+    const visual = graphCanvasEdgeVisualState(edge, "", "", null, true);
+    expect(visual.isDeletePending).toBe(true);
+    expect(visual.stroke).toBe("var(--destructive)");
+    expect(visual.isGlowVisible).toBe(true);
+    expect(visual.opacity).toBe(1);
+    expect(visual.markerId).toBe("graph-canvas-arrow-error");
+  });
+
+  it("delete-pending highlight outranks violation coloring", () => {
+    const visual = graphCanvasEdgeVisualState(edge, "", "", "warning", true);
+    expect(visual.stroke).toBe("var(--destructive)");
+    expect(visual.markerId).toBe("graph-canvas-arrow-error");
+  });
+
+  it("marks only the delete-pending edge when building flow edges", () => {
+    const otherEdge: GraphCanvasEdgePayload = { ...edge, id: "edge-2" };
+    const built = buildGraphCanvasFlowEdges(
+      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge, otherEdge], viewport: null },
+      "",
+      [],
+      "edge-2",
+    );
+    expect(built[0].style?.stroke).toBe("var(--graph-edge)");
+    expect(built[1].style?.stroke).toBe("var(--destructive)");
+  });
+
   it("keeps normal styling when no violation matches", () => {
     const built = buildGraphCanvasFlowEdges(
       { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], viewport: null },

@@ -31,6 +31,8 @@ export type GraphCanvasEdgeVisualState = {
   hasSelection: boolean;
   isConnected: boolean;
   isSelected: boolean;
+  /** Set when the edge is targeted by the open edge context menu (about-to-be-deleted highlight). */
+  isDeletePending: boolean;
   isGlowVisible: boolean;
   stroke: string;
   strokeWidth: number;
@@ -345,6 +347,7 @@ export function graphCanvasEdgeVisualState(
   selectedCanvasNodeId: string,
   selectedEdgeId = "",
   violationSeverity: EdgeTypeSeverity | null = null,
+  isDeletePending = false,
 ): GraphCanvasEdgeVisualState {
   const isReferenceEdge = !isEditableGraphCanvasEdge(edge);
   const hasSelection = selectedCanvasNodeId !== "";
@@ -370,24 +373,31 @@ export function graphCanvasEdgeVisualState(
     : violationSeverity === "warning"
       ? "var(--warn)"
       : null;
-  const effectiveStroke = violationStroke ?? stroke;
-  const markerId = violationSeverity === "error"
+  // The pending-delete highlight outranks node-connection dimming and violation
+  // coloring: the user is about to delete this exact edge, so make it obvious.
+  const effectiveStroke = isDeletePending
+    ? "var(--destructive)"
+    : (violationStroke ?? stroke);
+  const markerId = isDeletePending
     ? "graph-canvas-arrow-error"
-    : violationSeverity === "warning"
-      ? "graph-canvas-arrow-warn"
-      : isReferenceEdge ? null : (isConnected || !hasSelection) ? "graph-canvas-arrow" : "graph-canvas-arrow-dim";
+    : violationSeverity === "error"
+      ? "graph-canvas-arrow-error"
+      : violationSeverity === "warning"
+        ? "graph-canvas-arrow-warn"
+        : isReferenceEdge ? null : (isConnected || !hasSelection) ? "graph-canvas-arrow" : "graph-canvas-arrow-dim";
 
   return {
     isReferenceEdge,
     hasSelection,
     isConnected,
     isSelected,
-    isGlowVisible: hasSelection && isConnected,
+    isDeletePending,
+    isGlowVisible: isDeletePending || (hasSelection && isConnected),
     stroke: effectiveStroke,
-    strokeWidth: isSelected ? 3.5 : hasSelection ? (isConnected ? 2.7 : 1.7) : 2.1,
-    glowStrokeWidth: isSelected ? 11 : hasSelection ? (isConnected ? 9 : 0) : 0,
-    glowOpacity: isSelected ? 0.45 : hasSelection ? (isConnected ? 0.36 : 0) : 0,
-    opacity: hasSelection ? (isConnected ? 1 : 0.56) : 0.92,
+    strokeWidth: isDeletePending ? 3.5 : isSelected ? 3.5 : hasSelection ? (isConnected ? 2.7 : 1.7) : 2.1,
+    glowStrokeWidth: isDeletePending ? 11 : isSelected ? 11 : hasSelection ? (isConnected ? 9 : 0) : 0,
+    glowOpacity: isDeletePending ? 0.45 : isSelected ? 0.45 : hasSelection ? (isConnected ? 0.36 : 0) : 0,
+    opacity: isDeletePending ? 1 : hasSelection ? (isConnected ? 1 : 0.56) : 0.92,
     strokeDasharray: violationStroke !== null ? "8 4" : (isReferenceEdge ? "6 4" : undefined),
     violationSeverity,
     markerId,
@@ -398,6 +408,7 @@ export function buildGraphCanvasFlowEdges(
   graphCanvasData: GraphCanvasResponse | null,
   selectedCanvasNodeId: string,
   violations: EdgeTypeViolation[] | null | undefined = null,
+  deletePendingEdgeId = "",
 ): Edge<GraphCanvasFlowEdgeData>[] {
   if (graphCanvasData === null) {
     return [];
@@ -405,7 +416,7 @@ export function buildGraphCanvasFlowEdges(
 
   return graphCanvasData.edges.map((edge: GraphCanvasEdgePayload) => {
     const violationSeverity = graphCanvasEdgeViolationSeverity(edge, violations);
-    const visual = graphCanvasEdgeVisualState(edge, selectedCanvasNodeId, "", violationSeverity);
+    const visual = graphCanvasEdgeVisualState(edge, selectedCanvasNodeId, "", violationSeverity, edge.id === deletePendingEdgeId);
     const isLinkEdge = isEditableGraphCanvasEdge(edge);
 
     return {

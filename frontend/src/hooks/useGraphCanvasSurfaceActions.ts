@@ -83,6 +83,7 @@ type UseGraphCanvasSurfaceActionsArgs = {
   setSelectedCanvasNodeId: (nodeId: string) => void;
   setCanvasContextMenu: (value: { x: number; y: number } | null) => void;
   setNodeContextMenu: (value: { x: number; y: number; nodeId: string } | null) => void;
+  setEdgeContextMenu: (value: { x: number; y: number; edgeId: string } | null) => void;
   handleSetNodeColor: (nodeId: string, colorId: string | null) => Promise<void> | void;
   handleCanvasDeleteNode: (nodeId: string) => void;
   handleExportNodePdf: (nodeId: string) => void;
@@ -134,6 +135,7 @@ export function useGraphCanvasSurfaceActions({
   setSelectedCanvasNodeId,
   setCanvasContextMenu,
   setNodeContextMenu,
+  setEdgeContextMenu,
   handleSetNodeColor,
   handleCanvasDeleteNode,
   handleExportNodePdf,
@@ -419,8 +421,9 @@ export function useGraphCanvasSurfaceActions({
     setEdgeToolbar(null);
     setCanvasContextMenu(null);
     setNodeContextMenu(null);
+    setEdgeContextMenu(null);
     setShiftSelectedNodes([]);
-  }, [setCanvasContextMenu, setNodeContextMenu, setEdgeToolbar, setHoveredEdgeTooltip, setSelectedCanvasNodeId, setSelectedEdgeId, setShiftSelectedNodes]);
+  }, [setCanvasContextMenu, setNodeContextMenu, setEdgeContextMenu, setEdgeToolbar, setHoveredEdgeTooltip, setSelectedCanvasNodeId, setSelectedEdgeId, setShiftSelectedNodes]);
 
   const handleGraphCanvasPersistViewportSurface = useCallback(() => {
     const viewport = rfViewportRef.current;
@@ -449,6 +452,20 @@ export function useGraphCanvasSurfaceActions({
   const closeNodeContextMenu = useCallback(() => {
     setNodeContextMenu(null);
   }, [setNodeContextMenu]);
+
+  const openEdgeContextMenu = useCallback((x: number, y: number, edgeId: string) => {
+    setEdgeContextMenu({ x, y, edgeId });
+  }, [setEdgeContextMenu]);
+
+  const closeEdgeContextMenu = useCallback(() => {
+    setEdgeContextMenu(null);
+  }, [setEdgeContextMenu]);
+
+  /** Closes the menu and deletes the edge through the shared source/target delete path. */
+  const deleteEdgeFromContextMenuBridge = useCallback((edgeId: string) => {
+    setEdgeContextMenu(null);
+    handleGraphCanvasDeleteEdgeFromID(edgeId);
+  }, [handleGraphCanvasDeleteEdgeFromID, setEdgeContextMenu]);
 
   const setNodeColorBridge = useCallback((nodeId: string, colorId: string | null) => {
     setNodeContextMenu(null);
@@ -497,6 +514,9 @@ export function useGraphCanvasSurfaceActions({
     closeCanvasContextMenu,
     openNodeContextMenu,
     closeNodeContextMenu,
+    openEdgeContextMenu,
+    closeEdgeContextMenu,
+    deleteEdgeFromContextMenu: deleteEdgeFromContextMenuBridge,
     setNodeColor: setNodeColorBridge,
     deleteNode: deleteNodeBridge,
     exportNodePdf: exportNodePdfBridge,
@@ -507,6 +527,9 @@ export function useGraphCanvasSurfaceActions({
     closeCanvasContextMenu,
     openNodeContextMenu,
     closeNodeContextMenu,
+    openEdgeContextMenu,
+    closeEdgeContextMenu,
+    deleteEdgeFromContextMenuBridge,
     setNodeColorBridge,
     deleteNodeBridge,
     exportNodePdfBridge,
@@ -553,7 +576,7 @@ export function useGraphCanvasSurfaceActions({
     openCanvasContextMenu: handleGraphCanvasContextMenuSurface,
     clearCanvasSelection: handleGraphCanvasPaneClickSurface,
     persistViewport: handleGraphCanvasPersistViewportSurface,
-    deleteEdgeFromId: handleGraphCanvasDeleteEdgeFromID,
+    openEdgeContextMenu: openEdgeContextMenu,
     zoomCanvasByWheel: handleGraphCanvasZoomByWheel,
   }), [
     handleGraphCanvasContextMenuSurface,
@@ -568,6 +591,7 @@ export function useGraphCanvasSurfaceActions({
     handleGraphCanvasNodesChangeBridge,
     handleGraphCanvasPaneClickSurface,
     handleGraphCanvasPersistViewportSurface,
+    openEdgeContextMenu,
     handleGraphCanvasSearchNextBridge,
     handleGraphCanvasSearchPreviousBridge,
     handleGraphCanvasSearchTermChange,

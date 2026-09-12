@@ -1,9 +1,17 @@
-import { CheckSquare, FileText, Paintbrush, Play, Printer, Terminal, Trash2, Wand2, X } from "lucide-react";
+import { CheckSquare, FileText, Paintbrush, Play, Printer, Terminal, Trash2, Unlink, Wand2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { loadCommandTasks, type CommandTaskInfo } from "../lib/api";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS } from "../lib/graphColors";
 import { edgeTypeFixLabel, graphCanvasEdgeViolations } from "../lib/graphCanvasUtils";
+
+function parseEdgeMenuDirection(edgeId: string): { sourceId: string; targetId: string } | null {
+  const parts = edgeId.split(":");
+  if (parts.length < 3 || parts[0] !== "link") {
+    return null;
+  }
+  return { sourceId: parts[1], targetId: parts.slice(2).join(":") };
+}
 
 function normalizeRelationshipTag(value: string): string {
   return value.trim();
@@ -32,6 +40,7 @@ export function GraphCanvasOverlayInteraction({
   const {
     canvasContextMenu,
     nodeContextMenu,
+    edgeContextMenu,
     connectingFrom,
     connectingPointerPos,
     connectingStartPos,
@@ -40,7 +49,7 @@ export function GraphCanvasOverlayInteraction({
     relationshipTagCatalog,
     edgeViolations,
   } = controller.state;
-  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, setNodeColor, deleteNode, exportNodePdf, runCommandTask } = controller.actions;
+  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, closeEdgeContextMenu, deleteEdgeFromContextMenu, setNodeColor, deleteNode, exportNodePdf, runCommandTask } = controller.actions;
   const [relationshipTagInput, setRelationshipTagInput] = useState<string>("");
   const [commandMenuTasks, setCommandMenuTasks] = useState<{ nodeId: string; tasks: CommandTaskInfo[] } | null>(null);
   const nodeMenuRef = useRef<HTMLDivElement | null>(null);
@@ -48,6 +57,8 @@ export function GraphCanvasOverlayInteraction({
   // canvas shell (overflow hidden), so without clamping it is cut off when
   // opened near the shell's bottom or right edge.
   const [nodeMenuPosition, setNodeMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const edgeMenuRef = useRef<HTMLDivElement | null>(null);
+  const [edgeMenuPosition, setEdgeMenuPosition] = useState<{ x: number; y: number } | null>(null);
 
   // When the context menu opens on a command node, load its Taskfile task
   // inventory for the Run section.
@@ -111,6 +122,39 @@ export function GraphCanvasOverlayInteraction({
     const y = Math.max(margin, Math.min(nodeContextMenu.y, shellHeight - menu.offsetHeight - margin));
     setNodeMenuPosition({ x, y });
   }, [nodeContextMenu, commandMenuTasks]);
+
+  // Same clamping for the edge context menu.
+  useLayoutEffect(() => {
+    if (edgeContextMenu === null) {
+      setEdgeMenuPosition(null);
+      return;
+    }
+    const menu = edgeMenuRef.current;
+    if (menu === null) {
+      return;
+    }
+    const shell = menu.offsetParent;
+    const shellWidth = shell instanceof HTMLElement ? shell.clientWidth : 0;
+    const shellHeight = shell instanceof HTMLElement ? shell.clientHeight : 0;
+    const margin = 8;
+    const x = Math.max(margin, Math.min(edgeContextMenu.x, shellWidth - menu.offsetWidth - margin));
+    const y = Math.max(margin, Math.min(edgeContextMenu.y, shellHeight - menu.offsetHeight - margin));
+    setEdgeMenuPosition({ x, y });
+  }, [edgeContextMenu]);
+
+  // Close the edge context menu on Escape.
+  useEffect(() => {
+    if (edgeContextMenu === null) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeEdgeContextMenu();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [edgeContextMenu, closeEdgeContextMenu]);
 
   return (
     <>
@@ -241,6 +285,36 @@ export function GraphCanvasOverlayInteraction({
             onClick={() => deleteNode(nodeContextMenu.nodeId)}
           >
             <Trash2 size={13} /> Delete
+          </button>
+        </div>
+      )}
+
+      {edgeContextMenu && (
+        <div
+          ref={edgeMenuRef}
+          className="canvas-context-menu canvas-node-context-menu"
+          style={{ left: edgeMenuPosition?.x ?? edgeContextMenu.x, top: edgeMenuPosition?.y ?? edgeContextMenu.y }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <div className="canvas-context-menu-header">
+            <span><Unlink size={12} /> Edge</span>
+            <button
+              type="button"
+              className="canvas-node-context-menu-close"
+              onClick={closeEdgeContextMenu}
+              aria-label="Close edge menu"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <button
+            type="button"
+            className="flow-dropdown-item"
+            data-variant="destructive"
+            title="Remove this link between the two nodes"
+            onClick={() => deleteEdgeFromContextMenu(edgeContextMenu.edgeId)}
+          >
+            <Trash2 size={13} /> Delete edge
           </button>
         </div>
       )}

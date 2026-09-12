@@ -39,7 +39,7 @@ export type GraphCanvasSurfaceActions = {
   openCanvasContextMenu: (x: number, y: number) => void;
   clearCanvasSelection: () => void;
   persistViewport: () => void;
-  deleteEdgeFromId: (edgeId: string) => void;
+  openEdgeContextMenu: (x: number, y: number, edgeId: string) => void;
   zoomCanvasByWheel: (deltaY: number, deltaMode: number, clientX: number, clientY: number) => void;
 };
 
@@ -305,7 +305,15 @@ function GraphCanvasSurfaceComponent({
           edgeTypes={edgeTypes}
           onEdgeContextMenu={(event, edge) => {
             event.preventDefault();
-            actions.deleteEdgeFromId(edge.id);
+            if (!edge.id.startsWith("link:")) {
+              return;
+            }
+            const shell = graphCanvasShellRef.current;
+            if (shell === null) {
+              return;
+            }
+            const rect = shell.getBoundingClientRect();
+            actions.openEdgeContextMenu(event.clientX - rect.left, event.clientY - rect.top, edge.id);
           }}
         >
           <Controls showInteractive={false} />
@@ -314,7 +322,7 @@ function GraphCanvasSurfaceComponent({
       </EdgeEditContext.Provider>
       <GraphCanvasOverlayInteraction controller={overlayController} />
       <div className="graph-canvas-overlay">
-        <GraphCanvasOverlayEdges controller={overlayController} />
+        <GraphCanvasOverlayEdges controller={overlayController} graphCanvasShellRef={graphCanvasShellRef} />
         <GraphCanvasOverlayNodes controller={overlayController} graphCanvasShellRef={graphCanvasShellRef} />
       </div>
     </div>

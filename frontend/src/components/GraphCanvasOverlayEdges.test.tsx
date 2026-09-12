@@ -67,6 +67,9 @@ function makeActions(): GraphCanvasOverlayActions {
     closeCanvasContextMenu: noop,
     openNodeContextMenu: noop,
     closeNodeContextMenu: noop,
+    openEdgeContextMenu: noop,
+    closeEdgeContextMenu: noop,
+    deleteEdgeFromContextMenu: noop,
     setNodeColor: noop,
     deleteNode: noop,
     createGraphDocument: noop,
@@ -99,6 +102,8 @@ function makeController(overrides?: {
   edges?: GraphCanvasEdgePayload[];
   violations?: EdgeTypeViolation[];
   quickFixEdge?: GraphCanvasOverlayActions["quickFixEdge"];
+  openEdgeContextMenu?: GraphCanvasOverlayActions["openEdgeContextMenu"];
+  handleDeleteEdge?: GraphCanvasOverlayActions["handleDeleteEdge"];
 }): GraphCanvasOverlayController {
   const actions = makeActions();
   return {
@@ -118,13 +123,20 @@ function makeController(overrides?: {
       connectingTarget: null,
       canvasContextMenu: null,
       nodeContextMenu: null,
+      edgeContextMenu: null,
       connectingFrom: null,
       connectingPointerPos: null,
       connectingStartPos: null,
     },
     actions: overrides?.quickFixEdge
       ? { ...actions, quickFixEdge: overrides.quickFixEdge }
-      : actions,
+      : overrides?.openEdgeContextMenu || overrides?.handleDeleteEdge
+        ? {
+            ...actions,
+            openEdgeContextMenu: overrides.openEdgeContextMenu ?? actions.openEdgeContextMenu,
+            handleDeleteEdge: overrides.handleDeleteEdge ?? actions.handleDeleteEdge,
+          }
+        : actions,
   };
 }
 
@@ -185,5 +197,73 @@ describe("GraphCanvasOverlayEdges quick-fix pill", () => {
     render(<GraphCanvasOverlayEdges controller={controller} />);
 
     expect(screen.queryByRole("button", { name: /quick fix/i })).toBeNull();
+  });
+
+  it("opens the context menu on right-click instead of deleting", () => {
+    const openEdgeContextMenu = vi.fn();
+    const handleDeleteEdge = vi.fn().mockResolvedValue(undefined);
+    const controller = makeController({ openEdgeContextMenu, handleDeleteEdge });
+    const { container } = render(<GraphCanvasOverlayEdges controller={controller} />);
+
+    const hitArea = container.querySelector("path[stroke='transparent']");
+    expect(hitArea).not.toBeNull();
+    fireEvent.contextMenu(hitArea as Element);
+
+    expect(openEdgeContextMenu).toHaveBeenCalledTimes(1);
+    expect(openEdgeContextMenu).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), "link:task-a:note-a");
+    expect(handleDeleteEdge).not.toHaveBeenCalled();
+  });
+
+  it("does not open the context menu for reference edges", () => {
+    const openEdgeContextMenu = vi.fn();
+    const referenceEdge: GraphCanvasEdgePayload = {
+      id: "ref:task-a:note-a",
+      source: "task-a",
+      target: "note-a",
+      kind: "reference",
+    };
+    const controller = makeController({ edges: [referenceEdge], openEdgeContextMenu });
+    const { container } = render(<GraphCanvasOverlayEdges controller={controller} />);
+
+    const hitArea = container.querySelector("path[stroke='transparent']");
+    expect(hitArea).not.toBeNull();
+    fireEvent.contextMenu(hitArea as Element);
+
+    expect(openEdgeContextMenu).not.toHaveBeenCalled();
+  });
+
+  it("opens the context menu at shell-relative coordinates when the shell ref is provided", () => {
+    const openEdgeContextMenu = vi.fn();
+    const controller = makeController({ openEdgeContextMenu });
+    const { container } = render(
+      <GraphCanvasOverlayEdges
+        controller={controller}
+        graphCanvasShellRef={{
+          current: {
+            getBoundingClientRect: () => ({ left: 260, top: 120, width: 800, height: 600, right: 1060, bottom: 720, x: 260, y: 120, toJSON: () => ({}) }),
+          } as unknown as HTMLDivElement,
+        }}
+      />,
+    );
+
+    const hitArea = container.querySelector("path[stroke='transparent']");
+    expect(hitArea).not.toBeNull();
+    fireEvent.contextMenu(hitArea as Element, { clientX: 400, clientY: 300 });
+
+    expect(openEdgeContextMenu).toHaveBeenCalledTimes(1);
+    expect(openEdgeContextMenu).toHaveBeenCalledWith(140, 180, "link:task-a:note-a");
+  });
+
+  it("falls back to viewport coordinates when no shell ref is available", () => {
+    const openEdgeContextMenu = vi.fn();
+    const controller = makeController({ openEdgeContextMenu });
+    const { container } = render(<GraphCanvasOverlayEdges controller={controller} />);
+
+    const hitArea = container.querySelector("path[stroke='transparent']");
+    expect(hitArea).not.toBeNull();
+    fireEvent.contextMenu(hitArea as Element, { clientX: 400, clientY: 300 });
+
+    expect(openEdgeContextMenu).toHaveBeenCalledTimes(1);
+    expect(openEdgeContextMenu).toHaveBeenCalledWith(400, 300, "link:task-a:note-a");
   });
 });

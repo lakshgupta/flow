@@ -43,6 +43,8 @@ export type GraphCanvasOverlayState = {
   canvasContextMenu: { x: number; y: number } | null;
   /** Context menu opened on a specific canvas node (e.g. via right-click), used to pick node color. */
   nodeContextMenu: { x: number; y: number; nodeId: string } | null;
+  /** Context menu opened on a specific canvas edge (e.g. via right-click), used to delete the edge. */
+  edgeContextMenu: { x: number; y: number; edgeId: string } | null;
   connectingFrom: string | null;
   connectingPointerPos: { x: number; y: number } | null;
   connectingStartPos: { x: number; y: number } | null;
@@ -92,6 +94,11 @@ export type GraphCanvasOverlayActions = {
   /** Opens the per-node color picker context menu at screen coordinates for the given node. */
   openNodeContextMenu: (x: number, y: number, nodeId: string) => void;
   closeNodeContextMenu: () => void;
+  /** Opens the per-edge context menu (e.g. via right-click) at shell coordinates for the given edge. */
+  openEdgeContextMenu: (x: number, y: number, edgeId: string) => void;
+  closeEdgeContextMenu: () => void;
+  /** Deletes the edge targeted by the open edge context menu via the shared delete path. */
+  deleteEdgeFromContextMenu: (edgeId: string) => void;
   /** Sets or clears the per-node color override; null or empty string clears the override. */
   setNodeColor: (nodeId: string, colorId: string | null) => void;
   /** Deletes the canvas node after confirmation. */
