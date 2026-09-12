@@ -38,3 +38,5 @@ Open questions: slash-menu entry (leaning no); newly-indented children default e
 ## Follow-up fix (93fbfca)
 
 Chevron rendered on its own line above the list (widget was a block sibling before the flat-list node). Moved the widget inside the item's first text block (pos+2) with a negative inline-start margin into the 1.5em marker gutter; falls back to a pre-list widget when the first child is not a text block. Verified: DOM probe shows the span inside the first p before the item text; 388 tests pass; tsc clean.
+
+Chevron/marker overlap fix (253d2d4): collapsible non-toggle items now indent content to 3em (two gutter slots) — marker in slot 1, inline chevron (margin-inline-start: -1.5em) in slot 2 — so the triangle and dot sit side by side. Toggle lists excluded (their marker is the control). Full suite 388 tests green; frontend rebuilt.
