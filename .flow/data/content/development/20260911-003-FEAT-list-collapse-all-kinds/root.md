@@ -34,3 +34,7 @@ Open questions: slash-menu entry (leaning no); newly-indented children default e
 - frontend/src/components/editor/define-editor-extension.ts: defineListCollapse() unioned in. frontend/src/styles.css: chevron styling (mask icons, aria-expanded states) + broadened child-hiding rule for all kinds.
 - Validation: tsc --noEmit clean; full frontend suite 44 files / 388 tests passed (13 new in list-collapse.test.tsx).
 - Manual check still worthwhile: click a chevron in the browser to confirm gutter spacing feels right; toggle the collapsed state of a task list item and reload to confirm persistence end-to-end.
+
+## Follow-up fix (93fbfca)
+
+Chevron rendered on its own line above the list (widget was a block sibling before the flat-list node). Moved the widget inside the item's first text block (pos+2) with a negative inline-start margin into the 1.5em marker gutter; falls back to a pre-list widget when the first child is not a text block. Verified: DOM probe shows the span inside the first p before the item text; 388 tests pass; tsc clean.
