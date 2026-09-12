@@ -3,7 +3,7 @@ id: development/20260911-002-FIX-tab-indent-list-items/tab-indent-in-list
 type: task
 graph: development/20260911-002-FIX-tab-indent-list-items
 title: Let Tab indent list items by delegating to the list keymap inside lists
-description: 'Let Tab indent list items by delegating to the list keymap inside lists (status: Done)'
+description: 'Let Tab indent list items by delegating to the list keymap inside lists (status: Done, commit: 0a03cfd)'
 tags:
     - implementation
 status: Done
