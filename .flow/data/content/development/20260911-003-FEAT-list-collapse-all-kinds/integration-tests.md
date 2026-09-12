@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/integration-tests
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Add integration tests for collapse across list kinds
-description: 'list-collapse.test.tsx: chevron rendering, collapse/expand via click, task checkbox isolation, toggle exclusion (status: Ready)'
+description: 'Add integration tests for collapse across list kinds (status: Done, commit: fc89111)'
 tags:
     - test
     - test

@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/wire-and-styles
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Wire extension into editor and add collapse CSS
-description: 'Union defineListCollapse into defineEditorExtension; chevron CSS + broadened child-hiding rule in styles.css (status: Done)'
+description: 'Wire extension into editor and add collapse CSS (status: Done, commit: fc89111)'
 tags:
     - implementation
     - editor

@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/persist-collapse-state
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Persist collapsed state through the Markdown round-trip
-description: 'richText.ts Turndown export + markdownToHTML import for the collapsed token; byte-stable over 3 round-trips (status: Done)'
+description: 'Persist collapsed state through the Markdown round-trip (status: Done, commit: fc89111)'
 tags:
     - implementation
     - editor

@@ -3,7 +3,7 @@ id: development/20260911-003-FEAT-list-collapse-all-kinds/implement-extension
 type: task
 graph: development/20260911-003-FEAT-list-collapse-all-kinds
 title: Implement list-collapse plugin with chevron widget decorations
-description: 'Create frontend/src/components/editor/list-collapse.ts: widget decoration plugin + collapse click handler (status: Done)'
+description: 'Implement list-collapse plugin with chevron widget decorations (status: Done, commit: fc89111)'
 tags:
     - implementation
     - editor
