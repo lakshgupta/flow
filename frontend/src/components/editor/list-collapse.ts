@@ -85,10 +85,10 @@ function createChevronWidget(collapsed: boolean, listPos: number): HTMLElement {
   span.setAttribute("aria-expanded", collapsed ? "false" : "true");
   span.setAttribute("aria-label", collapsed ? "Expand list item" : "Collapse list item");
   span.setAttribute("role", "button");
-  // The widget lives in the DOM *before* its list element, so DOM-based
-  // resolution (closest) would find an ancestor list instead. Stamping the
-  // exact doc position at build time is unambiguous; decorations are rebuilt
-  // on every document change, so the stamp never goes stale.
+  // The widget lives inside the list's first text block, so DOM-based
+  // resolution (closest) would also work — but the stamped doc position is
+  // cheaper and unambiguous; decorations are rebuilt on every document
+  // change, so the stamp never goes stale.
   span.dataset.listPos = String(listPos);
   return span;
 }
@@ -151,18 +151,27 @@ function createListCollapsePlugin(): Plugin<DecorationSet> {
 function buildDecorations(doc: ProseNode): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
-    if (isCollapsibleListNode(node)) {
-      const collapsed = node.attrs.collapsed === true;
-      decorations.push(
-        Decoration.widget(pos, () => createChevronWidget(collapsed, pos), {
-          side: -1,
-          // Collapse state is part of the widget identity so the decoration is
-          // rebuilt (and aria-expanded updated) when the attribute flips.
-          key: `list-collapse-${collapsed ? "closed" : "open"}`,
-          ignoreSelection: true,
-        }),
-      );
+    if (!isCollapsibleListNode(node)) {
+      return;
     }
+    const collapsed = node.attrs.collapsed === true;
+    // Place the chevron inside the item's first text block (before its inline
+    // content) so it renders on the same line as the item text — left of the
+    // text, like the readonly view's toggle. A widget placed before the list
+    // node itself would be a block sibling and render on its own line above
+    // the list. Fall back to a pre-list widget when the first child is not a
+    // text block (no inline content to attach to).
+    const firstChild = node.child(0);
+    const widgetPos = firstChild.isTextblock ? pos + 2 : pos;
+    decorations.push(
+      Decoration.widget(widgetPos, () => createChevronWidget(collapsed, pos), {
+        side: -1,
+        // Collapse state is part of the widget identity so the decoration is
+        // rebuilt (and aria-expanded updated) when the attribute flips.
+        key: `list-collapse-${collapsed ? "closed" : "open"}`,
+        ignoreSelection: true,
+      }),
+    );
   });
   return DecorationSet.create(doc, decorations);
 }

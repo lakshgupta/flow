@@ -4584,11 +4584,15 @@ pre {
 }
 
 .flow-list-collapse-toggle {
+  /* Sits inside the item's text block, left of the item text. The editor
+     gutter (list-marker) is 1.5em wide and the content is indented to match,
+     so pull the chevron into the gutter instead of eating into the text. */
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 1em;
   height: 1em;
+  margin-inline-start: -1.5em;
   margin-right: 0.15em;
   vertical-align: -0.1em;
   color: var(--muted-foreground);
