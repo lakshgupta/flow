@@ -26,9 +26,7 @@ const (
 	GraphsDirName = "content"
 	// HomeFileName is the canonical home document file name.
 	HomeFileName = "home.md"
-	// VersionFileName records the Flow version that last opened the workspace,
-	// so a version upgrade can trigger an automatic rollback snapshot.
-	VersionFileName = "version"
+
 	// BackupsDirName stores timestamped rollback snapshots under the config dir.
 	BackupsDirName = "backups"
 	// AppConfigDirName is the platform-config subdirectory used by Flow.

@@ -175,10 +175,11 @@ func indexExists(t *testing.T, s *Store, name string) bool {
 // TestOpenMigratesAVersion1DatabaseStepByStep is durability finding L1's
 // acceptance test: `schema_migrations` records every version that actually ran,
 // not only the final target. The fixture is a real version-1 database, so the
-// upgrade exercises five steps (v2 adds the export columns, v3 adds the path
+// upgrade exercises six steps (v2 adds the export columns, v3 adds the path
 // index, v4 drops the duplicated graph projections, v5 makes the store the
-// configuration source of truth, v6 moves asset bytes into the store) and must
-// leave six recorded versions behind.
+// configuration source of truth, v6 moves asset bytes into the store, v7 adds
+// the workspace_state version singleton) and must leave seven recorded versions
+// behind.
 func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".flow", "config", "flow.db")
 	writeVersion1Database(t, path)
@@ -190,7 +191,7 @@ func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	versions := migrationVersions(t, s)
-	want := []int{1, 2, 3, 4, 5, 6}
+	want := []int{1, 2, 3, 4, 5, 6, 7}
 	if len(versions) != len(want) {
 		t.Fatalf("recorded versions = %v, want %v", versions, want)
 	}
@@ -218,6 +219,10 @@ func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	}
 	if !tableExists(t, s, "workspace_config") {
 		t.Fatal("workspace_config missing after the v5 step")
+	}
+	// The v7 step adds the workspace version singleton.
+	if !tableExists(t, s, "workspace_state") {
+		t.Fatal("workspace_state missing after the v7 step")
 	}
 	// The v6 step gives attachments its byte columns; a row written by the
 	// v1 fixture must still be readable afterwards.
@@ -253,7 +258,7 @@ func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	if fetched.ID != "notes/migrated" {
 		t.Fatalf("fetched.ID = %q, want notes/migrated", fetched.ID)
 	}
-	if versions := migrationVersions(t, reopened); len(versions) != 6 {
+	if versions := migrationVersions(t, reopened); len(versions) != 7 {
 		t.Fatalf("reopen recorded versions = %v, want the migration to be a no-op", versions)
 	}
 }

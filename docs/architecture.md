@@ -87,10 +87,9 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 ```text
 .flow/
   config/
-    flow.db          # CANONICAL store: documents (block JSON) + revisions + attachments + workspace configuration + UI state
+    flow.db          # CANONICAL store: documents (block JSON) + revisions + attachments + workspace configuration + workspace state (the version marker) + UI state
     flow.index       # derived SQLite projection of flow.db (never built from Markdown)
     gui-server.json  # GUI runtime state
-    version          # last version that established a rollback point
     backups/         # pre-upgrade rollback snapshots: <from-version>-<ts>/{flow.db,snapshot.json,markdown/ (only when the export succeeded)}
     credentials      # per-workspace API tokens (0600, git-ignored, e.g. jira:default, jira:j1)
   logs/              # per-workspace logs, 15-day rotation
@@ -131,7 +130,7 @@ All bodies are Editor.js block JSON in `documents.body_json`; `content_format` r
 
 ## Store & Derived Projections
 
-`internal/store` owns the canonical database (`.flow/config/flow.db`, WAL + `synchronous=FULL`). It holds `documents` (metadata + `body_json` block JSON + `content_format`), `document_revisions` (append-on-save snapshots, capped per document by `DefaultRevisionRetention` and by `PruneRevisions`), `attachments` (one row per asset: `.flow`-relative path, owning document, mime, created time, and — since schema v6 — the inlined `content` bytes and `size`, so the asset itself is canonical; written on upload, repathed when the asset moves, and removed with its document), and **workspace configuration and UI state** — the singleton `workspace_config` row (port, appearance, panel ratios, command timeout, canvas flags, integration hosts/projects), `workspace_graph_directory_colors`, and graph layout (canvas positions and viewports). Configuration is read and written here, one transaction per mutation, and is never stored in a separate file.
+`internal/store` owns the canonical database (`.flow/config/flow.db`, WAL + `synchronous=FULL`). It holds `documents` (metadata + `body_json` block JSON + `content_format`), `document_revisions` (append-on-save snapshots, capped per document by `DefaultRevisionRetention` and by `PruneRevisions`), `attachments` (one row per asset: `.flow`-relative path, owning document, mime, created time, and — since schema v6 — the inlined `content` bytes and `size`, so the asset itself is canonical; written on upload, repathed when the asset moves, and removed with its document), and **workspace configuration, state, and UI state** — the singleton `workspace_config` row (port, appearance, panel ratios, command timeout, canvas flags, integration hosts/projects), the singleton `workspace_state` row (the Flow version that last opened the workspace, schema v7), `workspace_graph_directory_colors`, and graph layout (canvas positions and viewports). Configuration and state are read and written here, one transaction per mutation, and are never stored in separate files.
 
 `internal/blockjson` is the Go markdown ↔ block-JSON codec (mirrors the frontend codec, lossless raw-block fallback); `internal/core` uses it for import/export and to derive a body for validation while the verbatim block JSON is what gets stored.
 
@@ -145,7 +144,7 @@ All bodies are Editor.js block JSON in `documents.body_json`; `content_format` r
 
 > Invariant: `flow.index` is a cache projected **from `flow.db`** via the store projector registered by `internal/core`; the derived index is never built by scanning Markdown files, and index state is never canonical. `internal/index` carries **no Markdown scanner at all** — the old `index.Rebuild` file walker is gone, and `TestProductionFilesDoNotReadMarkdown` parses the package's production files and fails the build if anything reintroduces `markdown.ParseDocument`, `os.ReadFile`, or a directory walk outside `collectGraphDirPaths` (directory *names* only, so an empty graph still projects). The fixture-driven rebuild that tests use lives in `markdown_fixture_test.go` and is compiled only for tests.
 
-At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending schema migration and writes a rollback snapshot under `.flow/config/backups/` (a physical `flow.db` copy + portable markdown export) before anything mutates. The same guard runs for an explicit `--store <path>` target (`workspace.GuardStoreUpgrade`), so `flow import`/`flow export` cannot migrate a database outside the workspace without a rollback point. The database copy is the authoritative artifact: if the optional markdown export fails, the snapshot is kept and the failure is recorded in `snapshot.json` (`markdown: false`, `markdownError`) instead of aborting the command.
+At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending schema migration and writes a rollback snapshot under `.flow/config/backups/` (a physical `flow.db` copy + portable markdown export) before anything mutates. The same guard runs for an explicit `--store <path>` target (`workspace.GuardStoreUpgrade`), so `flow import`/`flow export` cannot migrate a database outside the workspace without a rollback point. The database copy is the authoritative artifact: if the optional markdown export fails, the snapshot is kept and the failure is recorded in `snapshot.json` (`markdown: false`, `markdownError`) instead of aborting the command. The version that last opened the workspace lives in the store (`workspace_state`); the guard reads it through a read-only, non-migrating inspection (`store.WorkspaceVersionAt`), falling back to a legacy `config/version` file only for a pre-v7 database, so the snapshot decision always precedes the migration it protects.
 
 ---
 
@@ -295,7 +294,7 @@ Loading thread panels show a pulsing **skeleton** (header + body lines) to avoid
 * ✅ Import is all-or-nothing (one transaction, files parsed before the store is touched) and export replacement never deletes the previous tree before the new one is live.
 * ✅ `flow import --prune` deletes only what it proved stored: Markdown by id read-back, assets by byte-for-byte read-back, and only after a mandatory backup. `.flow/data` can therefore hold no content while `flow export` and the workspace/graph archives still emit every document and every inlined asset.
 * ✅ Every uploaded asset's bytes are inlined in its `attachments` row and the upload writes no file; `GET /api/files` serves from the store (with a disk fallback for legacy rows). Deleting a document removes its rows and any files they name — uploads never leave untracked files and deletes never leave orphaned ones.
-* ✅ A version upgrade or risky migration writes a rollback snapshot under `.flow/config/backups/` before mutating — including for an explicit `--store` database, which resolves the same guard before the store is opened.
+* ✅ A version upgrade or risky migration writes a rollback snapshot under `.flow/config/backups/` before mutating — including for an explicit `--store` database, which resolves the same guard before the store is opened. The recorded version is canonical in the store (`workspace_state`) and is read without migrating it.
 * ✅ A snapshot is only abandoned when its database copy could not be taken; a failed markdown export leaves the usable database copy in place and explains itself in the manifest.
 * ✅ Local and Global modes are deterministic (same schema/behavior).
 * ✅ The derived index is auxiliary (non-canonical); layout and appearance state are canonical in the store, not in the index.

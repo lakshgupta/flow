@@ -34,7 +34,13 @@ import (
 //	    file's bytes, NULL for rows whose file still lives on disk) and `size`,
 //	    so a purged workspace keeps its images inside flow.db. Serving reads the
 //	    row first and falls back to disk for legacy rows.
-const schemaVersion = 6
+//	7 — moved the workspace version marker into the store. Added the
+//	    workspace_state singleton (the Flow version that last opened the
+//	    workspace), so the pre-upgrade snapshot decision reads it from the
+//	    database through a non-migrating inspection open instead of a
+//	    `.flow/config/version` file. The table is never dropped, so the version
+//	    survives every later migration.
+const schemaVersion = 7
 
 // schemaMigration is one ordered schema step. Steps run inside a single
 // transaction and each applied version is recorded, so the bookkeeping shows
@@ -52,6 +58,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 4, apply: migrateToVersion4},
 	{version: 5, apply: migrateToVersion5},
 	{version: 6, apply: migrateToVersion6},
+	{version: 7, apply: migrateToVersion7},
 }
 
 // migrateToVersion2 adds the document path and preserved frontmatter columns.
@@ -117,6 +124,29 @@ func migrateToVersion6(transaction *sql.Tx) error {
 	}
 	return nil
 }
+
+// migrateToVersion7 adds the workspace_state singleton that holds the Flow
+// version which last opened the workspace. It is created with IF NOT EXISTS so
+// the step is idempotent and a database that already carries the table (built
+// fresh at v7) migrates cleanly.
+func migrateToVersion7(transaction *sql.Tx) error {
+	if _, err := transaction.Exec(workspaceStateTableSQL); err != nil {
+		return fmt.Errorf("create workspace_state: %w", err)
+	}
+	return nil
+}
+
+// workspaceStateTableSQL creates the workspace version singleton. It is shared
+// by the initial schema and the v7 migration so both paths produce the same
+// table, and the table is deliberately kept across every later migration so the
+// recorded version is still readable while an upgrade is pending.
+const workspaceStateTableSQL = `
+CREATE TABLE IF NOT EXISTS workspace_state (
+	singleton_key INTEGER NOT NULL PRIMARY KEY CHECK(singleton_key = 1),
+	version TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+`
 
 // workspaceConfigTableSQL creates the workspace configuration singleton. It is
 // shared by the initial schema and the v5 migration so both paths produce the
@@ -219,6 +249,7 @@ CREATE TABLE IF NOT EXISTS workspace_graph_directory_colors (
 );
 
 ` + workspaceConfigTableSQL + `
+` + workspaceStateTableSQL + `
 `
 
 // TargetSchemaVersion returns the schema version this binary expects. A

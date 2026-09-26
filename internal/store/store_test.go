@@ -35,6 +35,7 @@ func TestSchemaCreatesCanonicalTables(t *testing.T) {
 		"graph_layout_positions",
 		"graph_layout_viewports",
 		"workspace_config",
+		"workspace_state",
 		"workspace_graph_directory_colors",
 		"schema_migrations",
 	}

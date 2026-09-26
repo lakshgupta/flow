@@ -10,6 +10,7 @@ import (
 	"github.com/lex/flow/internal/buildinfo"
 	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 )
 
 // WorkspaceGitignoreContent is the canonical .flow/.gitignore content required
@@ -86,10 +87,15 @@ func GuardStoreUpgrade(root Root, storePath string) error {
 		return nil
 	}
 
-	_, err := core.RunPreUpgrade(core.PreUpgradeRequest{
+	fromVersion, err := readWorkspaceVersion(root)
+	if err != nil {
+		return err
+	}
+
+	_, err = core.RunPreUpgrade(core.PreUpgradeRequest{
 		StorePath:   trimmed,
 		BackupsDir:  filepath.Join(root.ConfigDirPath, BackupsDirName),
-		FromVersion: readWorkspaceVersion(root),
+		FromVersion: fromVersion,
 		ToVersion:   buildinfo.ProjectVersion(),
 	})
 	return err
@@ -119,10 +125,14 @@ func ensurePreUpgradeSnapshot(root Root) error {
 // ensurePreUpgradeSnapshot, so every store open — not just `flow init` — can
 // guard the database before it is read or migrated.
 func ensurePreUpgradeSnapshotForFlow(flowPath string) error {
+	fromVersion, err := readWorkspaceVersionForFlow(flowPath)
+	if err != nil {
+		return err
+	}
 	result, err := core.RunPreUpgrade(core.PreUpgradeRequest{
 		StorePath:   FlowDatabasePath(flowPath),
 		BackupsDir:  filepath.Join(flowPath, ConfigDirName, BackupsDirName),
-		FromVersion: readWorkspaceVersionForFlow(flowPath),
+		FromVersion: fromVersion,
 		ToVersion:   buildinfo.ProjectVersion(),
 	})
 	if err != nil {
@@ -136,22 +146,45 @@ func ensurePreUpgradeSnapshotForFlow(flowPath string) error {
 	return nil
 }
 
+// legacyVersionFileName is the pre-store marker file name. It is read only as a
+// fallback when the store records no version, so a workspace upgrading from a
+// database that predates the `workspace_state` table still makes the same
+// snapshot decision.
+const legacyVersionFileName = "version"
+
 // readWorkspaceVersion returns the last recorded Flow version, or an empty
 // string for a workspace that has never been recorded.
-func readWorkspaceVersion(root Root) string {
+func readWorkspaceVersion(root Root) (string, error) {
 	return readWorkspaceVersionForFlow(root.FlowPath)
 }
 
-func readWorkspaceVersionForFlow(flowPath string) string {
-	data, err := os.ReadFile(filepath.Join(flowPath, ConfigDirName, VersionFileName))
+// readWorkspaceVersionForFlow reads the version recorded in the workspace store,
+// falling back to the legacy `config/version` file when the store records none
+// (a pre-v7 database, or a workspace with no store yet). The store read is a
+// non-migrating inspection, so a pending upgrade is detected before the store is
+// opened and migrated.
+func readWorkspaceVersionForFlow(flowPath string) (string, error) {
+	version, err := store.WorkspaceVersionAt(FlowDatabasePath(flowPath))
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(data))
+	if version != "" {
+		return version, nil
+	}
+
+	data, err := os.ReadFile(filepath.Join(flowPath, ConfigDirName, legacyVersionFileName))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read legacy version marker: %w", err)
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
-// recordWorkspaceVersion stores the running Flow version so the next upgrade
-// can detect that the workspace content was written by an older binary.
+// recordWorkspaceVersion stores the running Flow version in the workspace store
+// so the next upgrade can detect that the workspace content was written by an
+// older binary.
 func recordWorkspaceVersion(root Root) error {
 	return recordWorkspaceVersionForFlow(root.FlowPath)
 }
@@ -162,12 +195,23 @@ func recordWorkspaceVersionForFlow(flowPath string) error {
 		return nil
 	}
 
-	configDirPath := filepath.Join(flowPath, ConfigDirName)
-	if err := os.MkdirAll(configDirPath, 0o755); err != nil {
-		return fmt.Errorf("create workspace config directory: %w", err)
+	database, err := store.Open(FlowDatabasePath(flowPath))
+	if err != nil {
+		return fmt.Errorf("open workspace store to record version: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(configDirPath, VersionFileName), []byte(version+"\n"), 0o644); err != nil {
-		return fmt.Errorf("write workspace version marker: %w", err)
+	if err := database.SetWorkspaceVersion(version); err != nil {
+		_ = database.Close()
+		return fmt.Errorf("record workspace version: %w", err)
+	}
+	if err := database.Close(); err != nil {
+		return fmt.Errorf("close workspace store after recording version: %w", err)
+	}
+
+	// The store now carries the version, so the legacy marker is redundant.
+	// Removal is best-effort: a leftover file is inert because the store row wins.
+	legacyPath := filepath.Join(flowPath, ConfigDirName, legacyVersionFileName)
+	if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove legacy version marker: %w", err)
 	}
 	return nil
 }
