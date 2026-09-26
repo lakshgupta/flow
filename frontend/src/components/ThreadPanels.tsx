@@ -10,6 +10,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
 
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
@@ -63,6 +64,8 @@ export type ThreadPanelActions = {
   minimizeRightRail: () => void;
   closeDocumentThreadFrom: (index: number) => void;
   updateHomeFormField: (field: keyof HomeFormState, value: string) => void;
+  /** Canonical block-JSON write for the active home editor. */
+  updateHomeBlocks: (blocks: FlowBlock[]) => void;
   openInlineReference: (sourceDocumentId: string, documentId: string, graphPath: string) => void;
   openDate: (date: string) => void;
   openThreadAsset: (sourceDocumentId: string, graphPath: string, assetHref: string, assetName: string, kind: "pdf" | "text") => void;
@@ -70,6 +73,8 @@ export type ThreadPanelActions = {
   updateFormField: (field: keyof DocumentFormState, value: string) => void;
   /** Per-thread-panel field edit: keeps every open panel's draft independent. */
   updateThreadFormField: (documentId: string, field: keyof DocumentFormState, value: string) => void;
+  /** Canonical block-JSON write for one thread panel's draft. */
+  updateThreadBlocks: (documentId: string, blocks: FlowBlock[]) => void;
   /** Persist one thread panel's document from its own form state. */
   saveThreadDocument: (documentId: string) => void;
   /** Flush every pending editor save (debounced emits + autosave timers) to
@@ -86,7 +91,7 @@ export type ThreadPanelActions = {
   resetThreadPanelWidth: (panelKey: string) => void;
   /** Export the active document as PDF via the browser print dialog. */
   exportPdf: () => void;
-  registerThreadPanelEditor: (documentId: string, getMarkdown: () => string) => void;
+  registerThreadPanelEditor: (documentId: string, getMarkdown: () => string, getBlocks: () => FlowBlock[]) => void;
   unregisterThreadPanelEditor: (documentId: string) => void;
   /** Refresh a thread panel's document from the server so the panel picks up
    *  the Output section the backend persisted after a run finished. */
@@ -286,12 +291,14 @@ const ActiveHomePanel = memo(function ActiveHomePanel({
             searchIndex={searchIndex}
             inlineReferences={homeInlineReferences}
             ref={homeDocumentEditorRef}
-            onChange={(value) => {
+            blocks={homeFormState.blocks}
+            onChange={(value, blocks) => {
 							if (value !== homeFormState.body) {
 								actions.updateHomeFormField("body", value);
 							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
 								actions.updateHomeFormField("body", value);
 							}
+							actions.updateHomeBlocks(blocks);
 						}}
             onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(homeThreadDocumentId, documentId, graphPath)}
             onDateOpen={actions.openDate}
@@ -329,6 +336,7 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
   centerDocumentSidePanelLabel,
   centerDocumentSidePanelTitle,
   centerDocumentSidePanelDescription,
+  centerDocumentEditorRef,
   selectedDocumentLinks,
   editableOutgoingLinks,
   availableLinkTargets,
@@ -346,6 +354,11 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
   centerDocumentSidePanelLabel: string;
   centerDocumentSidePanelTitle: string;
   centerDocumentSidePanelDescription: string;
+  /** The App-level handle for the document shown in the center view. This panel
+   *  owns the editor, so the active panel must mirror its handle here — the
+   *  App's flush paths (navigation, teardown, autosave) read it to persist live
+   *  content before the editor is replaced. */
+  centerDocumentEditorRef?: RefObject<RichTextEditorHandle | null>;
   selectedDocumentLinks: DocumentPropertiesPanelProps["linkStats"];
   editableOutgoingLinks: DocumentPropertiesPanelProps["editableOutgoingLinks"];
   availableLinkTargets: DocumentPropertiesPanelProps["availableLinkTargets"];
@@ -355,6 +368,17 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
   isExpanded?: boolean;
 }) {
   const editorRef = useRef<RichTextEditorHandle | null>(null);
+
+  /** Keep the local handle and the App's active-document handle in step.
+   *  React calls the previous callback ref with null before attaching the new
+   *  one, so a panel that stops being active clears the App ref instead of
+   *  leaving a stale handle behind. */
+  const setEditorHandle = useCallback((handle: RichTextEditorHandle | null) => {
+    editorRef.current = handle;
+    if (centerDocumentEditorRef !== undefined && panel.isActive) {
+      centerDocumentEditorRef.current = handle;
+    }
+  }, [centerDocumentEditorRef, panel.isActive]);
   const saveTimerRef = useRef<number | undefined>(undefined);
   const lastSaveAtRef = useRef(Date.now());
   // Latest values for the unmount flush without re-creating callbacks.
@@ -372,7 +396,14 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
     if (typeof liveBody === "string" && liveBody !== stateRef.current.body) {
       actions.updateThreadFormField(panel.documentId, "body", liveBody);
     }
-  }, [actions, panel.documentId]);
+    // Canonical block JSON (skipped for command bodies, which are YAML).
+    if (panelDocument.type !== "command") {
+      const liveBlocks = editorRef.current?.getBlocks?.();
+      if (liveBlocks !== undefined && JSON.stringify(liveBlocks) !== JSON.stringify(stateRef.current.blocks ?? [])) {
+        actions.updateThreadBlocks(panel.documentId, liveBlocks);
+      }
+    }
+  }, [actions, panel.documentId, panelDocument.type]);
 
   const flushSave = useCallback(() => {
     if (saveTimerRef.current !== undefined) {
@@ -420,7 +451,8 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
   // Register live editor for global flushOnHide (pagehide/visibilitychange).
   useEffect(() => {
     const getMarkdown = () => editorRef.current?.getMarkdown?.() ?? stateRef.current.body;
-    actions.registerThreadPanelEditor(panel.documentId, getMarkdown);
+    const getBlocks = () => editorRef.current?.getBlocks?.() ?? stateRef.current.blocks ?? [];
+    actions.registerThreadPanelEditor(panel.documentId, getMarkdown, getBlocks);
     return () => actions.unregisterThreadPanelEditor(panel.documentId);
   }, [actions, panel.documentId]);
 
@@ -522,7 +554,7 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
                 onAssetOpenInThread={(assetHref, assetName, kind) => {
                   actions.openThreadAsset(panel.documentId, panel.graphPath, assetHref, assetName, kind);
                 }}
-                ref={editorRef}
+                ref={setEditorHandle}
                 onScrollCompleted={actions.clearEditorScrollTarget}
                 placeholder="Edit the Taskfile YAML in the code block"
                 scrollToHeadingSlug={editorScrollTarget}
@@ -534,19 +566,21 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
               <RichTextEditor
                 ariaLabel="Document body editor"
                 inlineReferences={panelDocument.inlineReferences}
-                onChange={(value) => {
+                blocks={formState.blocks}
+                onChange={(value, blocks) => {
 									if (value !== formState.body) {
 										handleFieldChange("body", value);
 									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
 										handleFieldChange("body", value);
 									}
+									actions.updateThreadBlocks(panel.documentId, blocks);
 								}}
                 onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
                 onDateOpen={actions.openDate}
                 onAssetOpenInThread={(assetHref, assetName, kind) => {
                   actions.openThreadAsset(panel.documentId, panel.graphPath, assetHref, assetName, kind);
                 }}
-                ref={editorRef}
+                ref={setEditorHandle}
                 onScrollCompleted={actions.clearEditorScrollTarget}
                 placeholder="Type / for headings, lists, quotes, links, and highlights"
                 scrollToHeadingSlug={editorScrollTarget}
@@ -1002,6 +1036,7 @@ const ThreadPanelSection = memo(function ThreadPanelSection({
           centerDocumentSidePanelLabel={centerDocumentSidePanelLabel}
           centerDocumentSidePanelTitle={centerDocumentSidePanelTitle}
           centerDocumentSidePanelDescription={centerDocumentSidePanelDescription}
+          centerDocumentEditorRef={centerDocumentEditorRef}
           selectedDocumentLinks={selectedDocumentLinks}
           editableOutgoingLinks={editableOutgoingLinks}
           availableLinkTargets={availableLinkTargets}

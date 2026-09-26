@@ -1,246 +1,47 @@
-import { execFile, spawn } from 'node:child_process'
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
 
 import { expect, test } from '@playwright/test'
 
-const currentFilePath = fileURLToPath(import.meta.url)
-const testsRoot = path.dirname(currentFilePath)
-const frontendRoot = path.resolve(testsRoot, '..')
-const repoRoot = path.resolve(frontendRoot, '..')
-const flowBinaryPath = path.join(os.tmpdir(), 'flow-playwright-e2e-bin')
-const documentBodySelector = '.ProseMirror[aria-label="Document body editor"]'
+import {
+  appendParagraph,
+  createNote,
+  documentBodySelector,
+  editorParagraphTexts,
+  enableGraphCanvas,
+  ensureFlowBinary,
+  getFreePort,
+  openDocumentFromTree,
+  openGraphFromTree,
+  paragraphTexts,
+  readDocument,
+  readDocumentOrNull,
+  runFlow,
+  startProcess,
+  waitForServer,
+  type DocumentResponse,
+  type FlowBlock,
+  type StartedProcess,
+} from './real-harness'
 
-let flowBinaryPromise: Promise<string> | null = null
-
-type StartedProcess = {
-  child: ReturnType<typeof spawn>
-  stop: () => Promise<void>
-  output: () => string
-}
-
-type CreatedNote = {
-  id: string
-  path: string
-}
-
-function runCommand(command: string, args: string[], cwd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(command, args, { cwd }, (error, stdout, stderr) => {
-      if (error !== null) {
-        reject(new Error(`${command} ${args.join(' ')} failed\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`))
-        return
-      }
-
-      resolve(stdout)
-    })
-  })
-}
-
-async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function ensureFlowBinary(): Promise<string> {
-  if (flowBinaryPromise !== null) {
-    return flowBinaryPromise
-  }
-
-  flowBinaryPromise = (async () => {
-    await runCommand('npm', ['run', 'build'], frontendRoot)
-    await runCommand('go', ['build', '-o', flowBinaryPath, './cmd/flow'], repoRoot)
-    return flowBinaryPath
-  })()
-
-  return flowBinaryPromise
-}
-
-async function getFreePort(): Promise<number> {
-  const net = await import('node:net')
-
-  return new Promise((resolve, reject) => {
-    const server = net.createServer()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      if (address === null || typeof address === 'string') {
-        server.close(() => reject(new Error('Unable to allocate a loopback port')))
-        return
-      }
-
-      const { port } = address
-      server.close((error) => {
-        if (error !== undefined) {
-          reject(error)
-          return
-        }
-
-        resolve(port)
-      })
-    })
-  })
-}
-
-async function runFlow(binaryPath: string, workspacePath: string, args: string[]): Promise<string> {
-  return runCommand(binaryPath, args, workspacePath)
-}
-
-async function resolveWorkspaceDocumentPath(workspacePath: string, relativeOrAbsolutePath: string): Promise<string> {
-  const candidates = [
-    relativeOrAbsolutePath,
-    path.join(workspacePath, relativeOrAbsolutePath),
-    path.join(workspacePath, '.flow', relativeOrAbsolutePath),
-  ]
-
-  for (const candidate of candidates) {
-    if (await pathExists(candidate)) {
-      return candidate
-    }
-  }
-
-  return path.join(workspacePath, '.flow', relativeOrAbsolutePath)
-}
-
-async function createNote(binaryPath: string, workspacePath: string, options: {
-  file: string
-  graph: string
-  title: string
-  description: string
-  body: string
-}): Promise<CreatedNote> {
-  const output = await runFlow(binaryPath, workspacePath, [
-    'create',
-    'note',
-    '--file', options.file,
-    '--graph', options.graph,
-    '--title', options.title,
-    '--description', options.description,
-    '--body', options.body,
-  ])
-
-  const createdPathMatch = output.match(/Created\s+note\s+document\s+at\s+(.+)$/m)
-  if (createdPathMatch?.[1] === undefined) {
-    throw new Error(`Unable to parse created document path from output:\n${output}`)
-  }
-
-  const graphPrefix = options.graph.replace(/\/+$/, '')
-  const documentID = `${graphPrefix}/${options.file}`
-
-  return {
-    id: documentID,
-    path: await resolveWorkspaceDocumentPath(workspacePath, createdPathMatch[1].trim()),
-  }
-}
-
-function startProcess(binaryPath: string, workspacePath: string): StartedProcess {
-  const child = spawn(binaryPath, ['gui', '--serve-internal'], {
-    cwd: workspacePath,
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-
-  let stdout = ''
-  let stderr = ''
-  let exitResolve: (() => void) | null = null
-  const exited = new Promise<void>((resolve) => {
-    exitResolve = resolve
-  })
-
-  child.stdout?.on('data', (chunk: Buffer | string) => {
-    stdout += chunk.toString()
-  })
-  child.stderr?.on('data', (chunk: Buffer | string) => {
-    stderr += chunk.toString()
-  })
-  child.once('exit', () => {
-    exitResolve?.()
-  })
-
-  return {
-    child,
-    output: () => `STDOUT:\n${stdout}\nSTDERR:\n${stderr}`,
-    stop: async () => {
-      if (child.exitCode !== null) {
-        await exited
-        return
-      }
-
-      child.kill('SIGTERM')
-      await Promise.race([exited, delay(5_000)])
-
-      if (child.exitCode === null) {
-        child.kill('SIGKILL')
-        await exited
-      }
-    },
-  }
-}
-
-async function waitForServer(url: string, server: StartedProcess): Promise<void> {
-  const deadline = Date.now() + 30_000
-
-  while (Date.now() < deadline) {
-    if (server.child.exitCode !== null) {
-      throw new Error(`GUI server exited before startup.\n${server.output()}`)
-    }
-
-    try {
-      const response = await fetch(`${url}/api/workspace`)
-      if (response.ok) {
-        return
-      }
-    } catch {
-      // Keep polling until the server starts or times out.
-    }
-
-    await delay(250)
-  }
-
-  throw new Error(`Timed out waiting for ${url}.\n${server.output()}`)
-}
-
-async function insertBlankParagraph(page: Parameters<typeof test>[0] extends never ? never : any): Promise<void> {
-  const html = await page.locator(documentBodySelector).evaluate((element) => {
-    if (!(element instanceof HTMLElement)) {
-      throw new Error('Missing document body editor')
-    }
-
-    element.focus()
-
-    const selection = window.getSelection()
-    if (selection === null) {
-      throw new Error('Missing editor selection')
-    }
-
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    range.collapse(false)
-    selection.removeAllRanges()
-    selection.addRange(range)
-
-    if (!document.execCommand('insertParagraph')) {
-      throw new Error('insertParagraph command failed')
-    }
-
-    return element.innerHTML
-  })
-
-  expect(html).toContain('<p><br')
-}
+/**
+ * Real-browser editor and graph-canvas regression suite.
+ *
+ * Run it with `npm run test:editor:real` (Chromium only; the suite skips the
+ * other browser projects). The CLI, the throwaway workspace, and the served UI
+ * come from `real-harness.ts`, shared with the other real suites — unlike the
+ * older Vite-dev-server specs it needs no separately started dev server.
+ */
 
 test.describe('Graph editor navigation with real backend', () => {
   test.describe.configure({ mode: 'serial' })
 
-  test('keeps horizontal canvas layout active instead of auto-resetting', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Layout persistence regression is validated in Chromium')
+  // Chromium only. Skipping at collection time (rather than inside each test)
+  // keeps the other projects from launching a browser they never use.
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Validated in Chromium')
+
+  test('keeps horizontal canvas layout active instead of auto-resetting', async ({ page }) => {
     test.setTimeout(180_000)
 
     const binaryPath = await ensureFlowBinary()
@@ -278,11 +79,12 @@ test.describe('Graph editor navigation with real backend', () => {
 
       server = startProcess(binaryPath, workspacePath)
       await waitForServer(url, server)
+      await enableGraphCanvas(url, 'graph1')
 
       await page.setViewportSize({ width: 1600, height: 1000 })
       await page.goto(url)
 
-      await page.getByText(/graph1/i).first().click()
+      await openGraphFromTree(page, 'graph1')
       await expect(page.locator(`.graph-canvas-overlay-node[data-nodeid="${layoutNote1.id}"]`)).toBeVisible()
       await expect(page.locator(`.graph-canvas-overlay-node[data-nodeid="${layoutNote2.id}"]`)).toBeVisible()
       await expect(page.locator(`.graph-canvas-overlay-node[data-nodeid="${layoutNote3.id}"]`)).toBeVisible()
@@ -300,6 +102,11 @@ test.describe('Graph editor navigation with real backend', () => {
 
       await page.waitForTimeout(5_000)
       await expect(activeHorizontalButton).toHaveAttribute('aria-pressed', 'true')
+
+      // The canvas edit reached the store, so the refresh path above saved real
+      // content rather than only re-rendering.
+      await expect.poll(async () => (await readDocument(url, layoutNote1.id)).description)
+        .toBe('layout refresh probe')
     } finally {
       if (server !== null) {
         await server.stop()
@@ -309,8 +116,7 @@ test.describe('Graph editor navigation with real backend', () => {
     }
   })
 
-  test('supports ctrl/cmd multi-select merge and preserves graph links', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Merge interaction regression is validated in Chromium')
+  test('supports ctrl/cmd multi-select merge and preserves graph links', async ({ page }) => {
     test.setTimeout(180_000)
 
     const binaryPath = await ensureFlowBinary()
@@ -377,10 +183,16 @@ test.describe('Graph editor navigation with real backend', () => {
         expect(response.ok).toBeTruthy()
       }
 
+      // The merged-away document's links move to the target, so the target must
+      // start with the links it already had.
+      expect((await readDocument(url, mergeTarget.id)).links?.map((link) => link.node)).toEqual([mergeOutsideA.id])
+
+      await enableGraphCanvas(url, 'graph1')
+
       await page.setViewportSize({ width: 1600, height: 1000 })
       await page.goto(url)
 
-      await page.getByText(/graph1/i).first().click()
+      await openGraphFromTree(page, 'graph1')
       await expect(page.locator(`.graph-canvas-overlay-node[data-nodeid="${mergeTarget.id}"]`)).toBeVisible()
       await expect(page.locator(`.graph-canvas-overlay-node[data-nodeid="${mergeOther.id}"]`)).toBeVisible()
 
@@ -405,11 +217,18 @@ test.describe('Graph editor navigation with real backend', () => {
       const mergeResponse = await mergeResponsePromise
       expect(mergeResponse.ok()).toBeTruthy()
 
-      await expect.poll(async () => pathExists(mergeOther.path), { timeout: 15_000 }).toBe(false)
-      await expect.poll(async () => readFile(mergeTarget.path, 'utf8'), { timeout: 15_000 }).toContain(`node: ${mergeOutsideA.id}`)
-      await expect.poll(async () => readFile(mergeTarget.path, 'utf8'), { timeout: 15_000 }).toContain(`node: ${mergeOutsideB.id}`)
-      await expect.poll(async () => readFile(mergeIncoming.path, 'utf8'), { timeout: 15_000 }).toContain(`node: ${mergeTarget.id}`)
-      await expect.poll(async () => readFile(mergeIncoming.path, 'utf8'), { timeout: 15_000 }).not.toContain(`node: ${mergeOther.id}`)
+      // Store assertions replacing the old Markdown-file reads: the merged-away
+      // document is gone, its links now live on the target, and referencers were
+      // repointed at the target.
+      await expect.poll(async () => (await readDocumentOrNull(url, mergeOther.id)) === null).toBe(true)
+      await expect.poll(async () => {
+        const target = await readDocument(url, mergeTarget.id)
+        return (target.links ?? []).map((link) => link.node).sort()
+      }).toEqual([mergeOutsideA.id, mergeOutsideB.id].sort())
+      await expect.poll(async () => {
+        const incoming = await readDocument(url, mergeIncoming.id)
+        return (incoming.links ?? []).map((link) => link.node)
+      }).toEqual([mergeTarget.id])
     } finally {
       if (server !== null) {
         await server.stop()
@@ -419,8 +238,7 @@ test.describe('Graph editor navigation with real backend', () => {
     }
   })
 
-  test('persists a blank paragraph when switching graph canvas nodes', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Real backend newline regression is stabilized in Chromium')
+  test('persists a new paragraph when switching documents', async ({ page }) => {
     test.setTimeout(180_000)
 
     const binaryPath = await ensureFlowBinary()
@@ -456,21 +274,28 @@ test.describe('Graph editor navigation with real backend', () => {
       await page.setViewportSize({ width: 1600, height: 1000 })
       await page.goto(url)
 
-      await page.getByText('Execution').click()
-      await page.getByText('overview.md').click()
+      await openDocumentFromTree(page, 'execution', 'overview')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Overview')
-      await expect(page.locator(documentBodySelector)).toBeVisible()
+      await expect(page.locator(documentBodySelector).first()).toBeVisible()
+      expect(await editorParagraphTexts(page)).toEqual(['Overview body'])
 
-      await insertBlankParagraph(page)
+      await appendParagraph(page, 'Second paragraph')
 
-      await page.getByText('follow-up.md').click()
+      // Switching documents is a teardown path: the pending edit has to be
+      // flushed before the other document replaces it in the editor.
+      await openDocumentFromTree(page, 'execution', 'follow-up')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Follow Up')
 
-      await expect.poll(async () => readFile(overviewNote.path, 'utf8')).toContain('<p><br></p>')
+      await expect.poll(async () => paragraphTexts((await readDocument(url, overviewNote.id)).blocks))
+        .toEqual(['Overview body', 'Second paragraph'])
 
-      await page.getByText('overview.md').click()
+      // Switching back renders straight from the store.
+      await openDocumentFromTree(page, 'execution', 'overview')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Overview')
-      await expect.poll(async () => page.locator(documentBodySelector).evaluate((element) => element.innerHTML)).toContain('<p><br')
+      await expect.poll(async () => editorParagraphTexts(page)).toEqual(['Overview body', 'Second paragraph'])
+
+      // The other document was not touched by the switch.
+      expect(paragraphTexts((await readDocument(url, followUpNote.id)).blocks)).toEqual(['Follow up body'])
     } finally {
       if (server !== null) {
         await server.stop()
@@ -480,8 +305,7 @@ test.describe('Graph editor navigation with real backend', () => {
     }
   })
 
-  test('persists multiple blank paragraphs when switching graph canvas nodes', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Real backend newline regression is stabilized in Chromium')
+  test('persists multiple paragraphs when switching documents', async ({ page }) => {
     test.setTimeout(180_000)
 
     const binaryPath = await ensureFlowBinary()
@@ -503,7 +327,7 @@ test.describe('Graph editor navigation with real backend', () => {
         body: 'Overview body\n',
       })
 
-      const followUpNote = await createNote(binaryPath, workspacePath, {
+      await createNote(binaryPath, workspacePath, {
         file: 'follow-up',
         graph: 'execution',
         title: 'Follow Up',
@@ -517,28 +341,22 @@ test.describe('Graph editor navigation with real backend', () => {
       await page.setViewportSize({ width: 1600, height: 1000 })
       await page.goto(url)
 
-      await page.getByText('Execution').click()
-      await page.getByText('overview.md').click()
+      await openDocumentFromTree(page, 'execution', 'overview')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Overview')
-      await expect(page.locator(documentBodySelector)).toBeVisible()
 
-      await insertBlankParagraph(page)
-      await insertBlankParagraph(page)
+      await appendParagraph(page, 'Second paragraph')
+      await appendParagraph(page, 'Third paragraph')
 
-      await page.getByText('follow-up.md').click()
+      await openDocumentFromTree(page, 'execution', 'follow-up')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Follow Up')
 
-      await expect.poll(async () => {
-        const content = await readFile(overviewNote.path, 'utf8')
-        return (content.match(/<p><br><\/p>/g) ?? []).length
-      }).toBeGreaterThanOrEqual(2)
+      await expect.poll(async () => paragraphTexts((await readDocument(url, overviewNote.id)).blocks))
+        .toEqual(['Overview body', 'Second paragraph', 'Third paragraph'])
 
-      await page.getByText('overview.md').click()
+      await openDocumentFromTree(page, 'execution', 'overview')
       await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Overview')
-      await expect.poll(async () => {
-        const html = await page.locator(documentBodySelector).evaluate((element) => element.innerHTML)
-        return (html.match(/<p><br/g) ?? []).length
-      }).toBeGreaterThanOrEqual(2)
+      await expect.poll(async () => editorParagraphTexts(page))
+        .toEqual(['Overview body', 'Second paragraph', 'Third paragraph'])
     } finally {
       if (server !== null) {
         await server.stop()
@@ -548,4 +366,128 @@ test.describe('Graph editor navigation with real backend', () => {
     }
   })
 
+  test('renders and persists attachment, PDF, and command blocks', async ({ page }) => {
+    test.setTimeout(180_000)
+
+    const binaryPath = await ensureFlowBinary()
+    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'flow-playwright-workspace-'))
+    const port = await getFreePort()
+    const url = `http://127.0.0.1:${port}`
+
+    let server: StartedProcess | null = null
+
+    try {
+      await runFlow(binaryPath, workspacePath, ['init'])
+      await runFlow(binaryPath, workspacePath, ['configure', '--gui-port', String(port)])
+
+      // A command node with a real Taskfile: the embedded go-task engine runs
+      // `cmds` itself, so this needs no binary on PATH.
+      const commandBody = [
+        '```yaml',
+        "version: '3'",
+        '',
+        'tasks:',
+        '  default:',
+        '    cmds:',
+        '      - echo hello-from-command-block',
+        '```',
+      ].join('\n')
+      await runFlow(binaryPath, workspacePath, [
+        'create',
+        'command',
+        '--file',
+        'e2e-command',
+        '--graph',
+        'execution',
+        '--title',
+        'E2E Command',
+        '--name',
+        'e2e-command',
+        '--run',
+        'echo legacy-run',
+        '--body',
+        commandBody,
+      ])
+
+      // The note ships as Markdown only: on first open the editor parses it
+      // (the read-once path), which is exactly the promotion under test — a
+      // link or a fence becoming a real block.
+      const note = await createNote(binaryPath, workspacePath, {
+        file: 'embeds',
+        graph: 'execution',
+        title: 'Embeds',
+        description: 'Embed blocks',
+        body: [
+          '# Embed blocks',
+          '',
+          '[Design spec](/api/files?path=data%2Fcontent%2Fexecution%2Fspec.pdf)',
+          '',
+          '[Raw data](/api/files?path=data%2Fcontent%2Fexecution%2Fdata.csv)',
+          '',
+          '```flow-command',
+          'execution/e2e-command',
+          '```',
+          '',
+          'Trailing paragraph.',
+          '',
+        ].join('\n'),
+      })
+
+      server = startProcess(binaryPath, workspacePath)
+      await waitForServer(url, server)
+
+      await page.setViewportSize({ width: 1600, height: 1000 })
+      await page.goto(url)
+
+      await openDocumentFromTree(page, 'execution', 'embeds')
+      await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('Embeds')
+
+      // A PDF link becomes the reader block, not a bare anchor.
+      const pdfBlock = page.locator(`${documentBodySelector} .flow-pdf-block`).first()
+      await expect(pdfBlock).toBeVisible()
+      await expect(pdfBlock.locator('.flow-pdf-block-name')).toHaveText('Design spec')
+
+      // The reader is lazy: the embed only exists while expanded.
+      await expect(pdfBlock.locator('embed')).toHaveCount(0)
+      await pdfBlock.getByRole('button', { name: 'Read here' }).click()
+      await expect(pdfBlock.locator('embed')).toHaveCount(1)
+
+      // Any other asset link becomes an attachment card.
+      const attachment = page.locator(`${documentBodySelector} .cdx-attaches`).first()
+      await expect(attachment).toBeVisible()
+      await expect(attachment.locator('.cdx-attaches__title')).toHaveText('Raw data')
+
+      // The `flow-command` fence becomes a runnable block.
+      const commandBlock = page.locator(`${documentBodySelector} .flow-command-block`).first()
+      await expect(commandBlock).toBeVisible()
+      await expect(commandBlock.locator('.flow-command-block-target')).toHaveText('execution/e2e-command')
+      await expect(commandBlock.locator('.flow-command-block-task-name')).toHaveText('default')
+
+      await commandBlock.locator('.flow-command-block-run').click()
+      await expect(commandBlock.locator('.flow-command-block-output')).toContainText(
+        'hello-from-command-block',
+        { timeout: 30_000 },
+      )
+
+      // Editing the note promotes the parsed Markdown to canonical block JSON,
+      // so the store must now hold the three embed types plus the paragraphs —
+      // not the link text they were parsed from.
+      await appendParagraph(page, 'After the embeds')
+      await openDocumentFromTree(page, 'execution', 'e2e-command')
+      await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue('E2E Command')
+
+      await expect.poll(async () => (await readDocument(url, note.id)).blocks.map((block) => block.type))
+        .toEqual(['header', 'pdf', 'attachment', 'command', 'paragraph', 'paragraph'])
+
+      const persisted = (await readDocument(url, note.id)).blocks
+      expect(persisted[1]?.data).toMatchObject({ url: expect.stringContaining('spec.pdf'), name: 'Design spec' })
+      expect(persisted[3]?.data).toMatchObject({ documentId: 'execution/e2e-command' })
+    } finally {
+      if (server !== null) {
+        await server.stop()
+      }
+
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
 })

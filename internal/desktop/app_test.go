@@ -7,7 +7,6 @@ import (
 
 	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/httpapi"
-	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
 	"github.com/lex/flow/internal/workspace"
 )
@@ -85,8 +84,8 @@ func TestAppForceDeleteDocumentSurfacesStrippedReferences(t *testing.T) {
 		Body: "Parser body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
+		t.Fatalf("core.RebuildIndex() error = %v", err)
 	}
 
 	app := NewApp(NewBackend(root))

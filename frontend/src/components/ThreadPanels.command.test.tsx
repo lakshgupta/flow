@@ -13,6 +13,9 @@ vi.mock("../lib/api", () => ({
   cancelCommandRun: vi.fn(),
 }));
 
+// The real Editor.js shell cannot run in jsdom; render markdown to HTML instead.
+vi.mock("./editor/RichTextEditor", () => import("../test/editorMock"));
+
 const mockedLoadTasks = vi.mocked(loadCommandTasks);
 const mockedStartRun = vi.mocked(startCommandRun);
 const mockedRunStatus = vi.mocked(loadCommandRunStatus);
@@ -59,11 +62,13 @@ function makeActions(): ThreadPanelActions {
     minimizeRightRail: vi.fn(),
     closeDocumentThreadFrom: vi.fn(),
     updateHomeFormField: vi.fn(),
+    updateHomeBlocks: vi.fn(),
     openInlineReference: vi.fn(),
     openDate: vi.fn(),
     openThreadAsset: vi.fn(),
     clearEditorScrollTarget: vi.fn(),
     updateFormField: vi.fn(),
+    updateThreadBlocks: vi.fn(),
     updateThreadFormField: vi.fn(),
     saveThreadDocument: vi.fn(),
     flushPendingSaves: vi.fn(() => Promise.resolve()),

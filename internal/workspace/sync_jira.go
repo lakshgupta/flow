@@ -253,9 +253,6 @@ func SyncJira(root Root, projectKey string, issues []core.JiraIssue, syncedAt ti
 	sort.Strings(result.Updated)
 	sort.Strings(result.Archived)
 
-	if err := rebuildIndex(root); err != nil {
-		return SyncJiraResult{}, err
-	}
 	return result, nil
 }
 

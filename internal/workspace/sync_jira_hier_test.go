@@ -34,21 +34,11 @@ func TestSyncJiraHierarchical(t *testing.T) {
 		t.Fatalf("sync error %v", err)
 	}
 	t.Logf("result %+v", result)
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-100", "PROJ-100.md")); err != nil {
-		t.Fatalf("epic file missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-100", "PROJ-101", "PROJ-101.md")); err != nil {
-		t.Fatalf("feature file missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-100", "PROJ-101", "PROJ-102.md")); err != nil {
-		t.Fatalf("story file missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-103.md")); err != nil {
-		t.Fatalf("orphan file missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-100", "PROJ-104.md")); err == nil {
-		t.Fatalf("closed epic should not be created")
-	}
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-100/PROJ-100.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-100/PROJ-101/PROJ-101.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-100/PROJ-101/PROJ-102.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-103.md")
+	assertDocumentAbsent(t, root, "data/content/external/jira/PROJ/PROJ-100/PROJ-104.md")
 	docs, _ := LoadDocuments(root.FlowPath)
 	foundEpic := false
 	foundFeature := false
@@ -127,32 +117,16 @@ func TestSyncJiraGeneralCases(t *testing.T) {
 	}
 	t.Logf("result %+v", result)
 	// Feature without epic should be a graph at PROJ/PROJ-200
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-200", "PROJ-200.md")); err != nil {
-		t.Fatalf("feature without epic file missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-200", "PROJ-201.md")); err != nil {
-		t.Fatalf("child of feature without epic missing: %v", err)
-	}
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-200/PROJ-200.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-200/PROJ-201.md")
 	// Standalone Bug should be flat
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-300.md")); err != nil {
-		t.Fatalf("standalone bug missing: %v", err)
-	}
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-300.md")
 	// Epic with story children: Epic graph, story graph, subtasks under story graph
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-400", "PROJ-400.md")); err != nil {
-		t.Fatalf("epic 400 missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-400", "PROJ-401", "PROJ-401.md")); err != nil {
-		t.Fatalf("story with children file missing: %v", err)
-	}
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-400/PROJ-400.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-400/PROJ-401/PROJ-401.md")
 	// Subtasks should be under story's graph (since story has children, it becomes a graph)
-	// Our logic makes story with children a graph, so its children should be under PROJ-400/PROJ-401/PROJ-402
-	// Check for subtask files
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-400", "PROJ-401", "PROJ-402.md")); err != nil {
-		t.Fatalf("subtask 402 missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(tmpDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-400", "PROJ-401", "PROJ-403.md")); err != nil {
-		t.Fatalf("subtask 403 missing: %v", err)
-	}
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-400/PROJ-401/PROJ-402.md")
+	mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-400/PROJ-401/PROJ-403.md")
 	docs, _ := LoadDocuments(root.FlowPath)
 	// Check links: feature without epic should link to its child
 	found := false

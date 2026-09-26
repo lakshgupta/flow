@@ -4,7 +4,7 @@ import type { DocumentFormState, DocumentResponse, EdgeTypeViolation, GraphTreeR
 import type { RightRailSearchPanelProps, RightRailCalendarPanelProps, RightRailViolationsPanelProps } from "./RightRailPanels";
 import { RightRailSearchPanel, RightRailCalendarPanel, RightRailViolationsPanel } from "./RightRailPanels";
 import { DocumentEditorPane, type DocumentEditorPaneActions, type DocumentLinkDetail } from "./DocumentEditorPane";
-import { RichTextEditor } from "./editor/RichTextEditor";
+import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 import { isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import type { HomeSurfaceActions } from "./HomeSurface";
 
@@ -16,7 +16,7 @@ type RightSidebarPanelProps = {
   handleRightSidebarMouseDown: (event: React.MouseEvent<HTMLDivElement>) => void;
   // Home surface
   graphTree: GraphTreeResponse | null;
-  homeDocumentEditorRef: RefObject<{ getMarkdown: () => string } | null>;
+  homeDocumentEditorRef: RefObject<RichTextEditorHandle | null>;
   homeFormState: HomeFormState;
   homeInlineReferences: GraphTreeResponse["home"]["inlineReferences"];
   homeSurfaceActions: HomeSurfaceActions;
@@ -33,7 +33,7 @@ type RightSidebarPanelProps = {
   selectedDocumentGraphColor: string | undefined;
   selectedDocumentTintStyle: React.CSSProperties | undefined;
   selectedDocumentLinks: { outgoing: DocumentLinkDetail[]; incoming: DocumentLinkDetail[] };
-  rightRailDocumentEditorRef: RefObject<{ getMarkdown: () => string } | null>;
+  rightRailDocumentEditorRef: RefObject<RichTextEditorHandle | null>;
   editorScrollTarget: string | null;
   rightRailDocumentActions: DocumentEditorPaneActions;
   // Search
@@ -66,7 +66,6 @@ type RightSidebarPanelProps = {
   handleViolationSelect: RightRailViolationsPanelProps["onSelectViolation"];
   handleViolationFix: RightRailViolationsPanelProps["onFixViolation"];
   handleViolationsFixAll: RightRailViolationsPanelProps["onFixAll"];
-  handleCloseViolations: RightRailViolationsPanelProps["onClose"];
 };
 
 function RightSidebarPanelComponent({
@@ -121,7 +120,6 @@ function RightSidebarPanelComponent({
   handleViolationSelect,
   handleViolationFix,
   handleViolationsFixAll,
-  handleCloseViolations,
 }: RightSidebarPanelProps) {
   return (
     <aside
@@ -144,12 +142,14 @@ function RightSidebarPanelComponent({
                   className="home-editor"
                   inlineReferences={homeInlineReferences}
                   ref={homeDocumentEditorRef}
-                  onChange={(value) => {
+                  blocks={homeFormState.blocks}
+                  onChange={(value, blocks) => {
 							if (value !== homeFormState.body) {
 								homeSurfaceActions.updateHomeFormField("body", value);
 							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
 									homeSurfaceActions.updateHomeFormField("body", value);
 							}
+							homeSurfaceActions.updateHomeBlocks(blocks);
 						}}
                   onReferenceOpen={homeSurfaceActions.openInlineReference}
                   onDateOpen={homeSurfaceActions.openDate}
@@ -216,7 +216,6 @@ function RightSidebarPanelComponent({
             onFixViolation={handleViolationFix}
             onFixAll={handleViolationsFixAll}
             onSelectViolation={handleViolationSelect}
-            onClose={handleCloseViolations}
           />
         ) : null)}
       </div>

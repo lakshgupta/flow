@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
 
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { ThreadPanelStackProps } from "../components/ThreadPanels";
 import type { DocumentFormState, HomeFormState } from "../types";
 import { useLatestRef } from "./useLatestRef";
@@ -12,6 +13,7 @@ type UseThreadPanelActionsArgs = {
   toggleRightRailMaximized: () => void;
   closeDocumentThreadFrom: (index: number) => Promise<void> | void;
   updateHomeFormField: (field: keyof HomeFormState, value: string) => void;
+  updateHomeBlocks: (blocks: FlowBlock[]) => void;
   handleInlineReferenceOpen: (
     sourceDocumentId: string,
     documentId: string,
@@ -29,6 +31,7 @@ type UseThreadPanelActionsArgs = {
   setEditorScrollTarget: (target: string | null) => void;
   updateFormField: (field: keyof DocumentFormState, value: string) => void;
   updateThreadFormField: (documentId: string, field: keyof DocumentFormState, value: string) => void;
+  updateThreadFormBlocks: (documentId: string, blocks: FlowBlock[]) => void;
   saveThreadDocument: (documentId: string) => void;
   /** Flush every pending editor save (debounced emits + autosave timers) to
    *  disk. Awaited before command runs so the backend executes what the user
@@ -41,7 +44,7 @@ type UseThreadPanelActionsArgs = {
   updateEditableLinkDetail: (nodeId: string, field: "linkType" | "context", value: string) => void;
   beginThreadPanelResize: (event: ReactMouseEvent<HTMLDivElement>, panelElement: HTMLElement | null, panelKey: string) => void;
   resetThreadPanelWidth: (panelKey: string) => void;
-  registerThreadPanelEditor: (documentId: string, getMarkdown: () => string) => void;
+  registerThreadPanelEditor: (documentId: string, getMarkdown: () => string, getBlocks: () => FlowBlock[]) => void;
   unregisterThreadPanelEditor: (documentId: string) => void;
   /** Re-fetch one thread panel's document so the panel reflects the Output
    *  section the backend persisted after a command run finished. */
@@ -57,12 +60,14 @@ export function useThreadPanelActions({
   toggleRightRailMaximized,
   closeDocumentThreadFrom,
   updateHomeFormField,
+  updateHomeBlocks,
   handleInlineReferenceOpen,
   handleDateOpen,
   openAssetInThreadFromSource,
   setEditorScrollTarget,
   updateFormField,
   updateThreadFormField,
+  updateThreadFormBlocks,
   saveThreadDocument,
   flushPendingSaves,
   setThreadPanelSavePending,
@@ -85,12 +90,14 @@ export function useThreadPanelActions({
     toggleRightRailMaximized,
     closeDocumentThreadFrom,
     updateHomeFormField,
+    updateHomeBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
     setEditorScrollTarget,
     updateFormField,
     updateThreadFormField,
+    updateThreadFormBlocks,
     saveThreadDocument,
     flushPendingSaves,
     setThreadPanelSavePending,
@@ -158,6 +165,14 @@ export function useThreadPanelActions({
     actionRefs.current.updateThreadFormField(documentId, field, value);
   }, []);
 
+  const handleThreadPanelBlocksChange = useCallback((documentId: string, blocks: FlowBlock[]) => {
+    actionRefs.current.updateThreadFormBlocks(documentId, blocks);
+  }, []);
+
+  const handleThreadHomeBlocksChange = useCallback((blocks: FlowBlock[]) => {
+    actionRefs.current.updateHomeBlocks(blocks);
+  }, []);
+
   const handleThreadPanelSave = useCallback((documentId: string) => {
     actionRefs.current.saveThreadDocument(documentId);
   }, []);
@@ -193,8 +208,8 @@ export function useThreadPanelActions({
     actionRefs.current.resetThreadPanelWidth(panelKey);
   }, []);
 
-  const handleRegisterThreadPanelEditor = useCallback((documentId: string, getMarkdown: () => string) => {
-    actionRefs.current.registerThreadPanelEditor(documentId, getMarkdown);
+  const handleRegisterThreadPanelEditor = useCallback((documentId: string, getMarkdown: () => string, getBlocks: () => FlowBlock[]) => {
+    actionRefs.current.registerThreadPanelEditor(documentId, getMarkdown, getBlocks);
   }, []);
 
   const handleUnregisterThreadPanelEditor = useCallback((documentId: string) => {
@@ -217,12 +232,14 @@ export function useThreadPanelActions({
     minimizeRightRail: handleRightRailMinimize,
     closeDocumentThreadFrom: handleThreadCloseFrom,
     updateHomeFormField: handleThreadHomeFormFieldChange,
+    updateHomeBlocks: handleThreadHomeBlocksChange,
     openInlineReference: handleThreadInlineReferenceOpen,
     openDate: handleThreadDateOpen,
     openThreadAsset: handleThreadAssetOpen,
     clearEditorScrollTarget: handleThreadClearEditorScrollTarget,
     updateFormField: handleThreadFormFieldChange,
     updateThreadFormField: handleThreadPanelFieldChange,
+    updateThreadBlocks: handleThreadPanelBlocksChange,
     saveThreadDocument: handleThreadPanelSave,
     flushPendingSaves: handleFlushPendingSaves,
     setThreadPanelSavePending: handleThreadPanelSavePending,
@@ -249,6 +266,8 @@ export function useThreadPanelActions({
     handlePanelExpandModeToggle,
     handleThreadFocusMove,
     handleThreadFormFieldChange,
+    handleThreadPanelBlocksChange,
+    handleThreadHomeBlocksChange,
     handleThreadPanelFieldChange,
     handleThreadPanelSave,
     handleFlushPendingSaves,

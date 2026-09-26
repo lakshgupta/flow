@@ -22,8 +22,8 @@ func TestLoadDocumentsScansGraphTreeAndNormalizesGraphFromPath(t *testing.T) {
 		t.Fatalf("LoadDocuments() error = %v", err)
 	}
 
-	if len(documents) != 1 {
-		t.Fatalf("len(documents) = %d, want 1", len(documents))
+	if len(documents) != 2 {
+		t.Fatalf("len(documents) = %d, want 2 (task plus home)", len(documents))
 	}
 
 	if documents[0].Path != "data/content/execution/parser/build.md" {
@@ -75,7 +75,7 @@ func TestLoadDocumentsRejectsInvalidGraphDocumentPath(t *testing.T) {
 	}
 }
 
-func TestLoadDocumentsBestEffortSkipsMalformedDocument(t *testing.T) {
+func TestLoadDocumentsSkipsMalformedDocumentAtBootstrap(t *testing.T) {
 	t.Parallel()
 
 	flowPath := filepath.Join(t.TempDir(), DirName)
@@ -88,13 +88,10 @@ func TestLoadDocumentsBestEffortSkipsMalformedDocument(t *testing.T) {
 	}
 
 	if len(documents) != 1 {
-		t.Fatalf("len(documents) = %d, want 1", len(documents))
+		t.Fatalf("len(documents) = %d, want 1 (malformed file skipped at import)", len(documents))
 	}
-	if len(issues) != 1 {
-		t.Fatalf("len(issues) = %d, want 1", len(issues))
-	}
-	if issues[0].Path != "data/content/execution/broken.md" {
-		t.Fatalf("issues[0].Path = %q, want malformed document path", issues[0].Path)
+	if len(issues) != 0 {
+		t.Fatalf("len(issues) = %d, want 0", len(issues))
 	}
 }
 

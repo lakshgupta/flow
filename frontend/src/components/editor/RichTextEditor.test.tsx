@@ -1,410 +1,314 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DOC_CHANGE_EMIT_DELAY_MS, RichTextEditor } from './RichTextEditor'
-import { editorHTMLToMarkdown } from '../../richText'
+import { DOC_CHANGE_EMIT_DELAY_MS, RichTextEditor, type RichTextEditorHandle } from './RichTextEditor'
 
-vi.mock('@/components/ui/calendar', () => ({
-  Calendar: () => null,
-}))
-
-vi.mock('react-day-picker', () => ({
-  DayPicker: () => null,
-}))
-
+vi.mock('@/components/ui/calendar', () => ({ Calendar: () => null }))
+vi.mock('react-day-picker', () => ({ DayPicker: () => null }))
 vi.mock('react-day-picker/style.css', () => ({}))
-
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ children }: { children: ReactNode }) => children,
   DialogContent: ({ children }: { children: ReactNode }) => children,
   DialogTitle: ({ children }: { children: ReactNode }) => children,
 }))
 
-const mockSetContent = vi.fn()
-const mockGetDocHTML = vi.fn()
-const mockFocus = vi.fn()
-const mockInsertText = vi.fn()
-const mockDispatch = vi.fn()
-const mockPosAtCoords = vi.fn<(...args: any[]) => { pos: number } | null>(() => ({ pos: 1 }))
-const mockSetSelection = vi.fn(() => 'transaction')
-// vi.mock factories are hoisted above top-level statements, so shared mocks
-// referenced inside them must be created via vi.hoisted.
-const { mockNear } = vi.hoisted(() => ({
-  mockNear: vi.fn(() => ({ from: 1 })),
-}))
-let mockDocResolveParentIsTextblock = true
-let capturedDocChange: (() => void) | null = null
-let mockEditorViewDOMHTML = ''
-let latestMockEditorState: { doc: { content?: { size?: number } }; selection?: { anchor: number; head: number }; tr: { setSelection: typeof mockSetSelection } } | null = null
+/**
+ * Editor.js is ESM-only and depends on real layout/selection APIs that jsdom
+ * lacks. Following the repo's established pattern of mocking heavy editor
+ * internals, we mock the EditorJS class with a deterministic fake that
+ * exercises the shell's real logic: onChange → debounced emit →
+ * blocksToMarkdown, echo skipping, external push rendering, and the durability
+ * handle.
+ *
+ * vi.hoisted keeps the fake available to the hoisted vi.mock factory.
+ */
+const { FakeEditorJS, fakeEditorInstances } = vi.hoisted(() => {
+  type FakeSavedBlock = { type: string; data: Record<string, unknown> }
+  const fakeEditorInstances: InstanceType<typeof FakeEditorJSImpl>[] = []
+  class FakeEditorJSImpl {
+    onChange: (() => void) | null = null
+    blocks: FakeSavedBlock[] = []
+    destroyed = false
+    // editorjs-undo reads editor.configuration.holder (real EditorJS API shape).
+    configuration: { holder: unknown }
 
-vi.mock('prosekit/pm/state', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('prosekit/pm/state')>()
-
-  return {
-    ...actual,
-    TextSelection: {
-      ...actual.TextSelection,
-      create: vi.fn(() => 'selection'),
-      near: mockNear,
-    },
-  }
-})
-
-vi.mock('./ui/block-handle', () => ({
-  BlockHandle: () => null,
-}))
-
-vi.mock('./ui/table-handle', () => ({
-  TableHandle: () => null,
-}))
-
-vi.mock('./define-editor-extension', () => ({
-  defineEditorExtension: () => ({ mocked: true }),
-}))
-
-vi.mock('./ui/drop-indicator', () => ({
-  DropIndicator: () => null,
-}))
-
-vi.mock('./ui/inline-menu', () => ({
-  InlineMenu: () => null,
-}))
-
-vi.mock('./ui/reference-menu/reference-menu', () => ({
-  default: () => null,
-}))
-
-vi.mock('./ui/slash-menu', () => ({
-  SlashMenu: () => null,
-}))
-
-vi.mock('prosekit/core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('prosekit/core')>()
-
-  return {
-    ...actual,
-    createEditor: vi.fn(() => {
-      const dom = document.createElement('div')
-      dom.innerHTML = mockEditorViewDOMHTML
-        const state = {
-          doc: {
-            content: { size: 12 },
-            resolve: vi.fn(() => ({ parent: { isTextblock: mockDocResolveParentIsTextblock } })),
-          },
-          selection: { anchor: 1, head: 1 },
-          tr: {
-            setSelection: mockSetSelection,
-          },
-        }
-        latestMockEditorState = state
-
-      return {
-        setContent: mockSetContent,
-        getDocHTML: mockGetDocHTML,
-        view: {
-          dom,
-          dispatch: mockDispatch,
-          focus: mockFocus,
-          posAtCoords: mockPosAtCoords,
-            state,
-        },
-        commands: {
-          insertText: mockInsertText,
-        },
-        mount: vi.fn(),
-      }
-    }),
-  }
-})
-
-vi.mock('prosekit/react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('prosekit/react')>()
-
-  return {
-    ...actual,
-    ProseKit: ({ children }: { children: ReactNode }) => children,
-    useDocChange: (callback: () => void) => {
-      capturedDocChange = callback
-    },
-  }
-})
-
-describe('RichTextEditor', () => {
-  beforeEach(() => {
-    capturedDocChange = null
-    mockEditorViewDOMHTML = ''
-    latestMockEditorState = null
-    mockSetContent.mockReset()
-    mockGetDocHTML.mockReset()
-    mockFocus.mockReset()
-    mockInsertText.mockReset()
-    mockDispatch.mockReset()
-    mockPosAtCoords.mockReset()
-    mockPosAtCoords.mockReturnValue({ pos: 1 })
-    mockSetSelection.mockReset()
-    mockSetSelection.mockReturnValue('transaction')
-    mockNear.mockReset()
-    mockNear.mockReturnValue({ from: 1 })
-    mockDocResolveParentIsTextblock = true
-  })
-
-  afterEach(() => {
-    // Restore real timers even if a test that enabled fake timers failed partway.
-    vi.useRealTimers()
-    vi.clearAllMocks()
-  })
-
-  it('does not reset editor content when the parent echoes a local change', () => {
-    mockGetDocHTML.mockReturnValue('<p>Hello world</p>')
-    const handleChange = vi.fn()
-
-    const { rerender } = render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={handleChange}
-        value=""
-      />,
-    )
-
-    mockSetContent.mockClear()
-
-    // The doc→onChange emission is trailing-debounced to keep typing smooth;
-    // advance past the coalescing window to flush the pending emit.
-    vi.useFakeTimers()
-    act(() => {
-      capturedDocChange?.()
-      vi.advanceTimersByTime(DOC_CHANGE_EMIT_DELAY_MS)
-    })
-
-    expect(handleChange).toHaveBeenCalledTimes(1)
-    const emittedMarkdown = handleChange.mock.calls[0]?.[0]
-
-    rerender(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={handleChange}
-        value={emittedMarkdown}
-      />,
-    )
-    vi.useRealTimers()
-
-    expect(mockSetContent).not.toHaveBeenCalled()
-  })
-
-  it('resets editor content when inline reference rendering changes externally', () => {
-    const handleChange = vi.fn()
-    const inlineReferences = [
-      {
-        token: '[[note-2]]',
-        raw: 'note-2',
-        targetId: 'note-2',
-        targetType: 'note',
-        targetGraph: 'execution',
-        targetTitle: 'Follow-up',
-        targetPath: 'data/content/execution/follow-up.md',
-        targetBreadcrumb: 'execution > Follow-up',
-      },
-    ]
-
-    const { rerender } = render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={handleChange}
-        value={'See [[note-2]]'}
-      />,
-    )
-
-    mockSetContent.mockClear()
-
-    rerender(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        inlineReferences={inlineReferences}
-        onChange={handleChange}
-        value={'See [[note-2]]'}
-      />,
-    )
-
-    expect(mockSetContent).toHaveBeenCalledTimes(1)
-  })
-
-  it('preserves the current selection when external content sync updates the editor', () => {
-    const handleChange = vi.fn()
-
-    const { rerender } = render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={handleChange}
-        value="Original"
-      />,
-    )
-
-    mockSetSelection.mockClear()
-    mockDispatch.mockClear()
-
-    if (latestMockEditorState === null) {
-      throw new Error('missing mocked editor state')
+    constructor(config: { onChange?: () => void; placeholder?: string; holder?: unknown }) {
+      this.onChange = config.onChange ?? null
+      this.configuration = { holder: config.holder ?? {} }
+      fakeEditorInstances.push(this as unknown as InstanceType<typeof FakeEditorJSImpl>)
     }
 
-    latestMockEditorState.selection = { anchor: 5, head: 5 }
-    latestMockEditorState.doc = { content: { size: 12 } }
+    isReady = Promise.resolve()
 
-    rerender(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={handleChange}
-        value="Updated"
-      />,
-    )
+    async render(output: { blocks: FakeSavedBlock[] }): Promise<void> {
+      this.blocks = output.blocks
+      // Editor.js render() does not invoke onChange; matches real behavior so
+      // pushes don't self-trigger emits.
+    }
 
-    expect(mockSetContent).toHaveBeenCalled()
-    expect(mockSetSelection).toHaveBeenCalledWith('selection')
-    expect(mockDispatch).toHaveBeenCalledWith('transaction')
+    async save(): Promise<{ blocks: FakeSavedBlock[] }> {
+      return { blocks: this.blocks.map((b) => ({ ...b, data: { ...b.data } })) }
+    }
+
+    destroy(): Promise<void> {
+      this.destroyed = true
+      return Promise.resolve()
+    }
+
+    /** Test helper: simulate a user edit by replacing blocks and firing onChange. */
+    simulateUserEdit(blocks: FakeSavedBlock[]): void {
+      this.blocks = blocks
+      this.onChange?.()
+    }
+  }
+  return { FakeEditorJS: FakeEditorJSImpl, fakeEditorInstances }
+})
+
+type FakeSavedBlock = { type: string; data: Record<string, unknown> }
+
+vi.mock('@editorjs/editorjs', () => ({
+  default: FakeEditorJS,
+}))
+
+// The real tool classes are unused under the mock (the fake ignores config),
+// but importing them would drag in Editor.js internals; mock them to no-ops.
+vi.mock('@editorjs/header', () => ({ default: class {} }))
+vi.mock('@editorjs/nested-list', () => ({ default: class {} }))
+vi.mock('@editorjs/checklist', () => ({ default: class {} }))
+vi.mock('@editorjs/quote', () => ({ default: class {} }))
+vi.mock('@editorjs/code', () => ({ default: class {} }))
+vi.mock('@editorjs/table', () => ({ default: class {} }))
+vi.mock('@editorjs/image', () => ({ default: class {} }))
+vi.mock('@editorjs/delimiter', () => ({ default: class {} }))
+// editorjs-undo attaches MutationObservers to real Editor.js DOM structures
+// that only exist when the real editor has rendered; stub it here (its own
+// behavior is third-party tested).
+vi.mock('editorjs-undo', () => ({
+  default: class UndoStub {
+    constructor(_options: { editor: unknown }) {}
+  },
+}))
+
+function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {}) {
+  const onChange = vi.fn()
+  const ref = { current: null as RichTextEditorHandle | null }
+  const view = render(
+    <RichTextEditor
+      ref={ref}
+      value={props.value ?? ''}
+      onChange={props.onChange ?? onChange}
+      placeholder={props.placeholder}
+      ariaLabel={props.ariaLabel}
+      documentPath={props.documentPath}
+      searchQuery={props.searchQuery}
+      searchIndex={props.searchIndex}
+    />,
+  )
+  return { onChange: props.onChange ?? onChange, ref, view }
+}
+
+beforeEach(() => {
+  fakeEditorInstances.length = 0
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.runOnlyPendingTimers()
+  vi.useRealTimers()
+})
+
+async function makeReady() {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+describe('RichTextEditor (Editor.js shell)', () => {
+  it('renders the initial markdown into blocks', async () => {
+    renderEditor({ value: '# Title\n\n- a\n- b' })
+    await makeReady()
+    expect(fakeEditorInstances).toHaveLength(1)
+    expect(fakeEditorInstances[0].blocks).toEqual([
+      { type: 'header', data: { text: 'Title', level: 1 } },
+      { type: 'nested-list', data: { style: 'unordered', items: [
+        { content: 'a', items: [], ordered: false },
+        { content: 'b', items: [], ordered: false },
+      ] } },
+    ])
   })
 
-  it('resets editor content when inline reference details change on the same array instance', () => {
-    const handleChange = vi.fn()
-    const inlineReferences: Array<{
-      token: string
-      raw: string
-      targetId: string
-      targetType: 'note'
-      targetGraph: string
-      targetTitle: string
-      targetPath: string
-      targetBreadcrumb: string
-    }> = []
+  it('mounts from stored block JSON without parsing markdown', async () => {
+    // A rawMarkdown block proves the editor never went through markdown: this
+    // content round-trips as a header when parsed from markdown, but arrives
+    // verbatim here.
+    const blocks = [{ type: 'rawMarkdown', data: { source: '# Not a header' } }]
+    const onChange = vi.fn()
+    render(
+      <RichTextEditor ref={{ current: null }} value="# Not a header" blocks={blocks} onChange={onChange} />,
+    )
+    await makeReady()
+    expect(fakeEditorInstances[0].blocks).toEqual(blocks)
+    // Mounting is programmatic: no self-emit.
+    expect(onChange).not.toHaveBeenCalled()
+  })
 
+  it('emits debounced onChange markdown after a user edit', async () => {
+    const { onChange } = renderEditor({ value: '# Doc' })
+    await makeReady()
+    const instance = fakeEditorInstances[0]
+
+    instance.simulateUserEdit([{ type: 'header', data: { text: 'Changed', level: 1 } }])
+    expect(onChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
+    })
+    expect(onChange).toHaveBeenCalledWith('# Changed\n', [{ type: 'header', data: { text: 'Changed', level: 1 } }])
+  })
+
+  it('refreshes the snapshot refs on a change, before the debounced emit', async () => {
+    const { ref } = renderEditor({ value: 'first' })
+    await makeReady()
+    const instance = fakeEditorInstances[0]
+
+    // User edits; the debounced emit has not fired yet (fake timers).
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'second' } }])
+    await makeReady()
+
+    // Durability contract: a change refreshes the snapshot the synchronous
+    // getters return, so a flush path that reads them persists the newest
+    // content instead of the previous one.
+    expect(ref.current?.getBlocks()).toEqual([{ type: 'paragraph', data: { text: 'second' } }])
+    expect(ref.current?.getMarkdown()).toBe('second\n')
+  })
+
+  it('flush() awaits the live serialization and returns the newest content', async () => {
+    const { onChange, ref } = renderEditor({ value: 'first' })
+    await makeReady()
+    const instance = fakeEditorInstances[0]
+
+    // Type, then flush in the same turn — the shape of "type, then immediately
+    // open another document", where the previous snapshot must not win.
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'second' } }])
+    const handle = ref.current
+    if (handle?.flush === undefined) {
+      throw new Error('expected the editor handle to expose flush()')
+    }
+    const flushed = await act(async () => await handle.flush!())
+
+    expect(flushed).toEqual({
+      markdown: 'second\n',
+      blocks: [{ type: 'paragraph', data: { text: 'second' } }],
+    })
+    expect(ref.current?.getMarkdown()).toBe('second\n')
+    expect(onChange).toHaveBeenCalledWith('second\n', [{ type: 'paragraph', data: { text: 'second' } }])
+  })
+
+  it('getMarkdown() re-emits the fresh content to the parent', async () => {
+    const { onChange, ref } = renderEditor({ value: 'first' })
+    await makeReady()
+    const instance = fakeEditorInstances[0]
+
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'second' } }])
+    ref.current?.getMarkdown()
+    await makeReady()
+
+    expect(onChange).toHaveBeenCalledWith('second\n', [{ type: 'paragraph', data: { text: 'second' } }])
+  })
+
+  it('skips autosave echoes (parent hands back the same markdown)', async () => {
+    const props = { value: 'same' }
+    const onChange = vi.fn()
+    const ref = { current: null as RichTextEditorHandle | null }
     const { rerender } = render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        inlineReferences={inlineReferences}
-        onChange={handleChange}
-        value={'See [[note-2]]'}
-      />,
+      <RichTextEditor ref={ref} value={props.value} onChange={onChange} />,
     )
+    await makeReady()
+    const instance = fakeEditorInstances[0]
 
-    mockSetContent.mockClear()
-
-    inlineReferences.push({
-      token: '[[note-2]]',
-      raw: 'note-2',
-      targetId: 'note-2',
-      targetType: 'note',
-      targetGraph: 'execution',
-      targetTitle: 'Follow-up',
-      targetPath: 'data/content/execution/follow-up.md',
-      targetBreadcrumb: 'execution > Follow-up',
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'edited' } }])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
     })
+    expect(onChange).toHaveBeenCalledWith('edited\n', [{ type: 'paragraph', data: { text: 'edited' } }])
 
-    rerender(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        inlineReferences={inlineReferences}
-        onChange={handleChange}
-        value={'See [[note-2]]'}
-      />,
-    )
-
-    expect(mockSetContent).toHaveBeenCalledTimes(1)
+    // Echo: parent re-renders with the same markdown — blocks must not be
+    // replaced (that would reset caret/formatting state).
+    props.value = 'edited'
+    rerender(<RichTextEditor ref={ref} value={props.value} onChange={onChange} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 
-  it('exports markdown from canonical document HTML even when live editor DOM includes decorations', () => {
-    const nestedListHTML = '<ul><li><p>Parent</p><ul><li><p>Child</p></li></ul></li></ul>'
-    mockGetDocHTML.mockReturnValue(nestedListHTML)
-    mockEditorViewDOMHTML = '<ul><li><p>Parent</p></li></ul><div class="prosekit-widget">widget decoration</div>'
-
-    const handle = { current: null as null | { getMarkdown: () => string } }
-    render(
-      <RichTextEditor
-        ref={handle}
-        ariaLabel="Document body editor"
-        onChange={vi.fn()}
-        value=""
-      />,
-    )
-
-    const markdown = handle.current?.getMarkdown() ?? ''
-    const expected = editorHTMLToMarkdown(nestedListHTML)
-
-    expect(markdown).toBe(expected)
-    expect(markdown).toContain('Child')
-  })
-
-  it('re-establishes a selection on first pointer down after external content sync', () => {
+  it('skips autosave echoes on the block-JSON channel too', async () => {
+    const initialBlocks = [{ type: 'paragraph', data: { text: 'same' } }]
+    const props: { blocks: Array<{ type: string; data: Record<string, unknown> }> } = { blocks: initialBlocks }
+    const onChange = vi.fn()
     const { rerender } = render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={vi.fn()}
-        value="Original"
-      />,
+      <RichTextEditor ref={{ current: null }} value="same" blocks={props.blocks} onChange={onChange} />,
     )
+    await makeReady()
+    const instance = fakeEditorInstances[0]
 
-    rerender(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={vi.fn()}
-        value="Updated"
-      />,
-    )
-
-    fireEvent.pointerDown(screen.getByLabelText('Document body editor'), {
-      button: 0,
-      clientX: 24,
-      clientY: 24,
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'edited' } }])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
     })
+    expect(onChange).toHaveBeenCalledWith('edited\n', [{ type: 'paragraph', data: { text: 'edited' } }])
 
-    expect(mockSetSelection).toHaveBeenCalled()
-    expect(mockDispatch).toHaveBeenCalledWith('transaction')
+    // Echo: parent re-renders with the blocks it was handed — the editor must
+    // not re-render (that would reset caret/formatting).
+    props.blocks = [{ type: 'paragraph', data: { text: 'edited' } }]
+    rerender(<RichTextEditor ref={{ current: null }} value="edited" blocks={props.blocks} onChange={onChange} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back to a valid selection when pointer coordinates cannot be resolved', () => {
-    mockPosAtCoords.mockReturnValue(null)
-
-    render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={vi.fn()}
-        value=""
-      />,
+  it('pushes a genuinely new external value into the editor', async () => {
+    const props = { value: 'first doc' }
+    const onChange = vi.fn()
+    const ref = { current: null as RichTextEditorHandle | null }
+    const { rerender } = render(
+      <RichTextEditor ref={ref} value={props.value} onChange={onChange} />,
     )
+    await makeReady()
+    const instance = fakeEditorInstances[0]
 
-    fireEvent.pointerDown(screen.getByLabelText('Document body editor'), {
-      button: 0,
-      clientX: 4,
-      clientY: 4,
+    props.value = 'second doc'
+    rerender(<RichTextEditor ref={ref} value={props.value} onChange={onChange} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
     })
-
-    expect(mockSetSelection).toHaveBeenCalled()
-    expect(mockDispatch).toHaveBeenCalledWith('transaction')
+    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'second doc' } }])
+    // No self-emit: an external push does not trigger onChange.
+    expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('snaps the caret to a valid text position when pointer coordinates resolve to a non-inline boundary', () => {
-    // posAtCoords reports the doc-start boundary (position 0) — e.g. jsdom,
-    // which has no layout, or a click on the very first pixel of the editor.
-    // A caret on a boundary is not inside inline content, so the next
-    // keystroke would land in the wrong block; it must be snapped via near().
-    mockPosAtCoords.mockReturnValue({ pos: 0 })
-    mockDocResolveParentIsTextblock = false
+  it('shows the placeholder only while the document is empty', async () => {
+    const { view } = renderEditor({ value: '', placeholder: 'Type here…' })
+    await makeReady()
+    expect(view.container.querySelector('.flow-editor-placeholder')?.textContent).toBe('Type here…')
 
-    render(
-      <RichTextEditor
-        ariaLabel="Document body editor"
-        onChange={vi.fn()}
-        value=""
-      />,
-    )
-
-    fireEvent.pointerDown(screen.getByLabelText('Document body editor'), {
-      button: 0,
-      clientX: 4,
-      clientY: 4,
+    const instance = fakeEditorInstances[0]
+    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'now populated' } }])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
     })
-
-    expect(mockNear).toHaveBeenCalledWith(expect.objectContaining({ parent: { isTextblock: false } }), 1)
-    expect(mockSetSelection).toHaveBeenCalledWith('selection')
-    expect(mockDispatch).toHaveBeenCalledWith('transaction')
+    expect(view.container.querySelector('.flow-editor-placeholder')).toBeNull()
   })
 
+  it('exposes DOC_CHANGE_EMIT_DELAY_MS for callers that await the emit window', () => {
+    expect(DOC_CHANGE_EMIT_DELAY_MS).toBe(100)
+  })
 })

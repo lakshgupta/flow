@@ -71,11 +71,14 @@ func TestCommandRunStreamUnknownRunReturns404(t *testing.T) {
 }
 
 func TestCommandRunStreamEmitsTerminalSnapshotAndCloses(t *testing.T) {
-	handler, _ := newTaskfileEndpointTestHandler(t, "cmd-tf", taskfileEndpointBody)
+	handler, root := newTaskfileEndpointTestHandler(t, "cmd-tf", taskfileEndpointBody)
 
 	start := performJSONRequestWithBody[commandRunStartResponse](t, handler, http.MethodPost, "/api/commands/cmd-tf/run", map[string]any{"task": ""})
 	// Wait for the run to finish so the stream's first event is terminal.
 	waitForTerminalRunStatus(t, handler, start.RunID)
+	// Wait for the asynchronous output persistence so it cannot race the
+	// temp-directory cleanup.
+	waitForPersistedOutput(t, root, "hello-from-endpoint")
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/command-runs/"+start.RunID+"/stream", nil))
@@ -167,9 +170,12 @@ func TestCommandRunStreamPushesLiveOutputWhileRunning(t *testing.T) {
 func TestCommandRunStreamSnapshotsShareStatusShape(t *testing.T) {
 	// The SSE payload decodes into the same shape as the polling endpoint so
 	// clients can share one type across both transports.
-	handler, _ := newTaskfileEndpointTestHandler(t, "cmd-tf-shape", taskfileEndpointBody)
+	handler, root := newTaskfileEndpointTestHandler(t, "cmd-tf-shape", taskfileEndpointBody)
 	start := performJSONRequestWithBody[commandRunStartResponse](t, handler, http.MethodPost, "/api/commands/cmd-tf-shape/run", map[string]any{"task": ""})
 	waited := waitForTerminalRunStatus(t, handler, start.RunID)
+	// Wait for the asynchronous OnComplete persistence so it cannot race the
+	// test's temp-directory cleanup.
+	waitForPersistedOutput(t, root, "hello-from-endpoint")
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/command-runs/"+start.RunID+"/stream", nil))

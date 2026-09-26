@@ -4,11 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { DocumentResponse } from "./types";
 
-vi.mock("./WysiwygEditor", () => ({
-  WysiwygEditor: ({ ariaLabel, value, onChange }: { ariaLabel: string; value: string; onChange: (value: string) => void }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value)} />
-  ),
-}));
+// The real editor (Editor.js) needs layout/selection APIs jsdom lacks, so
+// app-level suites substitute the shared mock that renders markdown to HTML,
+// handles Flow reference/date link clicks, and implements getMarkdown().
+vi.mock("./components/editor/RichTextEditor", () => import("./test/editorMock"));
 
 vi.mock("@xyflow/react", async () => {
   const React = await import("react");

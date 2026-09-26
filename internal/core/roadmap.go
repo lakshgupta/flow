@@ -160,9 +160,15 @@ func BuildRoadmapView(documents []markdown.WorkspaceDocument) (RoadmapView, erro
 				}
 			}
 
-			body := strings.ToLower(taskBody[node.ID])
-			if !strings.Contains(body, acceptanceCriteriaMarker) {
-				addGap(slug, fmt.Sprintf("task %s missing acceptance criteria", node.ID))
+			// Missing acceptance criteria is a planning gap for work that is still
+			// to do, so only actionable tasks (Ready/Running) are flagged. Finished
+			// tasks keep their historical bodies without the roadmap
+			// second-guessing work that is already complete.
+			if node.Status == "Ready" || node.Status == "Running" {
+				body := strings.ToLower(taskBody[node.ID])
+				if !strings.Contains(body, acceptanceCriteriaMarker) {
+					addGap(slug, fmt.Sprintf("task %s missing acceptance criteria", node.ID))
+				}
 			}
 		}
 	}

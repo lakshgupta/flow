@@ -49,11 +49,14 @@ type CreateDocumentInput struct {
 	CreatedAt   string
 	UpdatedAt   string
 	Body        string
-	Status      string
-	Links       []markdown.NodeLink
-	Name        string
-	Env         map[string]string
-	Run         string
+	// Blocks, when non-empty, is Editor.js block JSON stored verbatim as the
+	// body; Body is then derived from it for validation only.
+	Blocks string
+	Status string
+	Links  []markdown.NodeLink
+	Name   string
+	Env    map[string]string
+	Run    string
 }
 
 // DocumentPatch describes field updates for one existing Markdown document.
@@ -67,7 +70,10 @@ type DocumentPatch struct {
 	CreatedAt   *string
 	UpdatedAt   *string
 	Body        *string
-	Status      *string
+	// Blocks, when set, is Editor.js block JSON stored verbatim as the body
+	// instead of round-tripping through markdown.
+	Blocks *string
+	Status *string
 	// Session and SessionAt manage roadmap task claims; nil leaves unchanged,
 	// non-nil pointers set (or clear, with empty strings) the claim.
 	Session   *string
@@ -105,7 +111,11 @@ func CreateGraph(root Root, input CreateGraphInput) error {
 	return nil
 }
 
-// RenameGraph renames one graph directory and all nested content paths, then rebuilds the index.
+// RenameGraph renames one graph, updating the graph and path of every document
+// in it (including nested graphs) and rewriting inline-reference breadcrumbs.
+// Document content lives in the store, so no markdown file is written; an
+// on-disk graph directory is renamed only so image assets stay co-located with
+// their documents.
 func RenameGraph(root Root, currentName string, nextName string) error {
 	currentName = strings.TrimSpace(currentName)
 	nextName = strings.TrimSpace(nextName)
@@ -125,9 +135,130 @@ func RenameGraph(root Root, currentName string, nextName string) error {
 	currentDir := filepath.Join(root.GraphsPath, filepath.FromSlash(currentClean))
 	nextDir := filepath.Join(root.GraphsPath, filepath.FromSlash(nextClean))
 
+	documents, err := LoadDocuments(root.FlowPath)
+	if err != nil {
+		return err
+	}
+
+	breadcrumbRewrites := map[string]string{}
+	pathRenames := map[string]string{}
+	for _, item := range documents {
+		graphPath, ok, err := markdown.GraphPathFromWorkspacePath(item.Path)
+		if err != nil {
+			return InvalidMutationError{Err: err}
+		}
+		if !ok {
+			continue
+		}
+		renamedGraph, applies := renameGraphPath(graphPath, currentClean, nextClean)
+		if !applies {
+			continue
+		}
+		renamedPath, err := renameWorkspaceDocumentPath(item.Path, currentClean, nextClean)
+		if err != nil {
+			return err
+		}
+		pathRenames[item.Path] = renamedPath
+
+		oldBreadcrumb, ok, err := referenceBreadcrumbForDocument(item.Path, item.Document)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		newBreadcrumb := markdown.ReferenceBreadcrumb(renamedGraph, referenceTitleForDocument(item.Document))
+		if oldBreadcrumb != newBreadcrumb {
+			breadcrumbRewrites[oldBreadcrumb] = newBreadcrumb
+		}
+	}
+
+	if len(pathRenames) == 0 {
+		if err := verifyGraphDirectoryRename(currentDir, nextDir, nextName); err != nil {
+			return err
+		}
+		return applyGraphDirectoryRename(currentDir, nextDir)
+	}
+
+	writesByPath := map[string]markdown.Document{}
+	writeOrder := []string{}
+	addWrite := func(pathValue string, document markdown.Document) {
+		if _, exists := writesByPath[pathValue]; !exists {
+			writeOrder = append(writeOrder, pathValue)
+		}
+		writesByPath[pathValue] = document
+	}
+
+	mutated := make([]markdown.WorkspaceDocument, 0, len(documents))
+	for _, item := range documents {
+		targetPath := item.Path
+		targetDocument := item.Document
+		if renamedPath, renamed := pathRenames[item.Path]; renamed {
+			targetPath = renamedPath
+			targetDocument = normalizeDocumentGraphForPath(targetPath, targetDocument)
+		}
+		rewritten, changed := rewriteWorkspaceDocumentInlineReferences(
+			markdown.WorkspaceDocument{Path: targetPath, Document: targetDocument},
+			breadcrumbRewrites,
+		)
+		if _, renamed := pathRenames[item.Path]; renamed || changed {
+			addWrite(rewritten.Path, rewritten.Document)
+		}
+		mutated = append(mutated, rewritten)
+	}
+
+	if err := markdown.ValidateWorkspaceDocuments(mutated); err != nil {
+		return InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+	}
+
+	// The rename is only attempted when it can succeed on disk, so a taken name
+	// is rejected before anything changes.
+	if err := verifyGraphDirectoryRename(currentDir, nextDir, nextName); err != nil {
+		return err
+	}
+
+	// Store rows are committed before the disk directory moves: the store is
+	// canonical, so a crash between the two steps leaves the export tree stale
+	// (which the next export rewrites) instead of leaving store rows that point at
+	// a directory that already moved. Reachability of the content never depends on
+	// the on-disk layout.
+	for _, pathValue := range writeOrder {
+		if err := persistDocument(root.FlowPath, pathValue, "", writesByPath[pathValue], "", false); err != nil {
+			return err
+		}
+	}
+
+	if err := applyGraphDirectoryRename(currentDir, nextDir); err != nil {
+		return fmt.Errorf("rename graph directory (store rows are already updated; the export tree still uses %q): %w", currentName, err)
+	}
+
+	// Assets stored inside the graph directory moved with it, so their recorded
+	// locations have to move too or a later document delete would look for them
+	// at paths that no longer exist. This follows the successful on-disk move, so
+	// a failed rename leaves the rows pointing at the files that are still there.
+	attachmentMoves, err := graphRenameAttachmentMoves(root.FlowPath, currentClean, nextClean)
+	if err != nil {
+		return err
+	}
+	if err := repathDocumentAttachments(root.FlowPath, attachmentMoves); err != nil {
+		return err
+	}
+
+	return rebuildIndex(root)
+}
+
+// verifyGraphDirectoryRename checks that an on-disk graph rename can proceed,
+// rejecting a name that is already taken. It runs before any store write so a
+// rename that cannot happen on disk does not change the store.
+func verifyGraphDirectoryRename(currentDir string, nextDir string, nextName string) error {
 	if _, err := os.Stat(currentDir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return DocumentNotFoundError{Selector: currentName}
+			if _, nextErr := os.Stat(nextDir); nextErr == nil {
+				return InvalidMutationError{Err: fmt.Errorf("graph %q already exists", nextName)}
+			} else if !errors.Is(nextErr, os.ErrNotExist) {
+				return fmt.Errorf("stat renamed graph directory: %w", nextErr)
+			}
+			return nil
 		}
 		return fmt.Errorf("stat graph directory: %w", err)
 	}
@@ -136,31 +267,34 @@ func RenameGraph(root Root, currentName string, nextName string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat renamed graph directory: %w", err)
 	}
+	return nil
+}
 
-	rewriteWrites, err := planGraphReferenceRewriteWrites(root.FlowPath, currentClean, nextClean)
-	if err != nil {
-		return err
+// applyGraphDirectoryRename performs the on-disk rename. It is a no-op when the
+// directory does not exist (the store is the source of truth for graph
+// membership). The on-disk directory carries image assets and is also where an
+// imported Markdown backup lives; moving it keeps assets co-located and the
+// backup path consistent with the store columns.
+func applyGraphDirectoryRename(currentDir string, nextDir string) error {
+	if _, err := os.Stat(currentDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("stat graph directory: %w", err)
 	}
+
 	if err := os.MkdirAll(filepath.Dir(nextDir), 0o755); err != nil {
 		return fmt.Errorf("create renamed graph parent directory: %w", err)
 	}
 	if err := os.Rename(currentDir, nextDir); err != nil {
 		return fmt.Errorf("rename graph directory: %w", err)
 	}
-	for _, pathValue := range sortedDocumentPaths(rewriteWrites) {
-		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(pathValue))
-		if err := writeDocumentFile(absolutePath, rewriteWrites[pathValue], false); err != nil {
-			return err
-		}
-	}
-	if err := rebuildIndex(root); err != nil {
-		return err
-	}
-
 	return nil
 }
 
-// DeleteGraph removes a graph directory and all its contents, then rebuilds the index.
+// DeleteGraph deletes every document in a graph (including nested graphs),
+// stripping dangling references from survivors. On-disk graph directories are
+// removed for assets and empty graphs.
 func DeleteGraph(root Root, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -171,35 +305,163 @@ func DeleteGraph(root Root, name string) error {
 		return InvalidMutationError{Err: errors.New("graph name is invalid")}
 	}
 	graphDir := filepath.Join(root.GraphsPath, filepath.FromSlash(cleaned))
-	if _, err := os.Stat(graphDir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return DocumentNotFoundError{Selector: name}
-		}
-		return fmt.Errorf("stat graph directory: %w", err)
+
+	documents, err := LoadDocuments(root.FlowPath)
+	if err != nil {
+		return err
 	}
+
+	inGraph := func(graphPath string) bool {
+		return graphPath == cleaned || strings.HasPrefix(graphPath, cleaned+"/")
+	}
+
+	doomedPaths := []string{}
+	doomedIDs := map[string]struct{}{}
+	remaining := make([]markdown.WorkspaceDocument, 0, len(documents))
+	for _, item := range documents {
+		graphPath, ok, err := markdown.GraphPathFromWorkspacePath(item.Path)
+		if err != nil {
+			return InvalidMutationError{Err: err}
+		}
+		if ok && inGraph(graphPath) {
+			doomedPaths = append(doomedPaths, item.Path)
+			if id := documentIDForCleanup(item.Document); id != "" {
+				doomedIDs[id] = struct{}{}
+			}
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+
+	if len(doomedPaths) == 0 {
+		if _, err := os.Stat(graphDir); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return DocumentNotFoundError{Selector: name}
+			}
+			return fmt.Errorf("stat graph directory: %w", err)
+		}
+		if err := os.RemoveAll(graphDir); err != nil {
+			return fmt.Errorf("delete graph directory: %w", err)
+		}
+		return rebuildIndex(root)
+	}
+
+	normalizedRemaining := make([]markdown.WorkspaceDocument, 0, len(remaining))
+	for _, item := range remaining {
+		normalized, err := markdown.NormalizeWorkspaceDocument(item)
+		if err != nil {
+			return InvalidMutationError{Err: err}
+		}
+		normalizedRemaining = append(normalizedRemaining, normalized)
+	}
+
+	updated := make([]markdown.WorkspaceDocument, 0, len(remaining))
+	changedWrites := map[string]markdown.Document{}
+	for _, item := range remaining {
+		next, changed := stripDeletedReferences(item, normalizedRemaining, doomedIDs)
+		updated = append(updated, next)
+		if changed {
+			changedWrites[next.Path] = next.Document
+		}
+	}
+	if err := markdown.ValidateWorkspaceDocuments(updated); err != nil {
+		return InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+	}
+
+	// The reference stripping and the deletions are one store transaction, so a
+	// graph delete is all-or-nothing.
+	if err := deleteStoreDocuments(root.FlowPath, doomedPaths, name, changedWrites); err != nil {
+		return err
+	}
+	// The store is canonical (with append-on-save revisions), so removing the
+	// on-disk directory only drops the import backup and never the content.
 	if err := os.RemoveAll(graphDir); err != nil {
 		return fmt.Errorf("delete graph directory: %w", err)
 	}
-	if err := rebuildIndex(root); err != nil {
-		return err
-	}
-	return nil
+	return rebuildIndex(root)
 }
 
-// CreateDocument writes a new canonical Markdown document and rebuilds the index.
+// GraphExists reports whether a graph path exists. Graph membership is a store
+// column, so the graph exists when a stored document lives in it (or in a
+// nested graph), or when it is an ancestor of a stored document's graph. An
+// on-disk directory also counts so an empty graph created only as a directory
+// stays discoverable.
+func GraphExists(root Root, graphPath string) bool {
+	graphPath = strings.Trim(strings.TrimSpace(graphPath), "/")
+	if graphPath == "" {
+		return false
+	}
+
+	graphDir := filepath.Join(root.GraphsPath, filepath.FromSlash(graphPath))
+	if info, err := os.Stat(graphDir); err == nil && info.IsDir() {
+		return true
+	}
+
+	documents, err := LoadDocuments(root.FlowPath)
+	if err != nil {
+		return false
+	}
+	for _, item := range documents {
+		graph := strings.Trim(item.Document.Graph(), "/")
+		if graph == graphPath || strings.HasPrefix(graph, graphPath+"/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// rebuildIndex refreshes the derived index projections from the canonical
+// store. The store is the source of truth; the index is a derived cache.
+func rebuildIndex(root Root) error {
+	if err := os.MkdirAll(root.FlowPath, 0o755); err != nil {
+		return fmt.Errorf("create workspace metadata directory: %w", err)
+	}
+
+	return core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath})
+}
+
+// stripDeletedReferences removes hard links and inline references to any of the
+// deleted ids from one surviving document, reporting whether it changed.
+func stripDeletedReferences(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, deletedIDs map[string]struct{}) (markdown.WorkspaceDocument, bool) {
+	current := item
+	changed := false
+	for id := range deletedIDs {
+		if updated, ok := removeReferenceFromWorkspaceDocument(current, id); ok {
+			current = updated
+			changed = true
+		}
+	}
+	for id := range deletedIDs {
+		if stripped, ok := stripInlineReferencesTo(current, normalizedDocuments, id); ok {
+			current.Document = stripped
+			changed = true
+		}
+	}
+	return current, changed
+}
+
+// CreateDocument writes a new canonical document and rebuilds the index.
 func CreateDocument(root Root, input CreateDocumentInput) (markdown.WorkspaceDocument, error) {
+	if strings.TrimSpace(input.Blocks) != "" {
+		body, err := core.MarkdownFromBlockJSON(input.Blocks)
+		if err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+		input.Body = body
+	}
+
 	relativePath, document, err := buildCreateWorkspaceDocument(input)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 	document = normalizeDocumentGraphForPath(relativePath, document)
 
-	absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(relativePath))
 	if err := validateWorkspaceMutation(root.FlowPath, "", relativePath, document, false); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
-	if err := writeDocumentFile(absolutePath, document, true); err != nil {
+	if err := persistDocument(root.FlowPath, relativePath, "", document, input.Blocks, true); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
@@ -210,19 +472,72 @@ func CreateDocument(root Root, input CreateDocumentInput) (markdown.WorkspaceDoc
 	return markdown.WorkspaceDocument{Path: relativePath, Document: document}, nil
 }
 
+// HomeUpdateInput describes a canonical home document update.
+type HomeUpdateInput struct {
+	Title       string
+	Description string
+	Body        string
+	// Blocks, when non-empty, is Editor.js block JSON stored verbatim as the
+	// home body; Body is then derived from it for validation only.
+	Blocks string
+}
+
+// SaveHomeDocument upserts the canonical home document in the store and
+// refreshes the derived index. Home is a workspace singleton.
+func SaveHomeDocument(root Root, input HomeUpdateInput) (markdown.WorkspaceDocument, error) {
+	if strings.TrimSpace(input.Blocks) != "" {
+		body, err := core.MarkdownFromBlockJSON(input.Blocks)
+		if err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+		input.Body = body
+	}
+
+	relativePath := filepath.ToSlash(filepath.Join(DataDirName, HomeFileName))
+	home := markdown.HomeDocument{
+		Metadata: markdown.CommonFields{
+			ID:          "home",
+			Type:        markdown.HomeType,
+			Title:       input.Title,
+			Description: input.Description,
+		},
+		Body: input.Body,
+	}
+
+	if err := persistDocument(root.FlowPath, relativePath, "home", home, input.Blocks, false); err != nil {
+		return markdown.WorkspaceDocument{}, err
+	}
+	if err := rebuildIndex(root); err != nil {
+		return markdown.WorkspaceDocument{}, err
+	}
+
+	return markdown.WorkspaceDocument{Path: relativePath, Document: home}, nil
+}
+
 // UpdateDocumentByPath updates an existing document selected by canonical relative path.
 func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (markdown.WorkspaceDocument, error) {
-	absolutePath, relativePath, err := resolveDocumentFilePath(root.FlowPath, pathValue)
+	_, relativePath, err := resolveDocumentFilePath(root.FlowPath, pathValue)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
-	document, err := readDocumentFile(absolutePath)
+	document, err := readStoreDocument(root.FlowPath, relativePath, pathValue)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return markdown.WorkspaceDocument{}, DocumentNotFoundError{Selector: pathValue}
-		}
 		return markdown.WorkspaceDocument{}, err
+	}
+	previousID := document.ID()
+
+	// An editor save sends block JSON; derive the markdown body from it so
+	// validation and reference rewrites still apply, then persist the blocks
+	// verbatim so the content never round-trips back through markdown.
+	blocksOverride := ""
+	if patch.Blocks != nil {
+		body, err := core.MarkdownFromBlockJSON(*patch.Blocks)
+		if err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+		patch.Body = &body
+		blocksOverride = *patch.Blocks
 	}
 
 	updatedDocument, err := applyDocumentPatch(document, patch)
@@ -230,12 +545,22 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 		return markdown.WorkspaceDocument{}, err
 	}
 
-	targetRelativePath, err := targetDocumentPathWithPatch(relativePath, updatedDocument, patch)
-	if err != nil {
-		return markdown.WorkspaceDocument{}, err
+	// Home is a workspace singleton with no graph: it keeps its canonical
+	// `data/home.md` location, so the graph-path derivation (which requires a
+	// `data/content/<graph>/<file>.md` path) does not apply, and a request to
+	// move or rename it is rejected rather than silently ignored.
+	targetRelativePath := relativePath
+	if _, isHome := updatedDocument.(markdown.HomeDocument); isHome {
+		if patch.Graph != nil || patch.FileName != nil {
+			return markdown.WorkspaceDocument{}, InvalidMutationError{Err: errors.New("the home document cannot be renamed or moved into a graph")}
+		}
+	} else {
+		targetRelativePath, err = targetDocumentPathWithPatch(relativePath, updatedDocument, patch)
+		if err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
 	}
 	updatedDocument = normalizeDocumentGraphForPath(targetRelativePath, updatedDocument)
-	targetAbsolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(targetRelativePath))
 
 	movedAcrossGraphs := documentGraph(document) != documentGraph(updatedDocument)
 	if movedAcrossGraphs && len(documentLinks(updatedDocument)) > 0 {
@@ -243,10 +568,12 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	}
 
 	// When the document is moving to a different directory, move any image
-	// assets referenced in the body alongside it so they stay co-located.
+	// assets referenced in the body alongside it so they stay co-located. The
+	// moves are then reflected in the store's attachment reference map.
+	assetMoves := map[string]string{}
 	if targetRelativePath != relativePath {
 		var moveErr error
-		updatedDocument, moveErr = moveDocumentImageAssets(root.FlowPath, updatedDocument, relativePath, targetRelativePath)
+		updatedDocument, assetMoves, moveErr = moveDocumentImageAssets(root.FlowPath, updatedDocument, relativePath, targetRelativePath)
 		if moveErr != nil {
 			return markdown.WorkspaceDocument{}, moveErr
 		}
@@ -263,17 +590,14 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	}
 
 	failIfExists := targetRelativePath != relativePath
-	if err := writeDocumentFile(targetAbsolutePath, updatedDocument, failIfExists); err != nil {
+	if err := persistDocument(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
-	if targetRelativePath != relativePath {
-		if err := os.Remove(absolutePath); err != nil {
-			return markdown.WorkspaceDocument{}, fmt.Errorf("delete previous document path: %w", err)
-		}
+	if err := repathDocumentAttachments(root.FlowPath, assetMoves); err != nil {
+		return markdown.WorkspaceDocument{}, err
 	}
 	for _, pathValue := range sortedDocumentPaths(sideEffectWrites) {
-		absoluteRewritePath := filepath.Join(root.FlowPath, filepath.FromSlash(pathValue))
-		if err := writeDocumentFile(absoluteRewritePath, sideEffectWrites[pathValue], false); err != nil {
+		if err := persistDocument(root.FlowPath, pathValue, "", sideEffectWrites[pathValue], "", false); err != nil {
 			return markdown.WorkspaceDocument{}, err
 		}
 	}
@@ -312,16 +636,9 @@ func ForceDeleteDocumentByPath(root Root, pathValue string) (string, []string, e
 }
 
 func deleteDocumentByPath(root Root, pathValue string, force bool) (string, []string, error) {
-	absolutePath, relativePath, err := resolveDocumentFilePath(root.FlowPath, pathValue)
+	_, relativePath, err := resolveDocumentFilePath(root.FlowPath, pathValue)
 	if err != nil {
 		return "", nil, err
-	}
-
-	if _, err := os.Stat(absolutePath); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil, DocumentNotFoundError{Selector: pathValue}
-		}
-		return "", nil, fmt.Errorf("stat document path: %w", err)
 	}
 
 	workspaceDocuments, err := LoadDocuments(root.FlowPath)
@@ -347,15 +664,11 @@ func deleteDocumentByPath(root Root, pathValue string, force bool) (string, []st
 		cleanupWrites[item.Path] = item.Document
 	}
 
-	for cleanupPath, document := range cleanupWrites {
-		absoluteCleanupPath := filepath.Join(root.FlowPath, filepath.FromSlash(cleanupPath))
-		if err := writeDocumentFile(absoluteCleanupPath, document, false); err != nil {
-			return "", nil, err
-		}
-	}
-
-	if err := os.Remove(absolutePath); err != nil {
-		return "", nil, fmt.Errorf("delete document: %w", err)
+	// Stripping the referencers and deleting the document are one store
+	// transaction, so a failure cannot leave a referencer stripped while the
+	// document it pointed at survives.
+	if err := deleteStoreDocuments(root.FlowPath, []string{relativePath}, pathValue, cleanupWrites); err != nil {
+		return "", nil, err
 	}
 
 	if err := rebuildIndex(root); err != nil {
@@ -580,10 +893,14 @@ func MergeDocuments(root Root, input MergeDocumentsInput) (markdown.WorkspaceDoc
 		}
 	}
 
-	// Delete the rest. Skip index rebuild on each; do a single rebuild after all deletions.
+	// Delete the rest. The merged body still links the images of the documents
+	// being merged away, so their attachment references move to the target
+	// instead of the files being deleted with their former owner.
 	for _, doc := range docs[1:] {
-		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(doc.Path))
-		if err := os.Remove(absolutePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := reassignDocumentAttachments(root.FlowPath, documentID(doc.Document), targetID); err != nil {
+			return markdown.WorkspaceDocument{}, fmt.Errorf("reassign merged document attachments: %w", err)
+		}
+		if err := deleteStoreDocumentByPath(root.FlowPath, doc.Path, doc.Path); err != nil {
 			return markdown.WorkspaceDocument{}, fmt.Errorf("delete merged document: %w", err)
 		}
 	}
@@ -827,13 +1144,27 @@ func applyDocumentPatch(document markdown.Document, patch DocumentPatch) (markdo
 			value.Body = *patch.Body
 		}
 		return value, nil
+	case markdown.HomeDocument:
+		// Home is a workspace singleton, so it only takes the common fields and
+		// the body — never a graph, links, or type-specific metadata. Before the
+		// store became canonical home was a plain file edited directly, so this
+		// case was unreachable and the CLI could not maintain the workspace
+		// manual at all.
+		patchCommonFields(&value.Metadata, patch)
+		if patch.Body != nil {
+			value.Body = *patch.Body
+		}
+		return value, nil
 	default:
-		return nil, InvalidMutationError{Err: fmt.Errorf("unsupported document type %T", document)}
+		if document == nil {
+			return nil, InvalidMutationError{Err: errors.New("unsupported document type")}
+		}
+		return nil, InvalidMutationError{Err: fmt.Errorf("unsupported document type %q", document.Kind())}
 	}
 }
 
 func (patch DocumentPatch) isEmpty() bool {
-	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.Body == nil && patch.Status == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
+	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.Body == nil && patch.Blocks == nil && patch.Status == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
 }
 
 func patchCommonFields(fields *markdown.CommonFields, patch DocumentPatch) {
@@ -896,45 +1227,6 @@ func resolveDocumentFilePath(flowPath string, pathValue string) (string, string,
 	}
 
 	return absolutePath, filepath.ToSlash(relativePath), nil
-}
-
-func readDocumentFile(path string) (markdown.Document, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read document: %w", err)
-	}
-
-	document, err := markdown.ParseDocument(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse document: %w", err)
-	}
-
-	return document, nil
-}
-
-func writeDocumentFile(path string, document markdown.Document, failIfExists bool) error {
-	if failIfExists {
-		if _, err := os.Stat(path); err == nil {
-			return InvalidMutationError{Err: fmt.Errorf("document already exists at %s", path)}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stat document path: %w", err)
-		}
-	}
-
-	data, err := markdown.SerializeDocument(document)
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create document directory: %w", err)
-	}
-
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("write document: %w", err)
-	}
-
-	return nil
 }
 
 func validateWorkspaceMutation(flowPath string, currentRelativePath string, targetRelativePath string, document markdown.Document, deleting bool) error {
@@ -1198,18 +1490,6 @@ func ensureMarkdownFileName(value string) string {
 	}
 
 	return value + ".md"
-}
-
-func rebuildIndex(root Root) error {
-	if err := os.MkdirAll(root.FlowPath, 0o755); err != nil {
-		return fmt.Errorf("create workspace metadata directory: %w", err)
-	}
-
-	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func targetDocumentPath(currentRelativePath string, document markdown.Document) (string, error) {
@@ -1539,26 +1819,34 @@ func sortedDocumentPaths(documents map[string]markdown.Document) []string {
 // moveDocumentImageAssets scans a document body for image file references that
 // live in the same directory as the document, moves each referenced file to the
 // target directory, and returns the document with updated image URLs.
-func moveDocumentImageAssets(flowPath string, document markdown.Document, currentRelativePath string, targetRelativePath string) (markdown.Document, error) {
-	currentDir := filepath.Dir(filepath.Join(flowPath, filepath.FromSlash(currentRelativePath)))
-	targetDir := filepath.Dir(filepath.Join(flowPath, filepath.FromSlash(targetRelativePath)))
-	if currentDir == targetDir {
-		return document, nil
+// moveDocumentImageAssets moves the image assets referenced by a document's body
+// into the document's new directory. It returns the updated document and the
+// old→new `.flow`-relative paths of every asset it moved, so callers can keep the
+// store's attachment reference map pointing at real files.
+func moveDocumentImageAssets(flowPath string, document markdown.Document, currentRelativePath string, targetRelativePath string) (markdown.Document, map[string]string, error) {
+	currentRelDir := filepath.ToSlash(filepath.Dir(currentRelativePath))
+	targetRelDir := filepath.ToSlash(filepath.Dir(targetRelativePath))
+	if currentRelDir == targetRelDir {
+		return document, nil, nil
 	}
 
 	body := documentBody(document)
 	if body == "" {
-		return document, nil
+		return document, nil, nil
 	}
 
-	currentRelDir := filepath.ToSlash(filepath.Dir(currentRelativePath))
-	targetRelDir := filepath.ToSlash(filepath.Dir(targetRelativePath))
-	if currentRelDir == targetRelDir {
-		return document, nil
+	// Asset bytes live in the store, so "moving" an asset beside a moved document
+	// is purely a reference-map change: no file is touched, only the recorded
+	// path (and the body URL that names it) changes.
+	database, err := openFlowStore(flowPath)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer func() { _ = database.Close() }()
 
 	// Collect old→new URL replacements by scanning for /api/files?path= references.
 	replacements := map[string]string{}
+	moves := map[string]string{}
 	remaining := body
 	for {
 		start := strings.Index(remaining, "/api/files?path=")
@@ -1594,32 +1882,20 @@ func moveDocumentImageAssets(flowPath string, document markdown.Document, curren
 			continue
 		}
 
-		oldAssetPath := filepath.Join(currentDir, assetName)
-		if _, statErr := os.Stat(oldAssetPath); statErr != nil {
-			remaining = remaining[searchStart+delim:]
-			continue
+		newRelativePath, err := uniqueStoreAssetPath(database, targetRelDir, assetName)
+		if err != nil {
+			return nil, nil, err
 		}
 
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			return nil, fmt.Errorf("create target directory for image assets: %w", err)
-		}
-
-		uniqueName := uniqueAssetFileName(targetDir, assetName)
-		newAssetPath := filepath.Join(targetDir, uniqueName)
-
-		if err := os.Rename(oldAssetPath, newAssetPath); err != nil {
-			return nil, fmt.Errorf("move image asset %q: %w", assetName, err)
-		}
-
-		newRelativePath := filepath.ToSlash(filepath.Join(targetRelDir, uniqueName))
 		newURL := "/api/files?path=" + url.PathEscape(newRelativePath)
 		replacements[fullMatch] = newURL
+		moves[assetRelPath] = newRelativePath
 
 		remaining = remaining[searchStart+delim:]
 	}
 
 	if len(replacements) == 0 {
-		return document, nil
+		return document, nil, nil
 	}
 
 	// Apply all replacements to the body.
@@ -1628,33 +1904,7 @@ func moveDocumentImageAssets(flowPath string, document markdown.Document, curren
 		finalBody = strings.Replace(finalBody, oldRef, newRef, 1)
 	}
 
-	return setDocumentBody(document, finalBody), nil
-}
-
-// uniqueAssetFileName returns a unique file name in the target directory by
-// appending a numeric suffix when a file with the same name already exists.
-func uniqueAssetFileName(dir string, candidate string) string {
-	base := strings.TrimSuffix(candidate, filepath.Ext(candidate))
-	ext := strings.ToLower(filepath.Ext(candidate))
-	if base == "" {
-		base = "file"
-	}
-	if ext == "" {
-		ext = ".bin"
-	}
-
-	for index := 0; index < 10000; index++ {
-		name := base + ext
-		if index > 0 {
-			name = fmt.Sprintf("%s-%d%s", base, index+1, ext)
-		}
-
-		if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
-			return name
-		}
-	}
-
-	return base + ext
+	return setDocumentBody(document, finalBody), moves, nil
 }
 
 func setDocumentBody(document markdown.Document, body string) markdown.Document {

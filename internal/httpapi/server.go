@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -29,6 +28,7 @@ import (
 	"github.com/lex/flow/internal/graph"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 )
 
@@ -44,6 +44,11 @@ type Options struct {
 	// falling back to global). Desktop mode uses it to keep Wails-bound
 	// mutations pointed at the newly selected workspace.
 	OnRootChanged func(root workspace.Root)
+
+	// RunRegistry, when non-nil, is the command-run registry the handler uses
+	// instead of lazily creating one. It lets a caller (tests) join in-flight
+	// runs before tearing down the workspace their persistence writes into.
+	RunRegistry *execution.RunRegistry
 }
 
 type workspaceChoiceResponse struct {
@@ -113,12 +118,15 @@ type updatePanelWidthsRequest struct {
 }
 
 type HomeResponse struct {
-	ID               string                    `json:"id"`
-	Type             string                    `json:"type"`
-	Title            string                    `json:"title"`
-	Description      string                    `json:"description"`
-	Path             string                    `json:"path"`
-	Body             string                    `json:"body"`
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Path        string `json:"path"`
+	Body        string `json:"body"`
+	// Blocks is the home body as stored Editor.js block JSON. The editor loads
+	// it directly instead of parsing Body.
+	Blocks           json.RawMessage           `json:"blocks,omitempty"`
 	InlineReferences []inlineReferenceResponse `json:"inlineReferences,omitempty"`
 }
 
@@ -198,22 +206,25 @@ type graphLayoutResponse struct {
 }
 
 type DocumentResponse struct {
-	ID          string                  `json:"id"`
-	Type        string                  `json:"type"`
-	FeatureSlug string                  `json:"featureSlug"`
-	Graph       string                  `json:"graph"`
-	Title       string                  `json:"title"`
-	Description string                  `json:"description"`
-	Path        string                  `json:"path"`
-	Tags        []string                `json:"tags,omitempty"`
-	CreatedAt   string                  `json:"createdAt,omitempty"`
-	UpdatedAt   string                  `json:"updatedAt,omitempty"`
-	Body        string                  `json:"body"`
-	Status      string                  `json:"status,omitempty"`
-	Links       []nodeReferenceResponse `json:"links,omitempty"`
-	Name        string                  `json:"name,omitempty"`
-	Env         map[string]string       `json:"env,omitempty"`
-	Run         string                  `json:"run,omitempty"`
+	ID          string   `json:"id"`
+	Type        string   `json:"type"`
+	FeatureSlug string   `json:"featureSlug"`
+	Graph       string   `json:"graph"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Path        string   `json:"path"`
+	Tags        []string `json:"tags,omitempty"`
+	CreatedAt   string   `json:"createdAt,omitempty"`
+	UpdatedAt   string   `json:"updatedAt,omitempty"`
+	Body        string   `json:"body"`
+	// Blocks is the document body as stored Editor.js block JSON. The editor
+	// loads it directly instead of parsing Body.
+	Blocks json.RawMessage         `json:"blocks,omitempty"`
+	Status string                  `json:"status,omitempty"`
+	Links  []nodeReferenceResponse `json:"links,omitempty"`
+	Name   string                  `json:"name,omitempty"`
+	Env    map[string]string       `json:"env,omitempty"`
+	Run    string                  `json:"run,omitempty"`
 	// Color is the per-node color override (a GraphDirectoryColorId such as "rose" or "sky").
 	// An empty string means no override; the node inherits its graph directory's color.
 	Color            string                    `json:"color,omitempty"`
@@ -258,6 +269,7 @@ type createDocumentRequest struct {
 	CreatedAt   string                  `json:"createdAt"`
 	UpdatedAt   string                  `json:"updatedAt"`
 	Body        string                  `json:"body"`
+	Blocks      json.RawMessage         `json:"blocks"`
 	Status      string                  `json:"status"`
 	Links       []nodeReferenceResponse `json:"links"`
 	Name        string                  `json:"name"`
@@ -275,6 +287,7 @@ type updateDocumentRequest struct {
 	CreatedAt   *string                  `json:"createdAt"`
 	UpdatedAt   *string                  `json:"updatedAt"`
 	Body        *string                  `json:"body"`
+	Blocks      json.RawMessage          `json:"blocks"`
 	Status      *string                  `json:"status"`
 	Links       *[]nodeReferenceResponse `json:"links"`
 	Name        *string                  `json:"name"`
@@ -286,9 +299,10 @@ type updateDocumentRequest struct {
 }
 
 type HomeUpdateRequest struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Body        *string `json:"body"`
+	Title       *string         `json:"title"`
+	Description *string         `json:"description"`
+	Body        *string         `json:"body"`
+	Blocks      json.RawMessage `json:"blocks"`
 }
 
 type updateWorkspaceRequest struct {
@@ -407,19 +421,21 @@ func NewMux(options Options) (http.Handler, error) {
 		return nil, err
 	}
 
-	// Pre-warm the index before the handler starts serving. Without this the
-	// first requests (e.g. /api/workspace and /api/graphs fired in parallel by
-	// the frontend on startup) race on the lazy rebuild inside ensureIndexExists
-	// and can produce an empty or partially-populated content tree. Rebuilding
-	// here is safe: NewMux is called once at startup, before any request arrives,
-	// and mirrors what handleSelectWorkspace does on every workspace switch.
+	// Pre-warm the derived index projections from the canonical store before the
+	// handler starts serving. Without this the first requests (e.g. /api/workspace
+	// and /api/graphs fired in parallel by the frontend on startup) race on the
+	// lazy rebuild inside ensureIndexExists and can produce an empty or
+	// partially-populated content tree. Rebuilding here is safe: NewMux is called
+	// once at startup, before any request arrives, and mirrors what
+	// handleSelectWorkspace does on every workspace switch.
 	if options.Root.IndexPath != "" && options.Root.FlowPath != "" {
-		if err := index.Rebuild(options.Root.IndexPath, options.Root.FlowPath); err != nil {
+		if err := core.EnsureIndexExists(core.RebuildIndexRequest{IndexPath: options.Root.IndexPath, FlowPath: options.Root.FlowPath}); err != nil {
 			return nil, fmt.Errorf("build workspace index: %w", err)
 		}
 	}
 
 	api := &apiHandler{options: options}
+	api.runRegistry = options.RunRegistry
 	api.root.Store(options.Root)
 	staticHandler := http.FileServer(http.FS(assets))
 
@@ -443,9 +459,9 @@ type apiHandler struct {
 
 	// commandRuns tracks command-node task executions for the lifetime of
 	// this GUI server. Lazily created on the first run request.
-	runRegistryMu      sync.Mutex
-	runRegistry        *execution.RunRegistry
-	commandPersistMu   sync.Mutex
+	runRegistryMu    sync.Mutex
+	runRegistry      *execution.RunRegistry
+	commandPersistMu sync.Mutex
 }
 
 func (handler *apiHandler) resolvedRoot() workspace.Root {
@@ -565,10 +581,6 @@ func (handler *apiHandler) handleWorkspace(writer http.ResponseWriter, _ *http.R
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
-	}
-
-	if err := syncWorkspaceGUIStateToIndex(handler.resolvedRoot(), workspaceConfig); err != nil {
-		// Keep workspace reads available even when index synchronization fails.
 	}
 
 	writeJSON(writer, http.StatusOK, workspaceResponse{
@@ -892,6 +904,12 @@ func (handler *apiHandler) handleCreateGraph(writer http.ResponseWriter, request
 	writeJSON(writer, http.StatusCreated, createGraphResponse{Name: payload.Name})
 }
 
+// graphExists reports whether a graph path exists in the canonical store (graph
+// membership is a store column, not a directory listing).
+func (handler *apiHandler) graphExists(graphName string) bool {
+	return workspace.GraphExists(handler.resolvedRoot(), graphName)
+}
+
 func (handler *apiHandler) handleCreateGraphFiles(writer http.ResponseWriter, request *http.Request) {
 	graphName, ok := graphNameFromGraphFilesRequestPath(request.URL.Path)
 	if !ok {
@@ -899,8 +917,7 @@ func (handler *apiHandler) handleCreateGraphFiles(writer http.ResponseWriter, re
 		return
 	}
 
-	graphDir := filepath.Join(handler.resolvedRoot().GraphsPath, filepath.FromSlash(graphName))
-	if info, err := os.Stat(graphDir); err != nil || !info.IsDir() {
+	if !handler.graphExists(graphName) {
 		writeError(writer, http.StatusNotFound, fmt.Sprintf("graph %q not found", graphName))
 		return
 	}
@@ -947,35 +964,29 @@ func (handler *apiHandler) createGraphFileNote(graphName string, header *multipa
 		return DocumentResponse{}, fmt.Errorf("invalid file name")
 	}
 
-	assetFileName := makeUniqueFileName(handler.resolvedRoot(), graphName, workspace.SanitizeAssetFileName(originalFileName))
-	assetRelativePath := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.GraphsDirName, filepath.FromSlash(graphName), assetFileName))
-	assetAbsolutePath := filepath.Join(handler.resolvedRoot().FlowPath, filepath.FromSlash(assetRelativePath))
-
-	if err := os.MkdirAll(filepath.Dir(assetAbsolutePath), 0o755); err != nil {
-		return DocumentResponse{}, fmt.Errorf("create file directory: %w", err)
-	}
-
 	source, err := header.Open()
 	if err != nil {
 		return DocumentResponse{}, fmt.Errorf("open uploaded file: %w", err)
 	}
 	defer source.Close()
 
-	target, err := os.Create(assetAbsolutePath)
+	content, err := io.ReadAll(source)
 	if err != nil {
-		return DocumentResponse{}, fmt.Errorf("create workspace file: %w", err)
+		return DocumentResponse{}, fmt.Errorf("read uploaded file: %w", err)
 	}
-	if _, err := io.Copy(target, source); err != nil {
-		_ = target.Close()
-		return DocumentResponse{}, fmt.Errorf("write workspace file: %w", err)
+
+	// The graph directory is only an addressing scheme now: the bytes land in
+	// the store under the same `.flow`-relative path, with no file on disk.
+	assetRelativeDir := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.GraphsDirName, filepath.FromSlash(graphName)))
+	asset, err := workspace.SaveAsset(handler.resolvedRoot(), assetRelativeDir, originalFileName, content, "")
+	if err != nil {
+		return DocumentResponse{}, err
 	}
-	if err := target.Close(); err != nil {
-		return DocumentResponse{}, fmt.Errorf("close workspace file: %w", err)
-	}
+	assetFileName := filepath.Base(filepath.FromSlash(asset.RelativePath))
 
 	noteSlug := makeUniqueNoteSlug(handler.resolvedRoot(), graphName, strings.TrimSuffix(assetFileName, filepath.Ext(assetFileName)))
 	title := titleFromFileName(originalFileName)
-	assetURL := "/api/files?path=" + url.QueryEscape(assetRelativePath)
+	assetURL := asset.URL
 	body := noteBodyForAsset(assetURL, title, filepath.Ext(assetFileName))
 
 	createdDocument, err := core.CreateDocument(core.CreateDocumentRequest{
@@ -1010,12 +1021,23 @@ func createDocumentRequestFromPayload(payload createDocumentRequest) core.Create
 		CreatedAt:   payload.CreatedAt,
 		UpdatedAt:   payload.UpdatedAt,
 		Body:        payload.Body,
+		Blocks:      payload.Blocks,
 		Status:      payload.Status,
 		Links:       nodeLinksFromPayload(payload.Links),
 		Name:        payload.Name,
 		Env:         payload.Env,
 		Run:         payload.Run,
 	}
+}
+
+// rawBlockJSON returns stored block JSON as a JSON array for a response, or nil
+// when the document has no stored blocks.
+func rawBlockJSON(value string) json.RawMessage {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	return json.RawMessage(trimmed)
 }
 
 // createDocument adapts shared document-create requests onto canonical
@@ -1048,21 +1070,6 @@ func (handler *apiHandler) handleUploadFile(writer http.ResponseWriter, request 
 		return
 	}
 
-	documentPath := strings.TrimSpace(request.URL.Query().Get("documentPath"))
-	assetDir, assetRelativeDir, dirErr := workspace.ResolveAssetDir(handler.resolvedRoot().FlowPath, documentPath)
-	if dirErr != nil {
-		writeError(writer, http.StatusBadRequest, dirErr.Error())
-		return
-	}
-
-	if err := os.MkdirAll(assetDir, 0o755); err != nil {
-		writeError(writer, http.StatusInternalServerError, fmt.Sprintf("create asset directory: %v", err))
-		return
-	}
-
-	assetFileName := workspace.MakeUniqueFileName(assetDir, workspace.SanitizeAssetFileName(header.Filename))
-	assetAbsolutePath := filepath.Join(assetDir, assetFileName)
-
 	source, err := header.Open()
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, fmt.Sprintf("open uploaded file: %v", err))
@@ -1070,25 +1077,24 @@ func (handler *apiHandler) handleUploadFile(writer http.ResponseWriter, request 
 	}
 	defer source.Close()
 
-	target, err := os.Create(assetAbsolutePath)
+	// The workspace layer writes the file and records it in the store's
+	// attachments table in one step, so an uploaded asset is never untracked.
+	asset, err := workspace.SaveUploadedAsset(
+		handler.resolvedRoot(),
+		header.Filename,
+		source,
+		strings.TrimSpace(request.URL.Query().Get("documentPath")),
+	)
 	if err != nil {
-		writeError(writer, http.StatusInternalServerError, fmt.Sprintf("create workspace file: %v", err))
+		if errors.Is(err, workspace.ErrInvalidAssetPath) {
+			writeError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	if _, err := io.Copy(target, source); err != nil {
-		_ = target.Close()
-		writeError(writer, http.StatusInternalServerError, fmt.Sprintf("write workspace file: %v", err))
-		return
-	}
-
-	if err := target.Close(); err != nil {
-		writeError(writer, http.StatusInternalServerError, fmt.Sprintf("close workspace file: %v", err))
-		return
-	}
-
-	assetRelativePath := filepath.Join(assetRelativeDir, assetFileName)
-	writeJSON(writer, http.StatusCreated, uploadFileResponse{URL: workspace.BuildAssetURL(assetRelativePath)})
+	writeJSON(writer, http.StatusCreated, uploadFileResponse{URL: asset.URL})
 }
 
 func (handler *apiHandler) handleWorkspaceFile(writer http.ResponseWriter, request *http.Request) {
@@ -1111,9 +1117,11 @@ func (handler *apiHandler) handleWorkspaceFile(writer http.ResponseWriter, reque
 		return
 	}
 
-	data, err := os.ReadFile(absolutePath)
+	// The store holds an inlined asset's bytes; a legacy row or untracked file
+	// falls back to disk so purged workspaces and old files both keep serving.
+	data, contentType, err := workspace.ReadAsset(handler.resolvedRoot(), filepath.ToSlash(cleaned))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, workspace.ErrAssetNotFound) {
 			writeError(writer, http.StatusNotFound, "file not found")
 			return
 		}
@@ -1121,7 +1129,7 @@ func (handler *apiHandler) handleWorkspaceFile(writer http.ResponseWriter, reque
 		return
 	}
 
-	if contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(absolutePath))); contentType != "" {
+	if contentType != "" {
 		writer.Header().Set("Content-Type", contentType)
 	}
 	writer.WriteHeader(http.StatusOK)
@@ -1136,9 +1144,9 @@ func (handler *apiHandler) handleGraphTree(writer http.ResponseWriter, _ *http.R
 	// shared state), so they can run concurrently. Errors are best-effort: a
 	// stale or legacy index never breaks the tree.
 	var (
-		nodes              []index.GraphNode
-		files              []index.GraphTreeFile
-		home               HomeResponse
+		nodes               []index.GraphNode
+		files               []index.GraphTreeFile
+		home                HomeResponse
 		persistedViolations []markdown.EdgeTypeViolation
 	)
 	var wg sync.WaitGroup
@@ -1347,7 +1355,7 @@ func (handler *apiHandler) handleGraphCanvas(writer http.ResponseWriter, request
 		return
 	}
 
-	layoutPositions, err := index.ReadGraphLayoutPositionsWorkspace(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, selectedGraph)
+	layoutPositions, err := workspace.GraphLayoutPositions(handler.resolvedRoot(), selectedGraph)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "must not be empty") {
@@ -1368,7 +1376,7 @@ func (handler *apiHandler) handleGraphCanvas(writer http.ResponseWriter, request
 		}
 	}
 
-	viewport, hasViewport, err := index.ReadGraphLayoutViewportWorkspace(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, selectedGraph)
+	viewport, hasViewport, err := workspace.GraphLayoutViewport(handler.resolvedRoot(), selectedGraph)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "must not be empty") {
@@ -1453,7 +1461,7 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 		visibleDocumentIDs[node.ID] = struct{}{}
 	}
 
-	positions := make([]index.GraphLayoutPosition, 0, len(payload.Positions))
+	positions := make([]store.GraphLayoutPosition, 0, len(payload.Positions))
 	responsePositions := make([]graphLayoutPositionRequest, 0, len(payload.Positions))
 	for _, position := range payload.Positions {
 		documentID := strings.TrimSpace(position.DocumentID)
@@ -1467,7 +1475,7 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 			return
 		}
 
-		positions = append(positions, index.GraphLayoutPosition{
+		positions = append(positions, store.GraphLayoutPosition{
 			GraphPath:  selectedGraph,
 			DocumentID: documentID,
 			X:          position.X,
@@ -1486,20 +1494,20 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 		})
 	}
 
-	if err := index.WriteGraphLayoutPositionsWorkspace(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, positions); err != nil {
+	if err := workspace.WriteGraphLayoutPositions(handler.resolvedRoot(), positions); err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	var responseViewport *graphLayoutViewportRequest
 	if payload.Viewport != nil {
-		viewport := index.GraphLayoutViewport{
+		viewport := store.GraphLayoutViewport{
 			GraphPath: selectedGraph,
 			X:         payload.Viewport.X,
 			Y:         payload.Viewport.Y,
 			Zoom:      payload.Viewport.Zoom,
 		}
-		if err := index.WriteGraphLayoutViewportWorkspace(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, viewport); err != nil {
+		if err := workspace.WriteGraphLayoutViewport(handler.resolvedRoot(), viewport); err != nil {
 			if strings.Contains(err.Error(), "zoom must be greater than zero") {
 				writeError(writer, http.StatusBadRequest, err.Error())
 				return
@@ -1655,7 +1663,7 @@ func (handler *apiHandler) handleCommandRunCancel(writer http.ResponseWriter, re
 		FinishedAt: run.FinishedAt.Format(time.RFC3339Nano),
 		DurationMS: run.Duration.Milliseconds(),
 	})
-}// persistCommandOutput returns the OnComplete hook that appends the latest
+} // persistCommandOutput returns the OnComplete hook that appends the latest
 // run output to the node body's reserved Output section through the normal
 // Markdown-first mutation path. Only the most recently finished run of the
 // command node may write (concurrent runs finish in unpredictable order).
@@ -1927,6 +1935,7 @@ func updateDocumentPatchFromPayload(payload updateDocumentRequest) core.UpdateDo
 		CreatedAt:   payload.CreatedAt,
 		UpdatedAt:   payload.UpdatedAt,
 		Body:        payload.Body,
+		Blocks:      payload.Blocks,
 		Status:      payload.Status,
 		Links:       nodeLinksPatchFromPayload(payload.Links),
 		Name:        payload.Name,
@@ -2019,13 +2028,8 @@ func (handler *apiHandler) handleUpdateGraphColor(writer http.ResponseWriter, re
 		return
 	}
 
-	graphDir := filepath.Join(handler.resolvedRoot().GraphsPath, filepath.FromSlash(graphName))
-	if _, err := os.Stat(graphDir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			writeError(writer, http.StatusNotFound, fmt.Sprintf("graph %q not found", graphName))
-			return
-		}
-		writeError(writer, http.StatusInternalServerError, err.Error())
+	if !handler.graphExists(graphName) {
+		writeError(writer, http.StatusNotFound, fmt.Sprintf("graph %q not found", graphName))
 		return
 	}
 
@@ -2067,13 +2071,8 @@ func (handler *apiHandler) handleUpdateGraphCanvasDisabled(writer http.ResponseW
 		return
 	}
 
-	graphDir := filepath.Join(handler.resolvedRoot().GraphsPath, filepath.FromSlash(graphName))
-	if _, err := os.Stat(graphDir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			writeError(writer, http.StatusNotFound, fmt.Sprintf("graph %q not found", graphName))
-			return
-		}
-		writeError(writer, http.StatusInternalServerError, err.Error())
+	if !handler.graphExists(graphName) {
+		writeError(writer, http.StatusNotFound, fmt.Sprintf("graph %q not found", graphName))
 		return
 	}
 
@@ -2100,10 +2099,9 @@ func (handler *apiHandler) handleUpdateGraphCanvasDisabled(writer http.ResponseW
 		workspaceConfig.GUI.GraphCanvasEnabled[graphName] = true
 	}
 
-	// Canvas enablement is config-only state. Avoid syncing workspace GUI state to
-	// the index here to prevent transient index read/write contention right before
-	// the client refreshes /api/graphs.
-	if err := config.Write(handler.resolvedRoot().ConfigPath, workspaceConfig); err != nil {
+	// Canvas enablement is store-backed configuration state; the derived index
+	// only projects it, so a single store write is enough.
+	if err := workspace.SaveWorkspaceConfig(handler.resolvedRoot(), workspaceConfig); err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -2351,7 +2349,7 @@ func (handler *apiHandler) handleGUIStop(writer http.ResponseWriter, _ *http.Req
 }
 
 func readWorkspaceConfig(root workspace.Root) (config.Workspace, error) {
-	return workspace.ReadOrDefaultConfig(root.ConfigPath)
+	return workspace.WorkspaceConfig(root)
 }
 
 func graphNameFromGraphRequestPath(path string) (string, bool) {
@@ -2411,6 +2409,11 @@ func (handler *apiHandler) handleDownloadGraphArchive(writer http.ResponseWriter
 		return
 	}
 
+	if !handler.graphExists(graphName) {
+		writeError(writer, http.StatusNotFound, "graph not found")
+		return
+	}
+
 	archive, err := buildGraphArchive(handler.resolvedRoot(), graphName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -2432,6 +2435,42 @@ func (handler *apiHandler) handleDownloadGraphArchive(writer http.ResponseWriter
 	_, _ = writer.Write(archive)
 }
 
+// storedArchiveDocuments renders every canonical store document as Markdown,
+// keyed by its `.flow`-relative path. Markdown is export-only, so archives are
+// built from the store rather than from on-disk backups, which a store-only
+// workspace never writes.
+func storedArchiveDocuments(root workspace.Root) (map[string][]byte, error) {
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		return nil, err
+	}
+
+	rendered := make(map[string][]byte, len(documents))
+	for _, item := range documents {
+		data, err := markdown.SerializeDocument(item.Document)
+		if err != nil {
+			return nil, fmt.Errorf("render %s: %w", item.Path, err)
+		}
+		rendered[item.Path] = data
+	}
+
+	return rendered, nil
+}
+
+// writeZipEntry adds one archive entry with deflate compression.
+func writeZipEntry(zipWriter *zip.Writer, name string, data []byte) error {
+	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	entry, err := zipWriter.CreateHeader(header)
+	if err != nil {
+		return err
+	}
+	_, err = entry.Write(data)
+	return err
+}
+
+// buildGraphArchive zips one graph. Documents come from the canonical store
+// (rendered as Markdown); any on-disk files under the graph directory (image
+// assets) are added on top.
 func buildGraphArchive(root workspace.Root, graphPath string) ([]byte, error) {
 	cleanGraphPath := filepath.Clean(filepath.FromSlash(strings.TrimSpace(graphPath)))
 	if cleanGraphPath == "." || strings.HasPrefix(cleanGraphPath, "..") {
@@ -2441,63 +2480,45 @@ func buildGraphArchive(root workspace.Root, graphPath string) ([]byte, error) {
 	baseGraphsDir := filepath.Join(root.FlowPath, workspace.DataDirName, workspace.GraphsDirName)
 	targetGraphDir := filepath.Join(baseGraphsDir, cleanGraphPath)
 
-	info, err := os.Stat(targetGraphDir)
+	documents, err := storedArchiveDocuments(root)
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, os.ErrNotExist
-	}
+
+	graphsPrefix := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.GraphsDirName))
+	documentPrefix := graphsPrefix + "/" + filepath.ToSlash(cleanGraphPath)
 
 	var buffer bytes.Buffer
 	zipWriter := zip.NewWriter(&buffer)
+	written := map[string]struct{}{}
 
-	err = filepath.WalkDir(targetGraphDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	for _, relativePath := range sortedArchivePaths(documents) {
+		if relativePath != documentPrefix && !strings.HasPrefix(relativePath, documentPrefix+"/") {
+			continue
 		}
-		if entry.IsDir() {
-			return nil
+		archivePath := strings.TrimPrefix(relativePath, graphsPrefix+"/")
+		if err := writeZipEntry(zipWriter, archivePath, documents[relativePath]); err != nil {
+			_ = zipWriter.Close()
+			return nil, fmt.Errorf("build graph archive: %w", err)
 		}
+		written[archivePath] = struct{}{}
+	}
 
-		relativePath, relErr := filepath.Rel(baseGraphsDir, path)
-		if relErr != nil {
-			return relErr
-		}
-		zipPath := filepath.ToSlash(relativePath)
-
-		fileInfo, infoErr := entry.Info()
-		if infoErr != nil {
-			return infoErr
-		}
-
-		header, headerErr := zip.FileInfoHeader(fileInfo)
-		if headerErr != nil {
-			return headerErr
-		}
-		header.Name = zipPath
-		header.Method = zip.Deflate
-
-		archiveEntry, createErr := zipWriter.CreateHeader(header)
-		if createErr != nil {
-			return createErr
-		}
-
-		source, openErr := os.Open(path)
-		if openErr != nil {
-			return openErr
-		}
-		_, copyErr := io.Copy(archiveEntry, source)
-		source.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-
-		return nil
-	})
-	if err != nil {
+	// Inlined assets come from the store, so a purged graph still archives its
+	// images; on-disk files are added afterwards only to cover untracked ones.
+	if err := addStoredAttachments(zipWriter, root, documentPrefix, graphsPrefix, "", written); err != nil {
 		_ = zipWriter.Close()
 		return nil, fmt.Errorf("build graph archive: %w", err)
+	}
+
+	if err := addDiskEntries(zipWriter, targetGraphDir, baseGraphsDir, written); err != nil {
+		_ = zipWriter.Close()
+		return nil, fmt.Errorf("build graph archive: %w", err)
+	}
+
+	if len(written) == 0 {
+		_ = zipWriter.Close()
+		return nil, os.ErrNotExist
 	}
 
 	if err := zipWriter.Close(); err != nil {
@@ -2505,6 +2526,107 @@ func buildGraphArchive(root workspace.Root, graphPath string) ([]byte, error) {
 	}
 
 	return buffer.Bytes(), nil
+}
+
+// addDiskEntries copies on-disk files under dir into the archive, keyed relative
+// to baseDir, skipping paths already written from the store. A missing directory
+// is not an error: a store-only workspace has no Markdown backup tree.
+func addDiskEntries(zipWriter *zip.Writer, dir string, baseDir string, written map[string]struct{}) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+
+		// Markdown on disk is a backup/export artifact, never a content source:
+		// documents are rendered from the canonical store above, so reading a
+		// `.md` file here would put the file tree back on the normal path.
+		if strings.EqualFold(filepath.Ext(path), ".md") {
+			return nil
+		}
+
+		relativePath, relErr := filepath.Rel(baseDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		zipPath := filepath.ToSlash(relativePath)
+		if _, exists := written[zipPath]; exists {
+			return nil
+		}
+
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if err := writeZipEntry(zipWriter, zipPath, data); err != nil {
+			return err
+		}
+		written[zipPath] = struct{}{}
+		return nil
+	})
+}
+
+// addStoredAttachments writes every inlined attachment into the archive, with
+// bytes read from the store rather than the filesystem. filterPrefix limits the
+// selection to `.flow`-relative paths under that prefix (empty selects all),
+// trimPrefix is removed from the archive key, and prepend is added to it, so the
+// key matches how documents are keyed in the same archive. Paths already written
+// are skipped.
+func addStoredAttachments(zipWriter *zip.Writer, root workspace.Root, filterPrefix string, trimPrefix string, prepend string, written map[string]struct{}) error {
+	attachments, err := workspace.StoredAttachments(root)
+	if err != nil {
+		return err
+	}
+
+	for _, attachment := range attachments {
+		relativePath := filepath.ToSlash(attachment.Path)
+		if filterPrefix != "" && relativePath != filterPrefix && !strings.HasPrefix(relativePath, filterPrefix+"/") {
+			continue
+		}
+
+		archivePath := relativePath
+		if trimPrefix != "" {
+			archivePath = strings.TrimPrefix(archivePath, strings.TrimSuffix(trimPrefix, "/")+"/")
+		}
+		if prepend != "" {
+			archivePath = filepath.ToSlash(filepath.Join(prepend, archivePath))
+		}
+		if archivePath == "" {
+			continue
+		}
+		if _, exists := written[archivePath]; exists {
+			continue
+		}
+		if err := writeZipEntry(zipWriter, archivePath, attachment.Content); err != nil {
+			return err
+		}
+		written[archivePath] = struct{}{}
+	}
+
+	return nil
+}
+
+// sortedArchivePaths returns the document paths in deterministic order.
+func sortedArchivePaths(documents map[string][]byte) []string {
+	paths := make([]string, 0, len(documents))
+	for path := range documents {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 func (handler *apiHandler) handleDownloadWorkspaceArchive(writer http.ResponseWriter, _ *http.Request) {
@@ -2525,6 +2647,9 @@ func (handler *apiHandler) handleDownloadWorkspaceArchive(writer http.ResponseWr
 	_, _ = writer.Write(archive)
 }
 
+// buildWorkspaceArchive zips the whole workspace. Documents are rendered from
+// the canonical store (Markdown is export-only); every other on-disk file
+// (config, assets) is added on top so nothing is lost.
 func buildWorkspaceArchive(root workspace.Root) ([]byte, error) {
 	workspaceDir := root.FlowPath
 	info, err := os.Stat(workspaceDir)
@@ -2535,53 +2660,33 @@ func buildWorkspaceArchive(root workspace.Root) ([]byte, error) {
 		return nil, fmt.Errorf("workspace path is not a directory")
 	}
 
+	documents, err := storedArchiveDocuments(root)
+	if err != nil {
+		return nil, err
+	}
+
 	var buffer bytes.Buffer
 	zipWriter := zip.NewWriter(&buffer)
+	written := map[string]struct{}{}
 
-	err = filepath.WalkDir(workspaceDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	for _, relativePath := range sortedArchivePaths(documents) {
+		archivePath := filepath.ToSlash(filepath.Join(workspace.DirName, relativePath))
+		if err := writeZipEntry(zipWriter, archivePath, documents[relativePath]); err != nil {
+			_ = zipWriter.Close()
+			return nil, fmt.Errorf("build workspace archive: %w", err)
 		}
-		if entry.IsDir() {
-			return nil
-		}
+		written[archivePath] = struct{}{}
+	}
 
-		relativePath, relErr := filepath.Rel(workspaceDir, path)
-		if relErr != nil {
-			return relErr
-		}
-		zipPath := filepath.ToSlash(filepath.Join(workspace.DirName, relativePath))
+	// Inlined assets come from the store under `.flow/data/…`, so an archive of
+	// a fully purged workspace still carries every referenced image; on-disk
+	// files are added afterwards only to cover untracked ones.
+	if err := addStoredAttachments(zipWriter, root, "", "", workspace.DirName, written); err != nil {
+		_ = zipWriter.Close()
+		return nil, fmt.Errorf("build workspace archive: %w", err)
+	}
 
-		fileInfo, infoErr := entry.Info()
-		if infoErr != nil {
-			return infoErr
-		}
-
-		header, headerErr := zip.FileInfoHeader(fileInfo)
-		if headerErr != nil {
-			return headerErr
-		}
-		header.Name = zipPath
-		header.Method = zip.Deflate
-
-		archiveEntry, createErr := zipWriter.CreateHeader(header)
-		if createErr != nil {
-			return createErr
-		}
-
-		source, openErr := os.Open(path)
-		if openErr != nil {
-			return openErr
-		}
-		_, copyErr := io.Copy(archiveEntry, source)
-		source.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-
-		return nil
-	})
-	if err != nil {
+	if err := addDiskEntries(zipWriter, workspaceDir, filepath.Dir(workspaceDir), written); err != nil {
 		_ = zipWriter.Close()
 		return nil, fmt.Errorf("build workspace archive: %w", err)
 	}
@@ -2635,30 +2740,10 @@ func isImageExtension(extension string) bool {
 	}
 }
 
-func makeUniqueFileName(root workspace.Root, graphPath string, candidate string) string {
-	base := strings.TrimSuffix(candidate, filepath.Ext(candidate))
-	ext := strings.ToLower(filepath.Ext(candidate))
-	if base == "" {
-		base = "file"
-	}
-	if ext == "" {
-		ext = ".bin"
-	}
-
-	for index := 0; ; index++ {
-		name := base + ext
-		if index > 0 {
-			name = fmt.Sprintf("%s-%d%s", base, index+1, ext)
-		}
-
-		relativePath := filepath.Join(workspace.DataDirName, workspace.GraphsDirName, filepath.FromSlash(graphPath), name)
-		absolutePath := filepath.Join(root.FlowPath, relativePath)
-		if _, err := os.Stat(absolutePath); errors.Is(err, os.ErrNotExist) {
-			return name
-		}
-	}
-}
-
+// makeUniqueNoteSlug returns a note slug under graphPath that no existing
+// document claims. Document content lives in the store, so uniqueness is checked
+// against the store (via the same `graph/slug` id CreateDocument will use)
+// rather than stat'ing a markdown file that no longer exists.
 func makeUniqueNoteSlug(root workspace.Root, graphPath string, candidate string) string {
 	base := strings.TrimSpace(candidate)
 	if base == "" {
@@ -2671,12 +2756,8 @@ func makeUniqueNoteSlug(root workspace.Root, graphPath string, candidate string)
 			slug = fmt.Sprintf("%s-%d", base, index+1)
 		}
 
-		relativePath, err := markdown.RelativeGraphDocumentPath(graphPath, slug+".md")
-		if err != nil {
-			return "file-note"
-		}
-		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(relativePath))
-		if _, err := os.Stat(absolutePath); errors.Is(err, os.ErrNotExist) {
+		documentID := filepath.ToSlash(filepath.Join(graphPath, slug))
+		if !workspace.DocumentIDExists(root, documentID) {
 			return slug
 		}
 	}
@@ -2737,30 +2818,9 @@ func DeleteGraphDirectoryColors(root workspace.Root, graphName string) error {
 	return nil
 }
 
-func syncWorkspaceGUIStateToIndex(root workspace.Root, workspaceConfig config.Workspace) error {
-	if strings.TrimSpace(root.IndexPath) == "" || strings.TrimSpace(root.FlowPath) == "" {
-		return nil
-	}
-
-	if err := index.WriteWorkspaceGUISettingsWorkspace(root.IndexPath, root.FlowPath, index.WorkspaceGUISettings{
-		Appearance:      workspaceConfig.GUI.Appearance,
-		PanelLeftRatio:  workspaceConfig.GUI.PanelWidths.LeftRatio,
-		PanelRightRatio: workspaceConfig.GUI.PanelWidths.RightRatio,
-	}); err != nil {
-		return err
-	}
-
-	return index.ReplaceWorkspaceGraphDirectoryColorsWorkspace(root.IndexPath, root.FlowPath, workspaceConfig.GUI.GraphDirectoryColors)
-}
-
 func (handler *apiHandler) persistWorkspaceConfigForRequest(writer http.ResponseWriter, workspaceConfig config.Workspace) bool {
-	if err := config.Write(handler.resolvedRoot().ConfigPath, workspaceConfig); err != nil {
+	if err := workspace.SaveWorkspaceConfig(handler.resolvedRoot(), workspaceConfig); err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
-		return false
-	}
-
-	if err := syncWorkspaceGUIStateToIndex(handler.resolvedRoot(), workspaceConfig); err != nil {
-		writeError(writer, http.StatusInternalServerError, err.Error())
 		return false
 	}
 
@@ -2768,11 +2828,7 @@ func (handler *apiHandler) persistWorkspaceConfigForRequest(writer http.Response
 }
 
 func PersistWorkspaceConfig(root workspace.Root, workspaceConfig config.Workspace) error {
-	if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
-		return err
-	}
-
-	return syncWorkspaceGUIStateToIndex(root, workspaceConfig)
+	return workspace.SaveWorkspaceConfig(root, workspaceConfig)
 }
 
 func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteGraphView, documents []markdown.WorkspaceDocument) (DocumentResponse, bool, error) {
@@ -2799,6 +2855,7 @@ func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteG
 		CreatedAt:        d.CreatedAt(),
 		UpdatedAt:        d.UpdatedAt(),
 		Body:             d.BodyContent(),
+		Blocks:           rawBlockJSON(item.BlocksJSON),
 		Links:            convertLinks(d.Links()),
 		Color:            d.Color(),
 		InlineReferences: inlineReferences,
@@ -3121,66 +3178,24 @@ func documentIDForResponse(document markdown.Document) string {
 
 func LoadHomeResponse(root workspace.Root) (HomeResponse, error) {
 	relativePath := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.HomeFileName))
-	data, err := os.ReadFile(root.HomePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return HomeResponse{ID: "home", Type: "home", Title: "Home", Description: "", Path: relativePath, Body: ""}, nil
-		}
-		return HomeResponse{}, fmt.Errorf("read home document: %w", err)
-	}
-
-	home, err := parseHomeResponse(data)
-	if err != nil {
-		return HomeResponse{}, fmt.Errorf("parse home document: %w", err)
-	}
-
-	home.Path = relativePath
 
 	documents, _, err := workspace.LoadDocumentsBestEffort(root.FlowPath)
 	if err != nil {
 		return HomeResponse{}, fmt.Errorf("load workspace documents: %w", err)
 	}
 
-	homeItem := markdown.WorkspaceDocument{
-		Path: relativePath,
-		Document: markdown.HomeDocument{
-			Metadata: markdown.CommonFields{
-				ID:          home.ID,
-				Type:        markdown.HomeType,
-				Title:       home.Title,
-				Description: home.Description,
-			},
-			Body: home.Body,
-		},
+	var homeItem *markdown.WorkspaceDocument
+	for index := range documents {
+		if documents[index].Path == relativePath {
+			homeItem = &documents[index]
+			break
+		}
+	}
+	if homeItem == nil {
+		return HomeResponse{ID: "home", Type: string(markdown.HomeType), Title: "Home", Description: "", Path: relativePath, Body: ""}, nil
 	}
 
-	inlineReferences, err := resolveInlineReferenceResponses(documents, homeItem)
-	if err != nil {
-		return HomeResponse{}, fmt.Errorf("resolve home inline references: %w", err)
-	}
-	home.InlineReferences = inlineReferences
-
-	return home, nil
-}
-
-func parseHomeResponse(data []byte) (HomeResponse, error) {
-	if !markdown.LooksLikeFlowDocument(data) {
-		body := markdown.NormalizeMarkdownText(string(data))
-		return HomeResponse{
-			ID:          "home",
-			Type:        string(markdown.HomeType),
-			Title:       markdown.DeriveHomeTitle(body),
-			Description: "",
-			Body:        body,
-		}, nil
-	}
-
-	document, err := markdown.ParseDocument([]byte(markdown.NormalizeMarkdownText(string(data))))
-	if err != nil {
-		return HomeResponse{}, err
-	}
-
-	homeDocument, ok := document.(markdown.HomeDocument)
+	homeDocument, ok := homeItem.Document.(markdown.HomeDocument)
 	if !ok {
 		return HomeResponse{}, fmt.Errorf("home.md must use type %q", markdown.HomeType)
 	}
@@ -3194,13 +3209,23 @@ func parseHomeResponse(data []byte) (HomeResponse, error) {
 		title = markdown.DeriveHomeTitle(homeDocument.Body)
 	}
 
-	return HomeResponse{
+	home := HomeResponse{
 		ID:          id,
 		Type:        string(markdown.HomeType),
 		Title:       title,
 		Description: homeDocument.Metadata.Description,
+		Path:        relativePath,
 		Body:        markdown.NormalizeMarkdownText(homeDocument.Body),
-	}, nil
+		Blocks:      rawBlockJSON(homeItem.BlocksJSON),
+	}
+
+	inlineReferences, err := resolveInlineReferenceResponses(documents, *homeItem)
+	if err != nil {
+		return HomeResponse{}, fmt.Errorf("resolve home inline references: %w", err)
+	}
+	home.InlineReferences = inlineReferences
+
+	return home, nil
 }
 
 func WriteHomeDocument(root workspace.Root, payload HomeUpdateRequest) error {
@@ -3219,29 +3244,18 @@ func WriteHomeDocument(root workspace.Root, payload HomeUpdateRequest) error {
 		body = markdown.NormalizeMarkdownText(*payload.Body)
 	}
 
-	data, err := markdown.SerializeDocument(markdown.HomeDocument{
-		Metadata: markdown.CommonFields{
-			ID:          "home",
-			Type:        markdown.HomeType,
-			Title:       title,
-			Description: description,
-		},
-		Body: body,
-	})
-	if err != nil {
-		return fmt.Errorf("serialize home document: %w", err)
+	blocks := ""
+	if len(payload.Blocks) > 0 {
+		blocks = string(payload.Blocks)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(root.HomePath), 0o755); err != nil {
-		return fmt.Errorf("create home directory: %w", err)
-	}
-
-	if err := os.WriteFile(root.HomePath, data, 0o644); err != nil {
-		return fmt.Errorf("write home document: %w", err)
-	}
-
-	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
-		return fmt.Errorf("rebuild index: %w", err)
+	if _, err := workspace.SaveHomeDocument(root, workspace.HomeUpdateInput{
+		Title:       title,
+		Description: description,
+		Body:        body,
+		Blocks:      blocks,
+	}); err != nil {
+		return fmt.Errorf("save home document: %w", err)
 	}
 
 	return nil

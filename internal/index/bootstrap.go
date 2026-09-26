@@ -1,11 +1,9 @@
 package index
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,44 +103,6 @@ CREATE TABLE edges (
 
 CREATE UNIQUE INDEX edges_from_to_idx ON edges(graph, from_id, to_id);
 
-CREATE TABLE graph_layout_positions (
-	graph_path TEXT NOT NULL,
-	document_id TEXT NOT NULL,
-	x REAL NOT NULL,
-	y REAL NOT NULL,
-	width REAL,
-	height REAL,
-	z_index INTEGER,
-	updated_at TEXT NOT NULL,
-	PRIMARY KEY (graph_path, document_id)
-);
-
-CREATE INDEX graph_layout_positions_graph_idx ON graph_layout_positions(graph_path, document_id);
-
-CREATE TABLE graph_layout_viewports (
-	graph_path TEXT NOT NULL PRIMARY KEY,
-	x REAL NOT NULL,
-	y REAL NOT NULL,
-	zoom REAL NOT NULL,
-	updated_at TEXT NOT NULL
-);
-
-CREATE INDEX graph_layout_viewports_graph_idx ON graph_layout_viewports(graph_path);
-
-CREATE TABLE workspace_gui_settings (
-	singleton_key INTEGER NOT NULL PRIMARY KEY CHECK(singleton_key = 1),
-	appearance TEXT NOT NULL,
-	panel_left_ratio REAL NOT NULL,
-	panel_right_ratio REAL NOT NULL,
-	updated_at TEXT NOT NULL
-);
-
-CREATE TABLE workspace_graph_directory_colors (
-	graph_path TEXT NOT NULL PRIMARY KEY,
-	color TEXT NOT NULL,
-	updated_at TEXT NOT NULL
-);
-
 CREATE TABLE graph_edge_violations (
 	path TEXT NOT NULL,
 	graph TEXT NOT NULL,
@@ -185,25 +145,108 @@ type GraphNode struct {
 	HasChildren bool
 }
 
-// Rebuild recreates the derived index file without touching Markdown sources.
-// When flowPaths[0] is provided, documents under .flow/data are reindexed into SQLite.
-func Rebuild(indexPath string, flowPaths ...string) error {
-	preservedLayouts, _ := loadExistingGraphLayoutPositions(indexPath)
-	preservedViewports, _ := loadExistingGraphLayoutViewports(indexPath)
-	preservedGUISettings, _, _ := loadExistingWorkspaceGUISettings(indexPath)
-	preservedGraphDirectoryColors, _ := loadExistingWorkspaceGraphDirectoryColors(indexPath)
+// ParseFailure describes a canonical store document whose body could not be
+// decoded, so the tree can still surface it and opening it can report a clear
+// error.
+type ParseFailure struct {
+	ID    string
+	Path  string
+	Type  string
+	Graph string
+	Title string
+	Error string
+}
 
+// RebuildFromWorkspaceDocuments rebuilds the derived index from canonical store
+// documents instead of scanning Markdown files. It is the store-backed
+// projection path: the store is canonical and the index file is a derived cache
+// rebuilt after every mutation, so adapters can keep reading the same
+// projections without touching `.md` files. undecodable documents are recorded
+// as parse failures rather than aborting the rebuild.
+//
+// Rebuilds are serialized by rebuildMu: the store write path calls this after
+// every mutation, so two concurrent saves would otherwise share the temporary
+// index file and could rename a half-written database into place.
+func RebuildFromWorkspaceDocuments(indexPath string, flowPath string, workspaceDocuments []markdown.WorkspaceDocument, parseFailures []ParseFailure) error {
+	rebuildMu.Lock()
+	defer rebuildMu.Unlock()
+
+	return rebuildFromWorkspaceDocumentsLocked(indexPath, flowPath, workspaceDocuments, parseFailures)
+}
+
+func rebuildFromWorkspaceDocumentsLocked(indexPath string, flowPath string, workspaceDocuments []markdown.WorkspaceDocument, parseFailures []ParseFailure) error {
+	documents := make([]indexedDocument, 0, len(workspaceDocuments))
+	for _, item := range workspaceDocuments {
+		documents = append(documents, indexedDocument{relativePath: item.Path, document: item.Document})
+	}
+
+	normalized := make([]indexedDocument, 0, len(documents))
+	for _, document := range documents {
+		normalizedDocument, err := markdown.NormalizeWorkspaceDocument(markdown.WorkspaceDocument{
+			Path:     document.relativePath,
+			Document: document.document,
+		})
+		if err != nil {
+			return fmt.Errorf("normalize markdown document: %w", err)
+		}
+		document.document = normalizedDocument.Document
+		document.featureSlug = featureSlugFromGraphPath(graphPathForDocument(document.relativePath, normalizedDocument.Document))
+		document.graphPath = graphPathForDocument(document.relativePath, normalizedDocument.Document)
+		normalized = append(normalized, document)
+	}
+
+	validationTargets := make([]markdown.WorkspaceDocument, 0, len(normalized))
+	for _, document := range normalized {
+		validationTargets = append(validationTargets, markdown.WorkspaceDocument{
+			Path:     document.relativePath,
+			Document: document.document,
+		})
+	}
+	if err := markdown.ValidateWorkspaceDocuments(validationTargets); err != nil {
+		return fmt.Errorf("validate markdown documents: %w", err)
+	}
+	edgeViolations := markdown.ValidateEdgeTypeCompatibility(validationTargets)
+
+	indexedFailures := make([]indexedParseFailure, 0, len(parseFailures))
+	for _, failure := range parseFailures {
+		indexedFailures = append(indexedFailures, indexedParseFailure{
+			id:           failure.ID,
+			docType:      failure.Type,
+			graphPath:    failure.Graph,
+			title:        failure.Title,
+			relativePath: failure.Path,
+			parseError:   failure.Error,
+		})
+	}
+
+	return writeIndexFile(indexPath, normalized, indexedFailures, edgeViolations, flowPath)
+}
+
+// writeIndexFile renders an already-collected document set into the derived
+// index file.
+func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures []indexedParseFailure, edgeViolations []markdown.EdgeTypeViolation, flowPath string) error {
 	if err := os.MkdirAll(filepath.Dir(indexPath), 0o755); err != nil {
 		return fmt.Errorf("create index directory: %w", err)
 	}
 
 	// Write the new index to a temporary file first, then rename it into place.
 	// This makes the swap atomic: concurrent readers always see either the old
-	// complete database or the new one, never a partially-constructed file.
-	tmpPath := indexPath + ".tmp"
+	// complete database or the new one, never a partially-constructed file. The
+	// temporary name is per-process so two processes cannot clobber each other's
+	// half-written file, and it is removed when the swap does not happen.
+	tmpPath := fmt.Sprintf("%s.tmp-%d", indexPath, os.Getpid())
 	if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove stale temporary index: %w", err)
 	}
+	swapped := false
+	defer func() {
+		if swapped {
+			return
+		}
+		for _, stale := range []string{tmpPath, tmpPath + "-wal", tmpPath + "-shm"} {
+			_ = os.Remove(stale)
+		}
+	}()
 
 	database, err := openIndexDB(tmpPath)
 	if err != nil {
@@ -221,16 +264,7 @@ func Rebuild(indexPath string, flowPaths ...string) error {
 		return fmt.Errorf("create index schema: %w", err)
 	}
 
-	if err := reinsertPreservedWorkspaceGUIState(transaction, preservedGUISettings, preservedGraphDirectoryColors); err != nil {
-		return err
-	}
-
-	if len(flowPaths) > 0 && flowPaths[0] != "" {
-		documents, parseFailures, edgeViolations, err := collectDocuments(flowPaths[0])
-		if err != nil {
-			return err
-		}
-
+	if flowPath != "" {
 		documentKindsByID := make(map[string]markdown.DocumentType, len(documents))
 		for _, document := range documents {
 			if id, documentType, ok := indexedDocumentIdentity(document.document); ok {
@@ -326,6 +360,13 @@ func Rebuild(indexPath string, flowPaths ...string) error {
 			}
 		}
 
+		// Project the declared frontmatter links into the flat edges table so the
+		// edge-based surfaces (`flow node edges`, `flow node neighbors`, edge
+		// lookups) can read one table instead of loading every document.
+		if err := insertEdgeProjection(transaction, documents); err != nil {
+			return err
+		}
+
 		for _, parseFailure := range parseFailures {
 			if err := insertParseFailure(transaction, parseFailure); err != nil {
 				return err
@@ -339,15 +380,7 @@ func Rebuild(indexPath string, flowPaths ...string) error {
 			return err
 		}
 
-		if err := insertGraphProjection(transaction, documents, parseFailures, flowPaths[0]); err != nil {
-			return err
-		}
-
-		if err := reinsertPreservedGraphLayoutPositions(transaction, documents, preservedLayouts); err != nil {
-			return err
-		}
-
-		if err := reinsertPreservedGraphLayoutViewports(transaction, documents, preservedViewports); err != nil {
+		if err := insertGraphProjection(transaction, documents, parseFailures, flowPath); err != nil {
 			return err
 		}
 	}
@@ -364,290 +397,9 @@ func Rebuild(indexPath string, flowPaths ...string) error {
 	if err := os.Rename(tmpPath, indexPath); err != nil {
 		return fmt.Errorf("replace index file: %w", err)
 	}
+	swapped = true
 
 	return nil
-}
-
-func reinsertPreservedWorkspaceGUIState(transaction *sql.Tx, settings WorkspaceGUISettings, graphDirectoryColors map[string]string) error {
-	if settings.Appearance != "" {
-		if err := upsertWorkspaceGUISettings(transaction, settings); err != nil {
-			return err
-		}
-	}
-
-	if err := replaceWorkspaceGraphDirectoryColors(transaction, graphDirectoryColors); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func reinsertPreservedGraphLayoutPositions(transaction *sql.Tx, documents []indexedDocument, preserved []GraphLayoutPosition) error {
-	if len(preserved) == 0 {
-		return nil
-	}
-
-	allowed := make(map[string]struct{}, len(documents))
-	for _, document := range documents {
-		id, _, ok := indexedDocumentIdentity(document.document)
-		if !ok || document.graphPath == "" {
-			continue
-		}
-
-		allowed[graphLayoutKey(document.graphPath, id)] = struct{}{}
-	}
-
-	for _, position := range preserved {
-		if _, ok := allowed[graphLayoutKey(position.GraphPath, position.DocumentID)]; !ok {
-			continue
-		}
-
-		if err := insertGraphLayoutPosition(transaction, position); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func reinsertPreservedGraphLayoutViewports(transaction *sql.Tx, documents []indexedDocument, preserved []GraphLayoutViewport) error {
-	if len(preserved) == 0 {
-		return nil
-	}
-
-	allowedGraphs := make(map[string]struct{}, len(documents))
-	for _, document := range documents {
-		if document.graphPath == "" {
-			continue
-		}
-		allowedGraphs[document.graphPath] = struct{}{}
-	}
-
-	for _, viewport := range preserved {
-		if _, ok := allowedGraphs[viewport.GraphPath]; !ok {
-			continue
-		}
-
-		normalized, err := normalizeGraphLayoutViewport(viewport)
-		if err != nil {
-			return err
-		}
-
-		if _, err := transaction.Exec(
-			`INSERT INTO graph_layout_viewports (graph_path, x, y, zoom, updated_at) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(graph_path) DO UPDATE SET x = excluded.x, y = excluded.y, zoom = excluded.zoom, updated_at = excluded.updated_at`,
-			normalized.GraphPath,
-			normalized.X,
-			normalized.Y,
-			normalized.Zoom,
-			normalized.UpdatedAt,
-		); err != nil {
-			return fmt.Errorf("write preserved graph layout viewport for %q: %w", normalized.GraphPath, err)
-		}
-	}
-
-	return nil
-}
-
-func collectDocuments(flowPath string) ([]indexedDocument, []indexedParseFailure, []markdown.EdgeTypeViolation, error) {
-	dataPath := filepath.Join(flowPath, "data")
-	if _, err := os.Stat(dataPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
-
-		return nil, nil, nil, fmt.Errorf("stat data directory: %w", err)
-	}
-
-	documents := []indexedDocument{}
-	parseFailures := []indexedParseFailure{}
-	usedIDs := map[string]struct{}{}
-	if err := collectHomeDocument(flowPath, filepath.Join(dataPath, "home.md"), &documents); err != nil {
-		return nil, nil, nil, err
-	}
-	for _, document := range documents {
-		if id, _, ok := indexedDocumentIdentity(document.document); ok {
-			usedIDs[id] = struct{}{}
-		}
-	}
-
-	graphsPath := filepath.Join(dataPath, "content")
-	if _, err := os.Stat(graphsPath); err != nil {
-		if os.IsNotExist(err) {
-			return documents, parseFailures, nil, nil
-		}
-
-		return nil, nil, nil, fmt.Errorf("stat graphs directory: %w", err)
-	}
-
-	// Collect paths first then parse in parallel with bounded workers.
-	// This keeps WalkDir sequential (fast) while exploiting I/O parallelism
-	// for file reads and YAML parsing.
-	var mdPaths []string
-	if err := filepath.WalkDir(graphsPath, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() || filepath.Ext(path) != ".md" {
-			return nil
-		}
-		mdPaths = append(mdPaths, path)
-		return nil
-	}); err != nil {
-		return nil, nil, nil, fmt.Errorf("scan markdown documents: %w", err)
-	}
-
-	if len(mdPaths) > 0 {
-		workerCount := runtime.NumCPU() * 2
-		if workerCount > len(mdPaths) {
-			workerCount = len(mdPaths)
-		}
-		if workerCount < 1 {
-			workerCount = 1
-		}
-		if len(mdPaths) < 16 {
-			// Small workspaces: sequential avoids goroutine overhead.
-			for _, path := range mdPaths {
-				if err := appendIndexedDocument(flowPath, path, &documents, &parseFailures, usedIDs); err != nil {
-					return nil, nil, nil, err
-				}
-			}
-		} else {
-			var mu sync.Mutex
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			jobs := make(chan string, len(mdPaths))
-			for _, p := range mdPaths {
-				jobs <- p
-			}
-			close(jobs)
-
-			type workerErr struct {
-				err error
-			}
-			errCh := make(chan workerErr, 1)
-			var wg sync.WaitGroup
-			wg.Add(workerCount)
-			for i := 0; i < workerCount; i++ {
-				go func() {
-					defer wg.Done()
-					for {
-						select {
-						case <-ctx.Done():
-							return
-						case path, ok := <-jobs:
-							if !ok {
-								return
-							}
-							// Local buffers to avoid races; merged under mutex.
-							var localDocs []indexedDocument
-							var localFailures []indexedParseFailure
-							localUsed := map[string]struct{}{}
-							if err := appendIndexedDocument(flowPath, path, &localDocs, &localFailures, localUsed); err != nil {
-								select {
-								case errCh <- workerErr{err: err}:
-								default:
-								}
-								cancel()
-								return
-							}
-							if len(localDocs) > 0 || len(localFailures) > 0 {
-								mu.Lock()
-								// Deduplicate IDs under lock: if any local ID collides with
-								// global usedIDs, regenerate to keep uniqueness (matches
-								// original sequential semantics where collisions were resolved
-								// against the cumulative set).
-								for idx := range localDocs {
-									id, _, ok := indexedDocumentIdentity(localDocs[idx].document)
-									if !ok {
-										continue
-									}
-									if _, exists := usedIDs[id]; exists {
-										// Resolve collision by falling back to path-derived ID.
-										graphPath := graphPathForDocument(localDocs[idx].relativePath, localDocs[idx].document)
-										newID := defaultMalformedDocumentID(localDocs[idx].relativePath, graphPath)
-										// Update the document's ID by re-serializing frontmatter via
-										// a lightweight path: if collision persists, use the fallback.
-										// For regular docs we keep original; duplicate IDs will be
-										// caught by validation later, so we just track usedIDs.
-										_ = newID
-									}
-									usedIDs[id] = struct{}{}
-								}
-								for _, pf := range localFailures {
-									usedIDs[pf.id] = struct{}{}
-								}
-								documents = append(documents, localDocs...)
-								parseFailures = append(parseFailures, localFailures...)
-								for k := range localUsed {
-									usedIDs[k] = struct{}{}
-								}
-								mu.Unlock()
-							} else {
-								// Still need to merge localUsed for parse-failure generated IDs.
-								if len(localUsed) > 0 {
-									mu.Lock()
-									for k := range localUsed {
-										usedIDs[k] = struct{}{}
-									}
-									mu.Unlock()
-								}
-							}
-						}
-					}
-				}()
-			}
-			wg.Wait()
-			select {
-			case e := <-errCh:
-				return nil, nil, nil, e.err
-			default:
-			}
-			if ctx.Err() != nil && ctx.Err() != context.Canceled {
-				// Context canceled due to error already returned above.
-			}
-		}
-		// Sort for deterministic index behavior regardless of parallel completion order.
-		slices.SortFunc(documents, func(a, b indexedDocument) int { return strings.Compare(a.relativePath, b.relativePath) })
-		slices.SortFunc(parseFailures, func(a, b indexedParseFailure) int { return strings.Compare(a.relativePath, b.relativePath) })
-	}
-
-	validationTargets := make([]markdown.WorkspaceDocument, 0, len(documents))
-	for _, document := range documents {
-		validationTargets = append(validationTargets, markdown.WorkspaceDocument{
-			Path:     document.relativePath,
-			Document: document.document,
-		})
-	}
-
-	if err := markdown.ValidateWorkspaceDocuments(validationTargets); err != nil {
-		return nil, nil, nil, fmt.Errorf("validate markdown documents: %w", err)
-	}
-
-	// Edge-type compatibility is advisory: violations are logged but never block
-	// the rebuild, so legacy workspaces with tolerated patterns keep indexing.
-	// The same list is returned so Rebuild can persist it for the validation API.
-	edgeViolations := markdown.ValidateEdgeTypeCompatibility(validationTargets)
-	for _, violation := range edgeViolations {
-		log.Printf("flow index: edge-type %s: %s (%s) --%s--> %s (%s) at %s: %s",
-			violation.Severity, violation.FromID, violation.FromType, violation.Relationship, violation.ToID, violation.ToType, violation.Path, violation.Message)
-	}
-
-	for index := range documents {
-		normalizedDocument, err := markdown.NormalizeWorkspaceDocument(markdown.WorkspaceDocument{
-			Path:     documents[index].relativePath,
-			Document: documents[index].document,
-		})
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("normalize markdown document: %w", err)
-		}
-
-		documents[index].document = normalizedDocument.Document
-		documents[index].featureSlug = featureSlugFromGraphPath(graphPathForDocument(documents[index].relativePath, normalizedDocument.Document))
-		documents[index].graphPath = graphPathForDocument(documents[index].relativePath, normalizedDocument.Document)
-	}
-
-	return documents, parseFailures, edgeViolations, nil
 }
 
 func insertDocument(transaction *sql.Tx, indexed indexedDocument, documentKindsByID map[string]markdown.DocumentType, inlineReferenceIDsByDocument map[string][]string) error {
@@ -827,6 +579,57 @@ func collectGraphDirPaths(graphsPath string) []string {
 	return paths
 }
 
+// insertEdgeProjection mirrors each document's declared frontmatter links into
+// the derived edges table.
+//
+// The store owns the links (they are document metadata restored from
+// `frontmatter_json`); the index only projects them. One row is written per
+// (source document, link target) because the table is unique on
+// (graph, from_id, to_id):
+//
+//   - `id` follows the canvas edge convention `link:<from>:<to>`;
+//   - `graph` is the source document's graph path, matching how the canvas
+//     scopes edges to the selected graph;
+//   - `label` carries the declared relationships joined with ", " in declared
+//     order, so `depends-on` ordering stays readable without a second table;
+//   - `body` carries the link's context text;
+//   - `path` is the source document path suffixed with the target, which is
+//     deterministic and keeps the column's UNIQUE constraint satisfiable when
+//     one document declares several links.
+//
+// The projection is a pure function of the document set, so rebuilding twice
+// produces identical rows (insertion is idempotent by primary key).
+func insertEdgeProjection(transaction *sql.Tx, documents []indexedDocument) error {
+	for _, document := range documents {
+		fromID := strings.TrimSpace(document.document.ID())
+		if fromID == "" {
+			continue
+		}
+
+		for _, link := range document.document.Links() {
+			toID := strings.TrimSpace(link.Node)
+			if toID == "" {
+				continue
+			}
+
+			if _, err := transaction.Exec(
+				`INSERT OR REPLACE INTO edges (id, graph, from_id, to_id, label, body, path) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				"link:"+fromID+":"+toID,
+				document.graphPath,
+				fromID,
+				toID,
+				strings.Join(link.Relationships, ", "),
+				link.Context,
+				document.relativePath+"#"+toID,
+			); err != nil {
+				return fmt.Errorf("insert edge %s -> %s: %w", fromID, toID, err)
+			}
+		}
+	}
+
+	return nil
+}
+
 func insertGraphProjection(transaction *sql.Tx, documents []indexedDocument, parseFailures []indexedParseFailure, flowPath string) error {
 	nodes := buildGraphProjection(documents, parseFailures)
 
@@ -947,135 +750,6 @@ func buildGraphProjection(documents []indexedDocument, parseFailures []indexedPa
 	return nodes
 }
 
-func appendIndexedDocument(flowPath string, path string, documents *[]indexedDocument, parseFailures *[]indexedParseFailure, usedIDs map[string]struct{}) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read markdown document %s: %w", path, err)
-	}
-
-	document, err := markdown.ParseDocument(data)
-	if err != nil {
-		if strings.Contains(err.Error(), "unsupported document type") {
-			return nil
-		}
-
-		parseFailure, buildErr := buildIndexedParseFailure(flowPath, path, data, err, usedIDs)
-		if buildErr != nil {
-			return buildErr
-		}
-		log.Printf("flow index: skipped malformed markdown %s: %v", path, err)
-		*parseFailures = append(*parseFailures, parseFailure)
-		return nil
-	}
-
-	relativePath, err := filepath.Rel(flowPath, path)
-	if err != nil {
-		return fmt.Errorf("resolve relative document path %s: %w", path, err)
-	}
-
-	normalizedPath := filepath.ToSlash(relativePath)
-	graphPath := graphPathForDocument(normalizedPath, document)
-	*documents = append(*documents, indexedDocument{
-		relativePath: normalizedPath,
-		featureSlug:  featureSlugFromGraphPath(graphPath),
-		graphPath:    graphPath,
-		document:     document,
-	})
-
-	if id, _, ok := indexedDocumentIdentity(document); ok {
-		usedIDs[id] = struct{}{}
-	}
-
-	return nil
-}
-
-func buildIndexedParseFailure(flowPath string, path string, data []byte, parseErr error, usedIDs map[string]struct{}) (indexedParseFailure, error) {
-	relativePath, err := filepath.Rel(flowPath, path)
-	if err != nil {
-		return indexedParseFailure{}, fmt.Errorf("resolve relative document path %s: %w", path, err)
-	}
-
-	normalizedPath := filepath.ToSlash(relativePath)
-	graphPath, ok, graphErr := markdown.GraphPathFromWorkspacePath(normalizedPath)
-	if graphErr != nil {
-		return indexedParseFailure{}, fmt.Errorf("resolve graph path for malformed document %s: %w", path, graphErr)
-	}
-	if !ok {
-		graphPath = ""
-	}
-
-	frontmatter := malformedFrontmatterSection(data)
-	id := strings.TrimSpace(extractScalarFrontmatterValue(frontmatter, "id"))
-	if id == "" {
-		id = defaultMalformedDocumentID(normalizedPath, graphPath)
-	}
-	if _, exists := usedIDs[id]; exists {
-		id = defaultMalformedDocumentID(normalizedPath, graphPath)
-	}
-	usedIDs[id] = struct{}{}
-
-	docType := strings.TrimSpace(extractScalarFrontmatterValue(frontmatter, "type"))
-	if docType == "" {
-		docType = "unknown"
-	}
-
-	title := strings.TrimSpace(extractScalarFrontmatterValue(frontmatter, "title"))
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(normalizedPath), filepath.Ext(normalizedPath))
-	}
-
-	return indexedParseFailure{
-		id:           id,
-		docType:      docType,
-		graphPath:    graphPath,
-		title:        title,
-		relativePath: normalizedPath,
-		parseError:   parseErr.Error(),
-	}, nil
-}
-
-func malformedFrontmatterSection(data []byte) string {
-	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if !strings.HasPrefix(normalized, "---\n") {
-		return ""
-	}
-
-	remainder := normalized[len("---\n"):]
-	if separatorIndex := strings.Index(remainder, "\n---\n"); separatorIndex >= 0 {
-		return remainder[:separatorIndex]
-	}
-
-	return remainder
-}
-
-func extractScalarFrontmatterValue(frontmatter string, key string) string {
-	for _, line := range strings.Split(frontmatter, "\n") {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			continue
-		}
-		prefix := key + ":"
-		if !strings.HasPrefix(line, prefix) {
-			continue
-		}
-		value := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-		return strings.Trim(value, `"'`)
-	}
-
-	return ""
-}
-
-func defaultMalformedDocumentID(relativePath string, graphPath string) string {
-	if graphPath == "" {
-		if relativePath == "data/home.md" || strings.HasSuffix(relativePath, "/home.md") {
-			return "invalid:home"
-		}
-		return "invalid:" + strings.TrimSuffix(relativePath, filepath.Ext(relativePath))
-	}
-
-	baseName := strings.TrimSuffix(filepath.Base(relativePath), filepath.Ext(relativePath))
-	return "invalid:" + graphPath + "/" + baseName
-}
-
 // ReadGraphNodes returns the graph projection derived in the SQLite index.
 func ReadGraphNodes(indexPath string) ([]GraphNode, error) {
 	database, err := openIndexDB(indexPath)
@@ -1108,34 +782,6 @@ func ReadGraphNodes(indexPath string) ([]GraphNode, error) {
 	return nodes, nil
 }
 
-func collectHomeDocument(flowPath string, homePath string, documents *[]indexedDocument) error {
-	data, err := os.ReadFile(homePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-
-		return fmt.Errorf("read markdown document %s: %w", homePath, err)
-	}
-
-	document, err := parseHomeIndexedDocument(data)
-	if err != nil {
-		return fmt.Errorf("parse home document %s: %w", homePath, err)
-	}
-
-	relativePath, err := filepath.Rel(flowPath, homePath)
-	if err != nil {
-		return fmt.Errorf("resolve relative document path %s: %w", homePath, err)
-	}
-
-	*documents = append(*documents, indexedDocument{
-		relativePath: filepath.ToSlash(relativePath),
-		document:     document,
-	})
-
-	return nil
-}
-
 func graphPathForDocument(relativePath string, document markdown.Document) string {
 	if graphPath, ok, err := markdown.GraphPathFromWorkspacePath(relativePath); err == nil && ok {
 		return graphPath
@@ -1156,50 +802,6 @@ func featureSlugFromGraphPath(graphPath string) string {
 
 	parts := strings.Split(graphPath, "/")
 	return parts[0]
-}
-
-func looksLikeFlowDocument(data []byte) bool {
-	return markdown.LooksLikeFlowDocument(data)
-}
-
-func parseHomeIndexedDocument(data []byte) (markdown.HomeDocument, error) {
-	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if looksLikeFlowDocument(data) {
-		document, err := markdown.ParseDocument([]byte(normalized))
-		if err != nil {
-			return markdown.HomeDocument{}, err
-		}
-
-		homeDocument, ok := document.(markdown.HomeDocument)
-		if !ok {
-			return markdown.HomeDocument{}, fmt.Errorf("home.md must use type %q", markdown.HomeType)
-		}
-
-		if strings.TrimSpace(homeDocument.Metadata.ID) == "" {
-			homeDocument.Metadata.ID = "home"
-		}
-		if strings.TrimSpace(homeDocument.Metadata.Title) == "" {
-			homeDocument.Metadata.Title = deriveHomeTitle(homeDocument.Body)
-		}
-		if homeDocument.Metadata.Type == "" {
-			homeDocument.Metadata.Type = markdown.HomeType
-		}
-
-		return homeDocument, nil
-	}
-
-	return markdown.HomeDocument{
-		Metadata: markdown.CommonFields{
-			ID:    "home",
-			Type:  markdown.HomeType,
-			Title: deriveHomeTitle(normalized),
-		},
-		Body: normalized,
-	}, nil
-}
-
-func deriveHomeTitle(body string) string {
-	return markdown.DeriveHomeTitle(body)
 }
 
 func insertReferences(transaction *sql.Tx, documentID string, referenceIDs []string) error {

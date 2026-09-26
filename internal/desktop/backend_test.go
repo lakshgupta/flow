@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/lex/flow/internal/httpapi"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 )
 
@@ -45,8 +48,12 @@ func TestBackendCreateDocumentRebuildsIndex(t *testing.T) {
 	if len(results) != 1 || results[0].ID != "note-2" {
 		t.Fatalf("search results = %#v, want note-2 match", results)
 	}
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "release", "desktop-plan.md")); err != nil {
-		t.Fatalf("Stat(created file) error = %v", err)
+	stored, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, "data", "content", "release", "desktop-plan.md"))
+	if err != nil {
+		t.Fatalf("stored created document error = %v", err)
+	}
+	if stored.ID() != "note-2" {
+		t.Fatalf("stored document id = %q, want note-2", stored.ID())
 	}
 }
 
@@ -114,8 +121,8 @@ func TestBackendForceDeleteDocumentReturnsStrippedReferences(t *testing.T) {
 		Body: "Parser body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
+		t.Fatalf("core.RebuildIndex() error = %v", err)
 	}
 
 	backend := NewBackend(root)
@@ -130,10 +137,8 @@ func TestBackendForceDeleteDocumentReturnsStrippedReferences(t *testing.T) {
 		t.Fatalf("DeleteDocument() strippedReferences = %v, want data/content/notes/architecture.md", strippedReferences)
 	}
 
-	// The deleted node is gone from disk.
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "execution", "parser.md")); !os.IsNotExist(err) {
-		t.Fatalf("Stat(parser.md) error = %v, want gone after force delete", err)
-	}
+	// The deleted node is gone from the store.
+	assertDesktopDocumentAbsent(t, root, "data/content/execution/parser.md")
 
 	// The referencer's body no longer contains the dangling reference.
 	referencer, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, "data", "content", "notes", "architecture.md"))
@@ -145,14 +150,62 @@ func TestBackendForceDeleteDocumentReturnsStrippedReferences(t *testing.T) {
 	}
 }
 
+// readDesktopBackendDocument reads a document from the canonical store by its
+// absolute data path. Desktop tests assert against the store because content
+// lives there, not in markdown files.
 func readDesktopBackendDocument(t *testing.T, path string) (markdown.Document, error) {
 	t.Helper()
 
-	data, err := os.ReadFile(path)
+	flowPath, relativePath, err := desktopFlowPathForDataPath(path)
 	if err != nil {
 		return nil, err
 	}
-	return markdown.ParseDocument(data)
+	documents, err := workspace.LoadDocuments(flowPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range documents {
+		if item.Path == relativePath {
+			return item.Document, nil
+		}
+	}
+	return nil, fmt.Errorf("document %s not found in store", relativePath)
+}
+
+// assertDesktopDocumentAbsent fails when a document is still stored at the
+// given absolute data path.
+func assertDesktopDocumentAbsent(t *testing.T, root workspace.Root, relativePath string) {
+	t.Helper()
+
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		t.Fatalf("LoadDocuments() error = %v", err)
+	}
+	for _, item := range documents {
+		if item.Path == relativePath {
+			t.Fatalf("document %s is still present in the store", relativePath)
+		}
+	}
+}
+
+// desktopFlowPathForDataPath splits an absolute path inside `.flow/data` into
+// the `.flow` directory and the path relative to it.
+func desktopFlowPathForDataPath(path string) (string, string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve document path: %w", err)
+	}
+	marker := string(os.PathSeparator) + workspace.DirName + string(os.PathSeparator)
+	index := strings.LastIndex(abs, marker)
+	if index < 0 {
+		return "", "", fmt.Errorf("document path is not inside %s: %s", workspace.DirName, path)
+	}
+	flowPath := abs[:index] + string(os.PathSeparator) + workspace.DirName
+	relativePath, err := filepath.Rel(flowPath, abs)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve relative document path: %w", err)
+	}
+	return flowPath, filepath.ToSlash(relativePath), nil
 }
 
 func TestBackendReadQueriesExposeWorkspaceState(t *testing.T) {
@@ -232,8 +285,8 @@ func TestBackendSetRootRedirectsWritesToNewWorkspace(t *testing.T) {
 	if before.Path != "data/content/release/before-switch.md" {
 		t.Fatalf("CreateDocument() path = %q, want data/content/release/before-switch.md", before.Path)
 	}
-	if _, err := os.Stat(filepath.Join(firstRoot.FlowPath, "data", "content", "release", "before-switch.md")); err != nil {
-		t.Fatalf("Stat(before-switch in first workspace) error = %v", err)
+	if _, err := readDesktopBackendDocument(t, filepath.Join(firstRoot.FlowPath, "data", "content", "release", "before-switch.md")); err != nil {
+		t.Fatalf("stored before-switch in first workspace error = %v", err)
 	}
 
 	// Switch workspaces; subsequent writes must follow the new root.
@@ -254,12 +307,10 @@ func TestBackendSetRootRedirectsWritesToNewWorkspace(t *testing.T) {
 	if after.Path != "data/content/release/after-switch.md" {
 		t.Fatalf("CreateDocument() path = %q, want data/content/release/after-switch.md", after.Path)
 	}
-	if _, err := os.Stat(filepath.Join(secondRoot.FlowPath, "data", "content", "release", "after-switch.md")); err != nil {
-		t.Fatalf("Stat(after-switch in second workspace) error = %v", err)
+	if _, err := readDesktopBackendDocument(t, filepath.Join(secondRoot.FlowPath, "data", "content", "release", "after-switch.md")); err != nil {
+		t.Fatalf("stored after-switch in second workspace error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(firstRoot.FlowPath, "data", "content", "release", "after-switch.md")); !os.IsNotExist(err) {
-		t.Fatalf("Stat(after-switch in first workspace) error = %v, want absent", err)
-	}
+	assertDesktopDocumentAbsent(t, firstRoot, "data/content/release/after-switch.md")
 
 	// The home write path must follow the switched root too.
 	homeBody := "Switched home body\n"
@@ -270,12 +321,12 @@ func TestBackendSetRootRedirectsWritesToNewWorkspace(t *testing.T) {
 	if home.ID != "home" {
 		t.Fatalf("UpdateHome() id = %q, want home", home.ID)
 	}
-	raw, err := os.ReadFile(secondRoot.HomePath)
+	storedHome, err := readDesktopBackendDocument(t, filepath.Join(secondRoot.FlowPath, "data", "home.md"))
 	if err != nil {
-		t.Fatalf("ReadFile(second home) error = %v", err)
+		t.Fatalf("stored second home error = %v", err)
 	}
-	if !strings.Contains(string(raw), "Switched home body") {
-		t.Fatalf("second home.md = %q, want switched body", string(raw))
+	if !strings.Contains(storedHome.BodyContent(), "Switched home body") {
+		t.Fatalf("second stored home = %q, want switched body", storedHome.BodyContent())
 	}
 
 	// Switching back to the first workspace must redirect the home write there
@@ -285,19 +336,19 @@ func TestBackendSetRootRedirectsWritesToNewWorkspace(t *testing.T) {
 	if _, err := backend.UpdateHome(httpapi.HomeUpdateRequest{Body: &backBody}); err != nil {
 		t.Fatalf("UpdateHome(switch back) error = %v", err)
 	}
-	firstRaw, err := os.ReadFile(firstRoot.HomePath)
+	firstHome, err := readDesktopBackendDocument(t, filepath.Join(firstRoot.FlowPath, "data", "home.md"))
 	if err != nil {
-		t.Fatalf("ReadFile(first home) error = %v", err)
+		t.Fatalf("stored first home error = %v", err)
 	}
-	if !strings.Contains(string(firstRaw), "Back home body") {
-		t.Fatalf("first home.md = %q, want switched-back body", string(firstRaw))
+	if !strings.Contains(firstHome.BodyContent(), "Back home body") {
+		t.Fatalf("first stored home = %q, want switched-back body", firstHome.BodyContent())
 	}
-	secondRaw, err := os.ReadFile(secondRoot.HomePath)
+	secondHome, err := readDesktopBackendDocument(t, filepath.Join(secondRoot.FlowPath, "data", "home.md"))
 	if err != nil {
-		t.Fatalf("ReadFile(second home) error = %v", err)
+		t.Fatalf("stored second home error = %v", err)
 	}
-	if strings.Contains(string(secondRaw), "Back home body") {
-		t.Fatalf("second home.md = %q, must not contain switched-back body", string(secondRaw))
+	if strings.Contains(secondHome.BodyContent(), "Back home body") {
+		t.Fatalf("second stored home = %q, must not contain switched-back body", secondHome.BodyContent())
 	}
 }
 
@@ -323,25 +374,75 @@ func createDesktopBackendTestWorkspace(t *testing.T) workspace.Root {
 		Body: "Parser body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
+		t.Fatalf("core.RebuildIndex() error = %v", err)
 	}
 
 	return root
 }
 
+// writeDesktopBackendDocument upserts a document into the canonical store at
+// the given absolute data path. Desktop tests seed the store because content
+// lives there, not in markdown files.
 func writeDesktopBackendDocument(t *testing.T, path string, document markdown.Document) {
 	t.Helper()
 
-	data, err := markdown.SerializeDocument(document)
+	flowPath, relativePath, err := desktopFlowPathForDataPath(path)
 	if err != nil {
-		t.Fatalf("SerializeDocument() error = %v", err)
+		t.Fatalf("desktopFlowPathForDataPath() error = %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
+
+	record, err := core.StoreDocumentFromMarkdown(strings.TrimPrefix(relativePath, workspace.DataDirName+"/"), document)
+	if err != nil {
+		t.Fatalf("StoreDocumentFromMarkdown() error = %v", err)
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+
+	database, err := store.Open(core.StorePathForFlowPath(flowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.GetDocument(record.ID); err == nil {
+		if _, err := database.UpdateDocument(record); err != nil {
+			t.Fatalf("UpdateDocument(%s) error = %v", record.ID, err)
+		}
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetDocument(%s) error = %v", record.ID, err)
+	}
+
+	if _, err := database.CreateDocument(record); err != nil {
+		t.Fatalf("CreateDocument(%s) error = %v", record.ID, err)
+	}
+}
+
+// openDesktopAttachmentStore opens a test workspace's canonical store.
+func openDesktopAttachmentStore(t *testing.T, root workspace.Root) *store.Store {
+	t.Helper()
+
+	database, err := store.Open(core.StorePathForFlowPath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	return database
+}
+
+// requireDesktopInlinedAttachment asserts an asset's bytes live in the store and
+// that no file backs them on disk.
+func requireDesktopInlinedAttachment(t *testing.T, root workspace.Root, relativePath string, want []byte) {
+	t.Helper()
+
+	attachment, err := openDesktopAttachmentStore(t, root).GetAttachment(relativePath)
+	if err != nil {
+		t.Fatalf("GetAttachment(%s) error = %v", relativePath, err)
+	}
+	if !bytes.Equal(attachment.Content, want) {
+		t.Fatalf("attachment.Content = %q, want %q", string(attachment.Content), string(want))
+	}
+	if _, statErr := os.Stat(filepath.Join(root.FlowPath, filepath.FromSlash(relativePath))); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Stat(%s) error = %v, want no file on disk", relativePath, statErr)
 	}
 }
 
@@ -352,30 +453,32 @@ func TestBackendUploadFileSavesContentAndReturnsURL(t *testing.T) {
 	backend := NewBackend(root)
 
 	content := []byte("fake-image-bytes")
-	url, err := backend.UploadFile("screenshot.png", content, "")
+	uploadedURL, err := backend.UploadFile("screenshot.png", content, "")
 	if err != nil {
 		t.Fatalf("UploadFile() error = %v", err)
 	}
-	if !strings.HasPrefix(url, "/api/files?path=") {
-		t.Fatalf("UploadFile() url = %q, want /api/files?path=...", url)
+	if !strings.HasPrefix(uploadedURL, "/api/files?path=") {
+		t.Fatalf("UploadFile() url = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	// Verify the file was written to data/uploads/.
-	uploadsDir := filepath.Join(root.FlowPath, "data", "uploads")
-	entries, err := os.ReadDir(uploadsDir)
-	if err != nil {
-		t.Fatalf("ReadDir(uploads) error = %v", err)
+	// The desktop path records the asset in the store (durability finding M5)
+	// with its bytes inlined; the upload has no document, so the row is
+	// unassociated and nothing lands on disk.
+	parsed, parseErr := url.Parse(uploadedURL)
+	if parseErr != nil {
+		t.Fatalf("url.Parse(%q) error = %v", uploadedURL, parseErr)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("len(uploads entries) = %d, want 1", len(entries))
-	}
+	requireDesktopInlinedAttachment(t, root, parsed.Query().Get("path"), content)
 
-	persisted, err := os.ReadFile(filepath.Join(uploadsDir, entries[0].Name()))
+	attachment, err := openDesktopAttachmentStore(t, root).GetAttachment(parsed.Query().Get("path"))
 	if err != nil {
-		t.Fatalf("ReadFile(uploaded) error = %v", err)
+		t.Fatalf("GetAttachment() error = %v", err)
 	}
-	if string(persisted) != "fake-image-bytes" {
-		t.Fatalf("uploaded content = %q, want fake-image-bytes", string(persisted))
+	if attachment.DocumentID != "" {
+		t.Fatalf("attachment.DocumentID = %q, want an unassociated upload", attachment.DocumentID)
+	}
+	if !strings.HasPrefix(attachment.Mime, "image/png") {
+		t.Fatalf("attachment.Mime = %q, want an image/png type", attachment.Mime)
 	}
 }
 
@@ -395,31 +498,6 @@ func TestBackendUploadFileWithDocumentPath(t *testing.T) {
 		t.Fatalf("UploadFile() uploadedURL = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	// Verify the file was written alongside the document, not in uploads/.
-	noteDir := filepath.Join(root.FlowPath, "data", "content", "notes")
-	entries, err := os.ReadDir(noteDir)
-	if err != nil {
-		t.Fatalf("ReadDir(noteDir) error = %v", err)
-	}
-
-	foundUpload := false
-	for _, entry := range entries {
-		if entry.Name() == "diagram.png" {
-			foundUpload = true
-			data, readErr := os.ReadFile(filepath.Join(noteDir, entry.Name()))
-			if readErr != nil {
-				t.Fatalf("ReadFile(uploaded) error = %v", readErr)
-			}
-			if string(data) != "document-adjacent-image" {
-				t.Fatalf("uploaded content = %q, want document-adjacent-image", string(data))
-			}
-			break
-		}
-	}
-	if !foundUpload {
-		t.Fatalf("diagram.png not found alongside the document")
-	}
-
 	// URL path should reference the document-adjacent location.
 	parsedURL, parseErr := url.Parse(uploadedURL)
 	if parseErr != nil {
@@ -431,6 +509,18 @@ func TestBackendUploadFileWithDocumentPath(t *testing.T) {
 	}
 	if !strings.Contains(parsedPath, "content/notes") {
 		t.Fatalf("url path = %q, should reference content/notes directory", parsedPath)
+	}
+
+	// The bytes are inlined under the document-adjacent path, and the store links
+	// the asset to the document it was uploaded beside.
+	requireDesktopInlinedAttachment(t, root, parsedPath, content)
+
+	attachment, err := openDesktopAttachmentStore(t, root).GetAttachment(parsedPath)
+	if err != nil {
+		t.Fatalf("GetAttachment(%s) error = %v", parsedPath, err)
+	}
+	if attachment.DocumentID != "note-1" {
+		t.Fatalf("attachment.DocumentID = %q, want note-1", attachment.DocumentID)
 	}
 }
 
@@ -454,25 +544,17 @@ func TestBackendUploadFileCreatesUniqueNameOnCollision(t *testing.T) {
 		t.Fatalf("duplicate upload returned same URL: %q", firstURL)
 	}
 
-	// First file content must still be intact.
-	uploadsDir := filepath.Join(root.FlowPath, "data", "uploads")
-	entries, err := os.ReadDir(uploadsDir)
+	// Both uploads are inlined under distinct names, so the first is intact.
+	firstParsed, err := url.Parse(firstURL)
 	if err != nil {
-		t.Fatalf("ReadDir(uploads) error = %v", err)
+		t.Fatalf("url.Parse(first) error = %v", err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("len(uploads entries) = %d, want 2", len(entries))
+	secondParsed, err := url.Parse(secondURL)
+	if err != nil {
+		t.Fatalf("url.Parse(second) error = %v", err)
 	}
-
-	for _, entry := range entries {
-		data, readErr := os.ReadFile(filepath.Join(uploadsDir, entry.Name()))
-		if readErr != nil {
-			t.Fatalf("ReadFile(%s) error = %v", entry.Name(), readErr)
-		}
-		if string(data) != "first-image" && string(data) != "second-image" {
-			t.Fatalf("unexpected content in %s: %q", entry.Name(), string(data))
-		}
-	}
+	requireDesktopInlinedAttachment(t, root, firstParsed.Query().Get("path"), []byte("first-image"))
+	requireDesktopInlinedAttachment(t, root, secondParsed.Query().Get("path"), []byte("second-image"))
 }
 
 func TestBackendUploadFileRejectsInvalidFileName(t *testing.T) {
@@ -523,32 +605,20 @@ func TestBackendUploadFilePersistsContentCorrectly(t *testing.T) {
 
 	// Binary content with null bytes and special chars to test fidelity.
 	content := []byte{0x00, 0x01, 0x02, 0xFF, 0xFE, 0x7F, 'A', 'B', 'C'}
-	url, err := backend.UploadFile("binary.dat", content, "")
+	uploadedURL, err := backend.UploadFile("binary.dat", content, "")
 	if err != nil {
 		t.Fatalf("UploadFile() error = %v", err)
 	}
 
-	// Parse the URL to find the file path.
-	if !strings.HasPrefix(url, "/api/files?path=") {
-		t.Fatalf("url = %q, want /api/files?path=...", url)
+	if !strings.HasPrefix(uploadedURL, "/api/files?path=") {
+		t.Fatalf("url = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	uploadsDir := filepath.Join(root.FlowPath, "data", "uploads")
-	entries, err := os.ReadDir(uploadsDir)
-	if err != nil {
-		t.Fatalf("ReadDir(uploads) error = %v", err)
+	parsed, parseErr := url.Parse(uploadedURL)
+	if parseErr != nil {
+		t.Fatalf("url.Parse(%q) error = %v", uploadedURL, parseErr)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("len(uploads entries) = %d, want 1", len(entries))
-	}
-
-	persisted, err := os.ReadFile(filepath.Join(uploadsDir, entries[0].Name()))
-	if err != nil {
-		t.Fatalf("ReadFile(uploaded) error = %v", err)
-	}
-	if !bytes.Equal(persisted, content) {
-		t.Fatalf("persisted content = %v, want %v", persisted, content)
-	}
+	requireDesktopInlinedAttachment(t, root, parsed.Query().Get("path"), content)
 }
 
 func TestSanitizeAssetFileName(t *testing.T) {
@@ -648,31 +718,19 @@ func TestBackendUploadFileFromLocalPath(t *testing.T) {
 	}
 
 	uri := "file://" + sourcePath
-	url, err := backend.UploadFileFromLocalPath(uri, "")
+	uploadedURL, err := backend.UploadFileFromLocalPath(uri, "")
 	if err != nil {
 		t.Fatalf("UploadFileFromLocalPath() error = %v", err)
 	}
-	if !strings.HasPrefix(url, "/api/files?path=") {
-		t.Fatalf("UploadFileFromLocalPath() url = %q, want /api/files?path=...", url)
+	if !strings.HasPrefix(uploadedURL, "/api/files?path=") {
+		t.Fatalf("UploadFileFromLocalPath() url = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	// Verify the file was written to data/uploads/.
-	uploadsDir := filepath.Join(root.FlowPath, "data", "uploads")
-	entries, err := os.ReadDir(uploadsDir)
-	if err != nil {
-		t.Fatalf("ReadDir(uploads) error = %v", err)
+	parsed, parseErr := url.Parse(uploadedURL)
+	if parseErr != nil {
+		t.Fatalf("url.Parse(%q) error = %v", uploadedURL, parseErr)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("len(uploads entries) = %d, want 1", len(entries))
-	}
-
-	persisted, err := os.ReadFile(filepath.Join(uploadsDir, entries[0].Name()))
-	if err != nil {
-		t.Fatalf("ReadFile(uploaded) error = %v", err)
-	}
-	if string(persisted) != "local-image-content" {
-		t.Fatalf("uploaded content = %q, want local-image-content", string(persisted))
-	}
+	requireDesktopInlinedAttachment(t, root, parsed.Query().Get("path"), []byte("local-image-content"))
 }
 
 func TestBackendUploadFileFromLocalPathWithEncodedSpaces(t *testing.T) {
@@ -691,31 +749,19 @@ func TestBackendUploadFileFromLocalPathWithEncodedSpaces(t *testing.T) {
 	// Encode the path so spaces become %20.
 	encodedPath := filepath.Join(sourceDir, "my%20photo.png")
 	uri := "file://" + encodedPath
-	url, err := backend.UploadFileFromLocalPath(uri, "")
+	uploadedURL, err := backend.UploadFileFromLocalPath(uri, "")
 	if err != nil {
 		t.Fatalf("UploadFileFromLocalPath() error = %v", err)
 	}
-	if !strings.HasPrefix(url, "/api/files?path=") {
-		t.Fatalf("UploadFileFromLocalPath() url = %q, want /api/files?path=...", url)
+	if !strings.HasPrefix(uploadedURL, "/api/files?path=") {
+		t.Fatalf("UploadFileFromLocalPath() url = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	// Verify the uploaded content.
-	uploadsDir := filepath.Join(root.FlowPath, "data", "uploads")
-	entries, err := os.ReadDir(uploadsDir)
-	if err != nil {
-		t.Fatalf("ReadDir(uploads) error = %v", err)
+	parsed, parseErr := url.Parse(uploadedURL)
+	if parseErr != nil {
+		t.Fatalf("url.Parse(%q) error = %v", uploadedURL, parseErr)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("len(uploads entries) = %d, want 1", len(entries))
-	}
-
-	persisted, err := os.ReadFile(filepath.Join(uploadsDir, entries[0].Name()))
-	if err != nil {
-		t.Fatalf("ReadFile(uploaded) error = %v", err)
-	}
-	if string(persisted) != "spaced-image" {
-		t.Fatalf("uploaded content = %q, want spaced-image", string(persisted))
-	}
+	requireDesktopInlinedAttachment(t, root, parsed.Query().Get("path"), []byte("spaced-image"))
 }
 
 func TestBackendUploadFileFromLocalPathRejectsEmptyURI(t *testing.T) {
@@ -786,30 +832,7 @@ func TestBackendUploadFileFromLocalPathWithDocumentPath(t *testing.T) {
 		t.Fatalf("UploadFileFromLocalPath() uploadedURL = %q, want /api/files?path=...", uploadedURL)
 	}
 
-	// Verify the file was written alongside the document.
-	noteDir := filepath.Join(root.FlowPath, "data", "content", "notes")
-	entries, err := os.ReadDir(noteDir)
-	if err != nil {
-		t.Fatalf("ReadDir(noteDir) error = %v", err)
-	}
-
-	foundUpload := false
-	for _, entry := range entries {
-		if entry.Name() == "diagram.png" {
-			foundUpload = true
-			data, readErr := os.ReadFile(filepath.Join(noteDir, entry.Name()))
-			if readErr != nil {
-				t.Fatalf("ReadFile(uploaded) error = %v", readErr)
-			}
-			if string(data) != "doc-adjacent-local" {
-				t.Fatalf("uploaded content = %q, want doc-adjacent-local", string(data))
-			}
-			break
-		}
-	}
-	if !foundUpload {
-		t.Fatalf("diagram.png not found alongside the document")
-	}
+	requireDesktopInlinedAttachment(t, root, "data/content/notes/diagram.png", []byte("doc-adjacent-local"))
 }
 
 func TestBackendCreateGraphFileNoteFromPath(t *testing.T) {
@@ -845,34 +868,17 @@ func TestBackendCreateGraphFileNoteFromPath(t *testing.T) {
 		t.Fatal("result.Path is empty")
 	}
 
-	// Verify the file was saved to the graph directory.
-	graphDir := filepath.Join(root.FlowPath, "data", "content", graphPath)
-	entries, err := os.ReadDir(graphDir)
-	if err != nil {
-		t.Fatalf("ReadDir(graphDir) error = %v", err)
-	}
-	found := false
-	for _, entry := range entries {
-		if entry.Name() == "photo.png" {
-			found = true
-			data, readErr := os.ReadFile(filepath.Join(graphDir, entry.Name()))
-			if readErr != nil {
-				t.Fatalf("ReadFile(uploaded) error = %v", readErr)
-			}
-			if string(data) != "canvas-image-content" {
-				t.Fatalf("uploaded content = %q, want canvas-image-content", string(data))
-			}
-			break
-		}
-	}
-	if !found {
-		t.Fatal("photo.png not found in graph directory")
-	}
+	// The bytes are inlined under the graph directory's addressing scheme.
+	requireDesktopInlinedAttachment(t, root, "data/content/execution/photo.png", []byte("canvas-image-content"))
 
-	// Verify the note document was created.
+	// Verify the note document was created in the store.
 	notePath := result.Path
-	if _, err := os.Stat(filepath.Join(root.FlowPath, notePath)); err != nil {
-		t.Fatalf("Stat(note) error = %v", err)
+	storedNote, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, notePath))
+	if err != nil {
+		t.Fatalf("stored note error = %v", err)
+	}
+	if storedNote == nil {
+		t.Fatal("stored note is nil")
 	}
 }
 
@@ -979,16 +985,21 @@ func TestBackendRenameGraphRemapsDirectoryColors(t *testing.T) {
 		t.Fatalf("RenameGraph() error = %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "execution", "parser.md")); !os.IsNotExist(err) {
-		t.Fatalf("RenameGraph() old path still exists (stat err = %v), want moved", err)
+	// Rename and reparent change store rows only: the document moves in the DB
+	// and no Markdown file is created or moved.
+	if _, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, "data", "content", "execution-2026", "parser.md")); err != nil {
+		t.Fatalf("RenameGraph() new store path missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "execution-2026", "parser.md")); err != nil {
-		t.Fatalf("RenameGraph() new path missing: %v", err)
+	if _, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, "data", "content", "execution", "parser.md")); err == nil {
+		t.Fatal("RenameGraph() old store path still present, want moved")
+	}
+	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "execution-2026", "parser.md")); !os.IsNotExist(err) {
+		t.Fatalf("RenameGraph() wrote a markdown file (stat err = %v), want store-only rename", err)
 	}
 
-	updated, err := config.Read(root.ConfigPath)
+	updated, err := workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	wantColors := map[string]string{
 		"execution-2026":        "amber",
@@ -1028,12 +1039,12 @@ func TestBackendUpdateHomeWritesAndReloads(t *testing.T) {
 		t.Fatalf("UpdateHome() body = %q, want welcome text", updated.Body)
 	}
 
-	raw, err := os.ReadFile(root.HomePath)
+	storedHome, err := readDesktopBackendDocument(t, filepath.Join(root.FlowPath, "data", "home.md"))
 	if err != nil {
-		t.Fatalf("ReadFile(home) error = %v", err)
+		t.Fatalf("stored home error = %v", err)
 	}
-	if !strings.Contains(string(raw), "Welcome to my workspace.") {
-		t.Fatalf("home.md does not contain the written body")
+	if !strings.Contains(storedHome.BodyContent(), "Welcome to my workspace.") {
+		t.Fatalf("stored home does not contain the written body")
 	}
 }
 
@@ -1083,9 +1094,9 @@ func TestBackendDeleteGraphRemovesDirectoryAndColors(t *testing.T) {
 		t.Fatalf("DeleteGraph() graph directory still exists (stat err = %v)", err)
 	}
 
-	updated, err := config.Read(root.ConfigPath)
+	updated, err := workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	if len(updated.GUI.GraphDirectoryColors) != 0 {
 		t.Fatalf("DeleteGraph() colors = %v, want cleared", updated.GUI.GraphDirectoryColors)
@@ -1106,9 +1117,9 @@ func TestBackendUpdateGraphColorPersistsConfig(t *testing.T) {
 		t.Fatalf("UpdateGraphColor() = %+v, want execution/rose", updated)
 	}
 
-	cfg, err := config.Read(root.ConfigPath)
+	cfg, err := workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	if cfg.GUI.GraphDirectoryColors["execution"] != "rose" {
 		t.Fatalf("UpdateGraphColor() persisted color = %q, want rose", cfg.GUI.GraphDirectoryColors["execution"])
@@ -1122,9 +1133,9 @@ func TestBackendUpdateGraphColorPersistsConfig(t *testing.T) {
 	if cleared.Color != "" {
 		t.Fatalf("UpdateGraphColor(clear) color = %q, want empty", cleared.Color)
 	}
-	cfg, err = config.Read(root.ConfigPath)
+	cfg, err = workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	if _, exists := cfg.GUI.GraphDirectoryColors["execution"]; exists {
 		t.Fatalf("UpdateGraphColor(clear) entry still present: %v", cfg.GUI.GraphDirectoryColors)
@@ -1157,9 +1168,9 @@ func TestBackendUpdateGraphCanvasDisabledPersistsConfig(t *testing.T) {
 		t.Fatalf("UpdateGraphCanvasDisabled() = %+v, want disabled execution", disabled)
 	}
 
-	cfg, err := config.Read(root.ConfigPath)
+	cfg, err := workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	if _, enabled := cfg.GUI.GraphCanvasEnabled["execution"]; enabled {
 		t.Fatalf("UpdateGraphCanvasDisabled() execution still enabled: %v", cfg.GUI.GraphCanvasEnabled)
@@ -1173,9 +1184,9 @@ func TestBackendUpdateGraphCanvasDisabledPersistsConfig(t *testing.T) {
 	if enabled.CanvasDisabled {
 		t.Fatalf("UpdateGraphCanvasDisabled(enable) canvasDisabled = true, want false")
 	}
-	cfg, err = config.Read(root.ConfigPath)
+	cfg, err = workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
 	if cfg.GUI.GraphCanvasEnabled["execution"] != true {
 		t.Fatalf("UpdateGraphCanvasDisabled(enable) execution not enabled: %v", cfg.GUI.GraphCanvasEnabled)

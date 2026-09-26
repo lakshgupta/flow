@@ -26,8 +26,11 @@ func roadmapTestDocuments() []markdown.WorkspaceDocument {
 	alphaTwo := task("dev/a2", "development/a-feature", "two", "Ready", "no criteria here")
 	betaOne := task("dev/b1", "development/b-feature", "one", "Ready", "## Acceptance Criteria\n- ok")
 	doneTask := task("dev/c1", "development/c-feature", "one", "Done", "## Acceptance Criteria\n- done")
+	// A finished task without a criteria section must not produce a gap: the
+	// advisory is for work still to do, not a retrospective audit.
+	doneWithoutCriteria := task("dev/c2", "development/c-feature", "two", "Done", "shipped without a criteria section")
 
-	return []markdown.WorkspaceDocument{alphaOne, alphaTwo, betaOne, doneTask}
+	return []markdown.WorkspaceDocument{alphaOne, alphaTwo, betaOne, doneTask, doneWithoutCriteria}
 }
 
 func TestBuildRoadmapViewGroupsFeaturesAndLayers(t *testing.T) {
@@ -65,6 +68,11 @@ func TestBuildRoadmapViewGroupsFeaturesAndLayers(t *testing.T) {
 	}
 	if cFeature.Status != "Completed" {
 		t.Fatalf("c-feature status = %q, want Completed", cFeature.Status)
+	}
+	for _, gap := range cFeature.ReadinessGaps {
+		if strings.Contains(gap, "missing acceptance criteria") {
+			t.Fatalf("finished tasks must not produce a criteria gap; gaps = %v", cFeature.ReadinessGaps)
+		}
 	}
 
 	foundGap := false

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/lex/flow/internal/markdown"
@@ -30,11 +31,15 @@ type CreateDocumentRequest struct {
 	CreatedAt   string                `json:"createdAt"`
 	UpdatedAt   string                `json:"updatedAt"`
 	Body        string                `json:"body"`
-	Status      string                `json:"status"`
-	Links       []markdown.NodeLink   `json:"links"`
-	Name        string                `json:"name"`
-	Env         map[string]string     `json:"env"`
-	Run         string                `json:"run"`
+	// Blocks, when set, is Editor.js block JSON saved verbatim as the document
+	// body. Body is then ignored for storage (it is derived from Blocks for
+	// validation only).
+	Blocks json.RawMessage     `json:"blocks"`
+	Status string              `json:"status"`
+	Links  []markdown.NodeLink `json:"links"`
+	Name   string              `json:"name"`
+	Env    map[string]string   `json:"env"`
+	Run    string              `json:"run"`
 }
 
 // UpdateDocumentPatch describes the mutable document fields that can be
@@ -51,7 +56,10 @@ type UpdateDocumentPatch struct {
 	CreatedAt   *string   `json:"createdAt"`
 	UpdatedAt   *string   `json:"updatedAt"`
 	Body        *string   `json:"body"`
-	Status      *string   `json:"status"`
+	// Blocks, when set, is Editor.js block JSON saved verbatim as the document
+	// body instead of round-tripping through markdown.
+	Blocks json.RawMessage `json:"blocks"`
+	Status *string         `json:"status"`
 	// Session and SessionAt manage roadmap task claims; nil leaves unchanged,
 	// non-nil pointers set (or clear, with empty strings) the claim.
 	Session   *string              `json:"session"`

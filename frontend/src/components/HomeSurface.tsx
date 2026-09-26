@@ -2,11 +2,13 @@ import { memo, type RefObject } from "react";
 
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { HomeFormState, HomeResponse } from "../types";
 import { isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 
 export type HomeSurfaceActions = {
   updateHomeFormField: (field: keyof HomeFormState, value: string) => void;
+  updateHomeBlocks: (blocks: FlowBlock[]) => void;
   openInlineReference: (documentId: string, graphPath: string) => void;
   openDate: (date: string) => void;
   openThreadAsset: (assetHref: string, assetName: string, kind: "pdf" | "text") => void;
@@ -62,12 +64,14 @@ function HomeSurfaceComponent({
             className="home-editor"
             inlineReferences={homeInlineReferences}
             ref={homeDocumentEditorRef}
-            onChange={(value) => {
+            blocks={homeFormState.blocks}
+            onChange={(value, blocks) => {
 							if (value !== homeFormState.body) {
 								actions.updateHomeFormField("body", value);
 							} else if (isDocumentBodyChangeMeaningful(homeFormState.body, value)) {
 								actions.updateHomeFormField("body", value);
 							}
+							actions.updateHomeBlocks(blocks);
 						}}
             onReferenceOpen={actions.openInlineReference}
             onDateOpen={actions.openDate}

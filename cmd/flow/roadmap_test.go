@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,16 +79,16 @@ func TestFlowRoadmapClaimStampsSessionAndRunning(t *testing.T) {
 		t.Fatalf("stdout missing claim confirmation, got %q", stdout)
 	}
 
-	data, err := os.ReadFile(filepath.Join(rootDir, ".flow", "data", "content", "development", "20260822-001-FEAT-alpha", "one.md"))
-	if err != nil {
-		t.Fatalf("read claimed task file: %v", err)
+	claimed := loadStoredDocumentForTest(t, rootDir, "data/content/development/20260822-001-FEAT-alpha/one.md")
+	claimedTask, ok := claimed.(markdown.TaskDocument)
+	if !ok {
+		t.Fatalf("claimed document = %T, want markdown.TaskDocument", claimed)
 	}
-	content := string(data)
-	if !strings.Contains(content, "status: Running") || !strings.Contains(content, "session: agent-a") {
-		t.Fatalf("claimed task file missing Running/session stamp:\n%s", content)
+	if claimedTask.Metadata.Status != "Running" || claimedTask.Metadata.Session != "agent-a" {
+		t.Fatalf("claimed task stamp = %#v, want status Running and session agent-a", claimedTask.Metadata)
 	}
-	if !strings.Contains(content, "session-at:") {
-		t.Fatalf("claimed task file missing session-at:\n%s", content)
+	if claimedTask.Metadata.SessionAt == "" {
+		t.Fatalf("claimed task missing session-at stamp: %#v", claimedTask.Metadata)
 	}
 
 	// Second claim takes the other feature's ready task (alpha is claimed).

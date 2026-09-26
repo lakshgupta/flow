@@ -3,9 +3,24 @@ package index
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
+
+// withMarkdownProjector registers an index-only store projector for a test.
+// Real binaries register the store-backed projector from internal/core; tests
+// that exercise the implicit-rebuild path register this file-based stand-in so
+// the projector seam is covered without the store package (which would import
+// a cycle). Tests using it must not call t.Parallel(): the projector is global
+// state, and Go runs non-parallel tests before the parallel batch.
+func withMarkdownProjector(t *testing.T, flowPath string) {
+	t.Helper()
+	SetStoreProjector(func(indexPath string, _ string) error {
+		return rebuildFromMarkdownFixture(indexPath, flowPath)
+	})
+	t.Cleanup(func() { SetStoreProjector(nil) })
+}
 
 func TestSearchFindsIndexedDocuments(t *testing.T) {
 	t.Parallel()
@@ -18,8 +33,8 @@ func TestSearchFindsIndexedDocuments(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "architecture.md"), "---\nid: note-1\ntype: note\ngraph: notes\ntitle: Architecture\ndescription: Build pipeline overview\n---\n\nBuild pipeline design and release notes.\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "build.md"), "---\nid: cmd-1\ntype: command\ngraph: release\ntitle: Build release\nname: build\nrun: go build ./cmd/flow\n---\n\nBuild the release binary.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	results, err := Search(indexPath, "build", 10)
@@ -65,8 +80,8 @@ func TestSearchMatchesDescriptionWithoutBodyHit(t *testing.T) {
 
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "plan.md"), "---\nid: note-1\ntype: note\ngraph: demo\ntitle: Planning\ndescription: Parser migration checklist\n---\n\nGeneral notes only.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	results, err := Search(indexPath, "checklist", 10)
@@ -97,11 +112,10 @@ func TestSearchRejectsEmptyQuery(t *testing.T) {
 }
 
 func TestSearchWorkspaceRebuildsMissingIndex(t *testing.T) {
-	t.Parallel()
-
 	rootDir := t.TempDir()
 	flowPath := filepath.Join(rootDir, ".flow")
 	indexPath := filepath.Join(flowPath, "config", "flow.index")
+	withMarkdownProjector(t, flowPath)
 
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "architecture.md"), "---\nid: note-1\ntype: note\ngraph: notes\ntitle: Architecture\n---\n\nBuild architecture notes.\n")
 
@@ -119,6 +133,25 @@ func TestSearchWorkspaceRebuildsMissingIndex(t *testing.T) {
 	}
 }
 
+// TestSearchWorkspaceRefusesMarkdownRebuildWithoutProjector pins the normal-path
+// guarantee: with no store projector registered, a missing derived index is an
+// error rather than a Markdown file scan.
+func TestSearchWorkspaceRefusesMarkdownRebuildWithoutProjector(t *testing.T) {
+	rootDir := t.TempDir()
+	flowPath := filepath.Join(rootDir, ".flow")
+	indexPath := filepath.Join(flowPath, "config", "flow.index")
+
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "architecture.md"), "---\nid: note-1\ntype: note\ngraph: notes\ntitle: Architecture\n---\n\nBuild architecture notes.\n")
+
+	_, err := SearchWorkspace(indexPath, flowPath, "build", 10)
+	if err == nil || !strings.Contains(err.Error(), "no store projector") {
+		t.Fatalf("SearchWorkspace() error = %v, want refusal to rebuild from markdown", err)
+	}
+	if _, statErr := os.Stat(indexPath); !os.IsNotExist(statErr) {
+		t.Fatalf("Stat(indexPath) error = %v, want the index to be left unbuilt from files", statErr)
+	}
+}
+
 func TestSearchWithFiltersMatchesCombinedFields(t *testing.T) {
 	t.Parallel()
 
@@ -129,8 +162,8 @@ func TestSearchWithFiltersMatchesCombinedFields(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "notes", "parser-architecture.md"), "---\nid: note-1\ntype: note\ngraph: notes\ntitle: Parser Architecture\ndescription: Backend parsing design\ntags:\n  - infra\n  - parser\n---\n\nTokenizer internals and parsing details.\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "notes", "ui-notes.md"), "---\nid: note-2\ntype: note\ngraph: notes\ntitle: UI Notes\ndescription: Frontend rendering details\ntags:\n  - frontend\n---\n\nLayout and spacing notes.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	results, err := SearchWithFilters(indexPath, SearchFilters{Tag: "infra", Title: "parser"}, 10)
@@ -157,11 +190,10 @@ func TestSearchWithFiltersMatchesCombinedFields(t *testing.T) {
 // /api/workspace and /api/graphs in parallel on startup) do not race on writing
 // the temporary index file and always produce a fully-populated result.
 func TestEnsureIndexExistsConcurrentRebuildIsSerialised(t *testing.T) {
-	t.Parallel()
-
 	rootDir := t.TempDir()
 	flowPath := filepath.Join(rootDir, ".flow")
 	indexPath := filepath.Join(flowPath, "config", "flow.index")
+	withMarkdownProjector(t, flowPath)
 
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "notes", "node.md"),
 		"---\nid: note-1\ntype: note\ngraph: notes\ntitle: Architecture\n---\n\nContent.\n")
@@ -202,9 +234,10 @@ func TestEnsureIndexExistsConcurrentRebuildIsSerialised(t *testing.T) {
 	}
 }
 
-// TestConcurrentWriteAndReadDoNotDeadlock reproduces the startup race between
-// /api/workspace (which writes GUI settings via WriteWorkspaceGUISettingsWorkspace)
-// and /api/graphs (which reads graph nodes via ReadGraphNodesWorkspace).
+// TestConcurrentWriteAndReadDoNotDeadlock reproduces the startup race between a
+// derived-index rebuild and a concurrent read (for example /api/graphs reading
+// graph nodes via ReadGraphNodesWorkspace while another request projects the
+// index).
 //
 // Without busy_timeout on every sql.Open call, the writer holds a SQLite lock
 // and the reader receives SQLITE_BUSY immediately. handleGraphTree swallows the
@@ -221,8 +254,8 @@ func TestConcurrentWriteAndReadDoNotDeadlock(t *testing.T) {
 		"---\nid: note-1\ntype: note\ngraph: notes\ntitle: Test Note\n---\n\nBody.\n")
 
 	// Build the index first, mirroring the NewMux pre-warm.
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	const iterations = 20
@@ -231,12 +264,10 @@ func TestConcurrentWriteAndReadDoNotDeadlock(t *testing.T) {
 	wg.Add(iterations * 2)
 
 	for i := range iterations {
-		// Writer: simulate /api/workspace syncing GUI settings.
+		// Writer: reproject the derived index from the store.
 		go func(idx int) {
 			defer wg.Done()
-			errs[idx] = WriteWorkspaceGUISettingsWorkspace(indexPath, flowPath, WorkspaceGUISettings{
-				Appearance: "light",
-			})
+			errs[idx] = rebuildFromMarkdownFixture(indexPath, flowPath)
 		}(i)
 
 		// Reader: simulate /api/graphs reading graph nodes.

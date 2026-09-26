@@ -1,0 +1,127 @@
+/**
+ * Editor.js tool registry for the Flow block editor.
+ *
+ * This lives in its own module (rather than inline in `RichTextEditor`) so the
+ * mapping from stored block `type` to tool class can be unit-tested. Editor.js
+ * resolves each block through its `type` string, so a tool registered under a
+ * different key silently renders as an unknown block — a `nestedList` key
+ * against `nested-list` block data left every imported list blank.
+ */
+import Header from '@editorjs/header'
+import NestedList from '@editorjs/nested-list'
+import Quote from '@editorjs/quote'
+import Table from '@editorjs/table'
+import ImageTool from '@editorjs/image'
+import Delimiter from '@editorjs/delimiter'
+import InlineCode from '@editorjs/inline-code'
+
+import { createFlowImageUploader } from '../../lib/imageUploader'
+import { CodeWithLang } from './blocktools/CodeWithLang'
+import { RawMarkdown } from './blocktools/RawMarkdown'
+import { NestedChecklist } from './blocktools/NestedChecklist'
+import { MermaidBlock } from './blocktools/MermaidBlock'
+import { ExcalidrawBlock } from './blocktools/ExcalidrawBlock'
+import { MathBlock } from './blocktools/MathBlock'
+import { StrikeInline } from './blocktools/StrikeInline'
+import { ReferenceInline, type ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
+import { FlowAttachment } from './blocktools/FlowAttachment'
+import { FlowPDF } from './blocktools/FlowPDF'
+import { FlowCommand, type FlowCommandCandidate } from './blocktools/FlowCommand'
+
+/**
+ * Block types the markdown codec can emit (see `blockEditor/markdownCodec.ts`
+ * and the Go codec in `internal/blockjson`), excluding `paragraph`, which
+ * Editor.js provides itself. Every one of these needs a tool keyed with the
+ * exact same name.
+ */
+export const FLOW_BLOCK_TOOL_KEYS = [
+  'header',
+  'nested-list',
+  'checklist',
+  'quote',
+  'code',
+  'table',
+  'image',
+  'delimiter',
+  'mermaid',
+  'excalidraw',
+  'math',
+  'attachment',
+  'pdf',
+  'command',
+  'rawMarkdown',
+] as const
+
+/** Inline tools registered globally (built-ins are added by Editor.js). */
+export const FLOW_INLINE_TOOL_KEYS = ['inlineCode', 'strike', 'reference'] as const
+
+export interface FlowEditorToolOptions {
+  /** Returns the document path used to place uploaded images. */
+  getDocumentPath: () => string | undefined
+  /** Documents offered by the `[[` reference picker. */
+  referenceDocuments: ReferenceDocumentCandidate[]
+  /** Command nodes offered by the command block's target picker. */
+  commandDocuments?: FlowCommandCandidate[]
+  /** Opens a PDF in the right-rail thread panel (the existing viewer). */
+  openPDFInPanel?: (url: string, name: string) => void
+}
+
+/** Build the Editor.js `tools` config for the Flow block editor. */
+export function createFlowEditorTools(options: FlowEditorToolOptions): Record<string, unknown> {
+  // One uploader for every block that stores a file: images, attachments, and
+  // PDFs all land beside the document they belong to.
+  const uploadFile = async (file: File): Promise<string> => {
+    const upload = createFlowImageUploader(options.getDocumentPath)
+    return upload({ file, onProgress: () => {} })
+  }
+
+  return {
+    header: {
+      class: Header,
+      inlineToolbar: ['bold', 'italic', 'strike', 'inlineCode', 'link'] as never,
+      shortcut: 'CMD+SHIFT+H',
+    },
+    // The key must equal the stored block type (see FLOW_BLOCK_TOOL_KEYS).
+    'nested-list': { class: NestedList, inlineToolbar: true, shortcut: 'CMD+SHIFT+L' },
+    checklist: { class: NestedChecklist, inlineToolbar: false, shortcut: 'CMD+SHIFT+C' },
+    quote: { class: Quote, inlineToolbar: true, shortcut: 'CMD+SHIFT+Q' },
+    code: { class: CodeWithLang, shortcut: 'CMD+SHIFT+K' },
+    table: { class: Table, shortcut: 'CMD+SHIFT+T' },
+    image: {
+      class: ImageTool,
+      config: {
+        uploader: {
+          async uploadByFile(file: File) {
+            return { success: 1, file: { url: await uploadFile(file) } }
+          },
+        },
+      },
+    },
+    attachment: {
+      class: FlowAttachment,
+      config: { upload: uploadFile },
+    },
+    pdf: {
+      class: FlowPDF,
+      config: {
+        upload: uploadFile,
+        ...(options.openPDFInPanel === undefined ? {} : { openInPanel: options.openPDFInPanel }),
+      },
+    },
+    command: {
+      class: FlowCommand,
+      config: { commands: options.commandDocuments ?? [] },
+    },
+    delimiter: { class: Delimiter, shortcut: 'CMD+SHIFT+D' },
+    inlineCode: { class: InlineCode, shortcut: 'CMD+E' },
+    strike: { class: StrikeInline },
+    mermaid: { class: MermaidBlock, shortcut: 'CMD+SHIFT+M' },
+    excalidraw: { class: ExcalidrawBlock },
+    math: { class: MathBlock, shortcut: 'CMD+SHIFT+I' },
+    reference: {
+      class: ReferenceInline,
+      config: { documents: options.referenceDocuments },
+    },
+    rawMarkdown: RawMarkdown,
+  }
+}

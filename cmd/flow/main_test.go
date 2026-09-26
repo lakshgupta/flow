@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/lex/flow/internal/config"
+	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/execution"
 	"github.com/lex/flow/internal/httpapi"
 	"github.com/lex/flow/internal/logging"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 	_ "modernc.org/sqlite"
 )
@@ -36,7 +38,6 @@ func TestFlowInitCreatesWorkspaceFilesWithoutChangingMarkdown(t *testing.T) {
 
 	markdownPath := filepath.Join(rootDir, ".flow", "features", "demo", "notes", "note.md")
 	gitignorePath := filepath.Join(rootDir, ".flow", ".gitignore")
-	homePath := filepath.Join(rootDir, ".flow", workspace.DataDirName, workspace.HomeFileName)
 	markdownData, err := markdown.SerializeDocument(markdown.NoteDocument{
 		Metadata: markdown.NoteMetadata{
 			CommonFields: markdown.CommonFields{
@@ -70,10 +71,7 @@ func TestFlowInitCreatesWorkspaceFilesWithoutChangingMarkdown(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	workspaceConfig, err := config.Read(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, config.FileName))
-	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
-	}
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, rootDir)
 
 	if workspaceConfig.GUI.Port != defaultGUIPort {
 		t.Fatalf("workspaceConfig.GUI.Port = %d, want %d", workspaceConfig.GUI.Port, defaultGUIPort)
@@ -113,13 +111,9 @@ func TestFlowInitCreatesWorkspaceFilesWithoutChangingMarkdown(t *testing.T) {
 		t.Fatalf("Stat(graphs dir) error = %v", err)
 	}
 
-	homeData, err := os.ReadFile(homePath)
-	if err != nil {
-		t.Fatalf("ReadFile(home.md) error = %v", err)
-	}
-
-	if string(homeData) != "# Home\n" {
-		t.Fatalf("home.md = %q, want default content", string(homeData))
+	homeDocument := loadStoredDocumentForTest(t, rootDir, filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.HomeFileName)))
+	if homeDocument.Kind() != markdown.HomeType {
+		t.Fatalf("stored home kind = %q, want %q", homeDocument.Kind(), markdown.HomeType)
 	}
 
 	markdownAfter, err := os.ReadFile(markdownPath)
@@ -145,6 +139,23 @@ func TestFlowInitCreatesWorkspaceFilesWithoutChangingMarkdown(t *testing.T) {
 	}
 }
 
+// readStoredWorkspaceConfigForTest reads the store-backed configuration for a
+// workspace directory. Configuration is canonical in flow.db, so tests must not
+// depend on a flow.yaml file.
+func readStoredWorkspaceConfigForTest(t *testing.T, workspaceDir string) config.Workspace {
+	t.Helper()
+
+	root, err := workspace.ResolveLocal(workspaceDir)
+	if err != nil {
+		t.Fatalf("workspace.ResolveLocal() error = %v", err)
+	}
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
+	if err != nil {
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
+	}
+	return workspaceConfig
+}
+
 func TestFlowConfigureUpdatesLocalGUIPort(t *testing.T) {
 	rootDir := t.TempDir()
 	mustInitializeLocalWorkspaceForTest(t, rootDir)
@@ -153,13 +164,156 @@ func TestFlowConfigureUpdatesLocalGUIPort(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
 
-	workspaceConfig, err := config.Read(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, config.FileName))
-	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
-	}
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, rootDir)
 
 	if workspaceConfig.GUI.Port != 5521 {
 		t.Fatalf("workspaceConfig.GUI.Port = %d, want 5521", workspaceConfig.GUI.Port)
+	}
+}
+
+func TestFlowConfigureUpdatesAppearanceAndPanelRatios(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	_, stderr := runForTest(t, []string{
+		"configure",
+		"--appearance", "dark",
+		"--panel-left-ratio", "0.31",
+		"--panel-right-ratio", "0.22",
+	}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, rootDir)
+	if workspaceConfig.GUI.Appearance != config.AppearanceDark {
+		t.Fatalf("workspaceConfig.GUI.Appearance = %q, want %q", workspaceConfig.GUI.Appearance, config.AppearanceDark)
+	}
+	if workspaceConfig.GUI.PanelWidths.LeftRatio != 0.31 || workspaceConfig.GUI.PanelWidths.RightRatio != 0.22 {
+		t.Fatalf("workspaceConfig.GUI.PanelWidths = %#v, want 0.31/0.22", workspaceConfig.GUI.PanelWidths)
+	}
+}
+
+func TestFlowConfigureSetsAndClearsGraphColorAndCanvas(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+	// Graph-scoped flags require the graph to exist.
+	runForTest(t, []string{"create", "note", "--file", "demo", "--graph", "notes", "--title", "Demo", "--body", "Body"}, rootDir)
+
+	if _, stderr := runForTest(t, []string{
+		"configure",
+		"--graph-color", "notes=rose",
+		"--graph-canvas", "notes=on",
+	}, rootDir); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, rootDir)
+	if workspaceConfig.GUI.GraphDirectoryColors["notes"] != "rose" {
+		t.Fatalf("GraphDirectoryColors = %v, want notes=rose", workspaceConfig.GUI.GraphDirectoryColors)
+	}
+	if !workspaceConfig.GUI.GraphCanvasEnabled["notes"] {
+		t.Fatalf("GraphCanvasEnabled = %v, want notes enabled", workspaceConfig.GUI.GraphCanvasEnabled)
+	}
+
+	// An empty color and `off` clear the settings.
+	if _, stderr := runForTest(t, []string{
+		"configure",
+		"--graph-color", "notes=",
+		"--graph-canvas", "notes=off",
+	}, rootDir); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	workspaceConfig = readStoredWorkspaceConfigForTest(t, rootDir)
+	if _, ok := workspaceConfig.GUI.GraphDirectoryColors["notes"]; ok {
+		t.Fatalf("GraphDirectoryColors = %v, want notes cleared", workspaceConfig.GUI.GraphDirectoryColors)
+	}
+	if workspaceConfig.GUI.GraphCanvasEnabled["notes"] {
+		t.Fatalf("GraphCanvasEnabled = %v, want notes cleared", workspaceConfig.GUI.GraphCanvasEnabled)
+	}
+}
+
+func TestFlowConfigureRejectsUnknownGraph(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	stderr := runExpectErrorForTest(t, []string{"configure", "--graph-color", "missing-graph=rose"}, rootDir)
+	if !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr = %q, want a graph-does-not-exist error", stderr)
+	}
+
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, rootDir)
+	if _, ok := workspaceConfig.GUI.GraphDirectoryColors["missing-graph"]; ok {
+		t.Fatalf("GraphDirectoryColors = %v, want nothing written for an unknown graph", workspaceConfig.GUI.GraphDirectoryColors)
+	}
+}
+
+func TestFlowConfigureRejectsInvalidValues(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+	runForTest(t, []string{"create", "note", "--file", "demo", "--graph", "notes", "--title", "Demo", "--body", "Body"}, rootDir)
+
+	cases := [][]string{
+		{"configure", "--appearance", "neon"},
+		{"configure", "--panel-left-ratio", "0.95", "--panel-right-ratio", "0.5"},
+		{"configure", "--graph-canvas", "notes=maybe"},
+		{"configure", "--graph-color", "notes=notacolor"},
+		{"configure", "--graph-color", "=rose"},
+	}
+	for _, args := range cases {
+		stderr := runExpectErrorForTest(t, args, rootDir)
+		if strings.TrimSpace(stderr) == "" {
+			t.Fatalf("args %v produced no error", args)
+		}
+	}
+}
+
+func TestFlowConfigurePrintsCurrentConfiguration(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+	runForTest(t, []string{"configure", "--appearance", "dark"}, rootDir)
+
+	stdout, stderr := runForTest(t, []string{"configure"}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	for _, want := range []string{
+		"Workspace: ",
+		"gui.port: 4317",
+		"gui.appearance: dark",
+		"gui.panelWidths: left=",
+		"commands.timeout:",
+		"gui.graphDirectoryColors:",
+		"gui.graphCanvasEnabled:",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+}
+
+func TestFlowGlobalConfigurePrintsCurrentConfiguration(t *testing.T) {
+	configHome := t.TempDir()
+	globalWorkspacePath := filepath.Join(t.TempDir(), "global-workspace")
+
+	runForTest(t, []string{"-g", "configure", "--workspace", globalWorkspacePath}, t.TempDir(), withConfigHome(configHome))
+	if _, stderr := runForTest(t, []string{"-g", "configure", "--appearance", "dark"}, t.TempDir(), withConfigHome(configHome)); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	stdout, stderr := runForTest(t, []string{"-g", "configure"}, t.TempDir(), withConfigHome(configHome))
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "gui.appearance: dark") || !strings.Contains(stdout, "gui.port:") {
+		t.Fatalf("stdout = %q, want the global configuration", stdout)
+	}
+
+	// A no-flag global configure must not rewrite the locator.
+	if !strings.Contains(stdout, globalWorkspacePath) {
+		t.Fatalf("stdout = %q, want it to name the global workspace %q", stdout, globalWorkspacePath)
 	}
 }
 
@@ -325,7 +479,7 @@ func TestFlowGlobalConfigureAndInit(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
 
-	if !strings.Contains(stdout, "Configured global workspace GUI port 5522") {
+	if !strings.Contains(stdout, "Configured global workspace at") {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
@@ -338,10 +492,7 @@ func TestFlowGlobalConfigureAndInit(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	workspaceConfig, err := config.Read(filepath.Join(workspacePath, ".flow", workspace.ConfigDirName, config.FileName))
-	if err != nil {
-		t.Fatalf("config.Read() error = %v", err)
-	}
+	workspaceConfig := readStoredWorkspaceConfigForTest(t, workspacePath)
 
 	if workspaceConfig.GUI.Port != 5522 {
 		t.Fatalf("workspaceConfig.GUI.Port = %d, want 5522", workspaceConfig.GUI.Port)
@@ -432,15 +583,10 @@ func TestFlowCreateTaskWritesMarkdownAndReindexes(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	documentPath := filepath.Join(rootDir, ".flow", "data", "content", "execution", "parser", "parser.md")
-	data, err := os.ReadFile(documentPath)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-
-	document, err := markdown.ParseTaskDocument(data)
-	if err != nil {
-		t.Fatalf("ParseTaskDocument() error = %v", err)
+	stored := loadStoredDocumentForTest(t, rootDir, "data/content/execution/parser/parser.md")
+	document, ok := stored.(markdown.TaskDocument)
+	if !ok {
+		t.Fatalf("stored document = %T, want markdown.TaskDocument", stored)
 	}
 
 	if document.Metadata.ID != "execution/parser/parser" || document.Metadata.Graph != "execution/parser" || document.Metadata.Status != "Ready" {
@@ -451,7 +597,7 @@ func TestFlowCreateTaskWritesMarkdownAndReindexes(t *testing.T) {
 		t.Fatalf("document.Metadata.Description = %q, want Parser task description", document.Metadata.Description)
 	}
 
-	if document.Body != "Task body" {
+	if strings.TrimSpace(document.Body) != "Task body" {
 		t.Fatalf("document.Body = %q, want Task body", document.Body)
 	}
 
@@ -542,15 +688,10 @@ func TestFlowUpdateCommandWritesMarkdownAndReindexes(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	documentPath = filepath.Join(rootDir, ".flow", "data", "content", "delivery", "release", "build.md")
-	data, err := os.ReadFile(documentPath)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-
-	document, err := markdown.ParseCommandDocument(data)
-	if err != nil {
-		t.Fatalf("ParseCommandDocument() error = %v", err)
+	stored := loadStoredDocumentForTest(t, rootDir, "data/content/delivery/release/build.md")
+	document, ok := stored.(markdown.CommandDocument)
+	if !ok {
+		t.Fatalf("stored document = %T, want markdown.CommandDocument", stored)
 	}
 
 	if document.Metadata.Title != "Build binary" {
@@ -572,7 +713,7 @@ func TestFlowUpdateCommandWritesMarkdownAndReindexes(t *testing.T) {
 		t.Fatalf("document.Metadata.Graph = %q, want delivery/release", document.Metadata.Graph)
 	}
 
-	if document.Body != "Updated body" {
+	if strings.TrimSpace(document.Body) != "Updated body" {
 		t.Fatalf("document.Body = %q, want Updated body", document.Body)
 	}
 
@@ -636,9 +777,7 @@ func TestFlowDeleteNoteRemovesMarkdownAndReindexes(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	if _, err := os.Stat(documentPath); !os.IsNotExist(err) {
-		t.Fatalf("Stat() error = %v, want not exist", err)
-	}
+	assertStoredDocumentAbsentForTest(t, rootDir, "data/content/demo/notes/architecture.md")
 
 	indexDB := openIndexForTest(t, filepath.Join(rootDir, ".flow", workspace.ConfigDirName, workspace.IndexFileName))
 	defer indexDB.Close()
@@ -2005,14 +2144,9 @@ func TestFlowNodeUpdateChangesTitle(t *testing.T) {
 		t.Fatalf("stdout = %q, want updated message", stdout)
 	}
 
-	// Verify the file on disk was updated.
-	documentPath := filepath.Join(rootDir, ".flow", "data", "content", "proj", "note.md")
-	data, err := os.ReadFile(documentPath)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if !strings.Contains(string(data), "Updated Title") {
-		t.Fatalf("file content = %q, want Updated Title", string(data))
+	stored := loadStoredDocumentForTest(t, rootDir, "data/content/proj/note.md")
+	if stored.Title() != "Updated Title" {
+		t.Fatalf("stored title = %q, want Updated Title", stored.Title())
 	}
 }
 
@@ -2039,18 +2173,9 @@ func TestFlowNodeUpdateChangesDescription(t *testing.T) {
 		t.Fatalf("stdout = %q, want updated message", stdout)
 	}
 
-	documentPath := filepath.Join(rootDir, ".flow", "data", "content", "proj", "note.md")
-	data, err := os.ReadFile(documentPath)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-
-	document, err := markdown.ParseNoteDocument(data)
-	if err != nil {
-		t.Fatalf("ParseNoteDocument() error = %v", err)
-	}
-	if document.Metadata.Description != "Updated description" {
-		t.Fatalf("document.Metadata.Description = %q, want Updated description", document.Metadata.Description)
+	stored := loadStoredDocumentForTest(t, rootDir, "data/content/proj/note.md")
+	if stored.Description() != "Updated description" {
+		t.Fatalf("stored description = %q, want Updated description", stored.Description())
 	}
 }
 
@@ -2424,20 +2549,94 @@ func runExpectErrorForTest(t *testing.T, args []string, workingDirectory string,
 	return stderr.String()
 }
 
+// writeDocumentForTest upserts a document into the canonical store at the given
+// absolute `.flow`-relative path. CLI tests seed the store because content lives
+// there, not in markdown files.
 func writeDocumentForTest(t *testing.T, path string, document markdown.Document) {
 	t.Helper()
 
-	data, err := markdown.SerializeDocument(document)
+	flowPath, storeRelativePath := flowPathAndStoreRelativePathForTest(t, path)
+	record, err := core.StoreDocumentFromMarkdown(storeRelativePath, document)
 	if err != nil {
-		t.Fatalf("SerializeDocument() error = %v", err)
+		t.Fatalf("StoreDocumentFromMarkdown() error = %v", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
+	database, err := store.Open(core.StorePathForFlowPath(flowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.GetDocument(record.ID); err == nil {
+		if _, err := database.UpdateDocument(record); err != nil {
+			t.Fatalf("UpdateDocument(%s) error = %v", record.ID, err)
+		}
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetDocument(%s) error = %v", record.ID, err)
 	}
 
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+	if _, err := database.CreateDocument(record); err != nil {
+		t.Fatalf("CreateDocument(%s) error = %v", record.ID, err)
+	}
+}
+
+// flowPathAndStoreRelativePathForTest splits a test document path of the form
+// `<flowPath>/data/content/...` into the `.flow` directory and the data-relative
+// store path.
+func flowPathAndStoreRelativePathForTest(t *testing.T, path string) (string, string) {
+	t.Helper()
+
+	slash := filepath.ToSlash(path)
+	marker := "/" + workspace.DataDirName + "/"
+	markerIndex := strings.Index(slash, marker)
+	if markerIndex < 0 {
+		t.Fatalf("test document path %q is not inside the workspace data directory", path)
+	}
+	return slash[:markerIndex], slash[markerIndex+len(marker):]
+}
+
+// loadStoredDocumentForTest reads a document from the canonical store by its
+// `.flow`-relative path. Content lives in the store, so CLI tests assert against
+// the store rather than markdown files.
+func loadStoredDocumentForTest(t *testing.T, rootDir string, relativePath string) markdown.Document {
+	t.Helper()
+
+	root, err := workspace.ResolveLocal(rootDir)
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		t.Fatalf("LoadDocuments() error = %v", err)
+	}
+	for _, item := range documents {
+		if item.Path == relativePath {
+			return item.Document
+		}
+	}
+
+	t.Fatalf("document %q not found in store", relativePath)
+	return nil
+}
+
+// assertStoredDocumentAbsentForTest fails when a document is still stored at
+// the given `.flow`-relative path.
+func assertStoredDocumentAbsentForTest(t *testing.T, rootDir string, relativePath string) {
+	t.Helper()
+
+	root, err := workspace.ResolveLocal(rootDir)
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		t.Fatalf("LoadDocuments() error = %v", err)
+	}
+	for _, item := range documents {
+		if item.Path == relativePath {
+			t.Fatalf("document %q is still present in the store", relativePath)
+		}
 	}
 }
 
@@ -2544,6 +2743,107 @@ func startSimulatedGUIProcess(t *testing.T, runtime *execution.GUIRuntime, root 
 	}
 
 	return execution.WriteGUIState(root, execution.GUIState{PID: pid, Port: result.Port, URL: result.URL})
+}
+
+// A document's declared frontmatter links are projected into the derived index,
+// so the CLI edge surfaces report them: `flow node edges` and `flow node
+// neighbors` list the projected rows, and `flow graph validate` reports a
+// deliberately incompatible relationship instead of passing vacuously. The
+// workspace holds no markdown files, so the projection can only come from the
+// store.
+func TestNodeEdgesAndGraphValidateReadStoreProjectedEdges(t *testing.T) {
+	t.Parallel()
+
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "proj", "task-a.md"), markdown.TaskDocument{
+		Metadata: markdown.TaskMetadata{
+			CommonFields: markdown.CommonFields{
+				ID:    "task-a",
+				Type:  markdown.TaskType,
+				Graph: "proj",
+				Title: "Task A",
+			},
+			Status: "Ready",
+			Links: []markdown.NodeLink{
+				{Node: "task-b", Context: "needs the parser", Relationships: []string{"depends-on"}},
+			},
+		},
+		Body: "# Task A\n",
+	})
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "proj", "task-b.md"), markdown.TaskDocument{
+		Metadata: markdown.TaskMetadata{
+			CommonFields: markdown.CommonFields{
+				ID:    "task-b",
+				Type:  markdown.TaskType,
+				Graph: "proj",
+				Title: "Task B",
+			},
+			Status: "Ready",
+		},
+		Body: "# Task B\n",
+	})
+	// A note cannot declare an execution dependency, so this link must surface as
+	// an error violation.
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "proj", "note-a.md"), markdown.NoteDocument{
+		Metadata: markdown.NoteMetadata{
+			CommonFields: markdown.CommonFields{
+				ID:    "note-a",
+				Type:  markdown.NoteType,
+				Graph: "proj",
+				Title: "Note A",
+			},
+			Links: []markdown.NodeLink{
+				{Node: "task-a", Relationships: []string{"depends-on"}},
+			},
+		},
+		Body: "# Note A\n",
+	})
+
+	stdout, _ := runForTest(t, []string{"node", "edges", "--id", "task-a"}, rootDir)
+	for _, want := range []string{"link:task-a:task-b", "task-a → task-b", "[depends-on] (proj)"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("node edges stdout = %q, want it to contain %q", stdout, want)
+		}
+	}
+
+	// The link context is carried in the edge body, which only the JSON form
+	// exposes.
+	edgesJSON, _ := runForTest(t, []string{"node", "edges", "--id", "task-a", "--format", "json"}, rootDir)
+	if !strings.Contains(edgesJSON, "needs the parser") {
+		t.Fatalf("node edges --format json = %q, want the link context in body", edgesJSON)
+	}
+
+	neighbors, _ := runForTest(t, []string{"node", "neighbors", "--id", "task-a"}, rootDir)
+	for _, want := range []string{"task-b", "note-a"} {
+		if !strings.Contains(neighbors, want) {
+			t.Fatalf("node neighbors stdout = %q, want it to contain %q", neighbors, want)
+		}
+	}
+
+	// `graph validate` lists the violations on stdout and reports the error
+	// summary on stderr, so capture both: the deliberate note --depends-on--> task
+	// link must be reported instead of the run passing vacuously.
+	validationStdout := &bytes.Buffer{}
+	validationStderr := &bytes.Buffer{}
+	validationEnv := commandEnv{
+		stdout: validationStdout,
+		stderr: validationStderr,
+		getwd: func() (string, error) {
+			return rootDir, nil
+		},
+		userConfigDir: os.UserConfigDir,
+	}
+	if exitCode := run([]string{"graph", "validate"}, validationEnv); exitCode == 0 {
+		t.Fatalf("graph validate exitCode = 0, want non-zero; stdout = %q", validationStdout.String())
+	}
+	if !strings.Contains(validationStdout.String(), "depends-on requires a task or command source") {
+		t.Fatalf("graph validate stdout = %q, want the depends-on source violation", validationStdout.String())
+	}
+	if !strings.Contains(validationStderr.String(), "1 error(s)") {
+		t.Fatalf("graph validate stderr = %q, want a one-error summary", validationStderr.String())
+	}
 }
 
 func stopSimulatedGUIProcess(runtime *execution.GUIRuntime, root workspace.Root) error {

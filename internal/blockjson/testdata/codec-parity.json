@@ -1,0 +1,102 @@
+{
+  "comment": "Shared codec parity fixture. Each case is asserted by BOTH codecs (internal/blockjson/codec_parity_test.go and frontend/src/blockEditor/markdownCodec.parity.test.ts): the markdown in `markdown` parses to exactly `blocks`, and those blocks serialize back to exactly `markdown`. Only canonical spellings belong here so the byte-identity assertion holds; non-canonical inputs (an asset link with surrounding text, an empty flow-command fence) are pinned by each codec's own unit tests.",
+  "cases": [
+    {
+      "name": "attachment",
+      "markdown": "[design-notes.txt](/api/files?path=/notes/design-notes.txt)",
+      "blocks": [
+        {
+          "type": "attachment",
+          "data": {
+            "file": {
+              "url": "/api/files?path=/notes/design-notes.txt",
+              "name": "design-notes.txt",
+              "extension": "txt"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "attachment without extension",
+      "markdown": "[README](/api/files?path=/notes/README)",
+      "blocks": [
+        {
+          "type": "attachment",
+          "data": {
+            "file": {
+              "url": "/api/files?path=/notes/README",
+              "name": "README",
+              "extension": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pdf",
+      "markdown": "[report.pdf](/api/files?path=/docs/report.pdf)",
+      "blocks": [
+        {
+          "type": "pdf",
+          "data": {
+            "url": "/api/files?path=/docs/report.pdf",
+            "name": "report.pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "command without a pinned task",
+      "markdown": "```flow-command\ndevelopment/20260907-001-FEAT-command-taskfile-execution\n```",
+      "blocks": [
+        {
+          "type": "command",
+          "data": {
+            "documentId": "development/20260907-001-FEAT-command-taskfile-execution"
+          }
+        }
+      ]
+    },
+    {
+      "name": "command with a pinned task",
+      "markdown": "```flow-command\ndevelopment/20260907-001-FEAT-command-taskfile-execution\nbuild\n```",
+      "blocks": [
+        {
+          "type": "command",
+          "data": {
+            "documentId": "development/20260907-001-FEAT-command-taskfile-execution",
+            "task": "build"
+          }
+        }
+      ]
+    },
+    {
+      "name": "image from an asset path",
+      "markdown": "![architecture](/api/files?path=/docs/architecture.png)",
+      "blocks": [
+        {
+          "type": "image",
+          "data": {
+            "file": {
+              "url": "/api/files?path=/docs/architecture.png"
+            },
+            "caption": "architecture"
+          }
+        }
+      ]
+    },
+    {
+      "name": "asset link with surrounding text stays a paragraph",
+      "markdown": "[report.pdf](/api/files?path=/docs/report.pdf) and more text",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "data": {
+            "text": "<a href=\"/api/files?path=/docs/report.pdf\">report.pdf</a> and more text"
+          }
+        }
+      ]
+    }
+  ]
+}

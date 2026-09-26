@@ -1,6 +1,6 @@
 # Architecture
 
-> **One sentence:** Flow is a local-first workspace where Markdown is the source of truth, a rebuildable SQLite index powers search/graph/UI, and CLI, web service, and desktop all share the same backend.
+> **One sentence:** Flow is a local-first workspace whose content lives in a canonical SQLite database (`.flow/config/flow.db`), stored as Editor.js block JSON with Markdown as an export-only artifact, and CLI, web service, and desktop all share the same backend.
 
 This doc is the **current, code-accurate** overview. For how to build/release, see `build.md` / `release.md`; for UI styling, see `DESIGN.md`.
 
@@ -13,7 +13,7 @@ This doc is the **current, code-accurate** overview. For how to build/release, s
 3. **Working on graphs/presentation/editor?** → Go to [Graph Operations](#graph-operations) or [Presentation Mode](#presentation-mode).
 
 > **Index**
-> [Principles](#design-principles) · [Context](#system-context) · [Deployment](#deployment-model) · [Workspace](#workspace-architecture) · [Domain](#domain-model) · [Index](#derived-index-architecture) · [Components](#component-responsibilities) · [Interfaces](#external-interfaces) · [Runtime](#multi-surface-runtime-cli-service-desktop) · [Flows](#core-flows) · [Graphs](#graph-operations) · [Presentation](#presentation-mode) · [Editor & UI](#editor-interaction--thread-ui) · [Invariants](#architectural-invariants) · [Workflow](#development-workflow--agent-skills)
+> [Principles](#design-principles) · [Context](#system-context) · [Deployment](#deployment-model) · [Workspace](#workspace-architecture) · [Domain](#domain-model) · [Store](#store--derived-projections) · [Components](#component-responsibilities) · [Interfaces](#external-interfaces) · [Runtime](#multi-surface-runtime-cli-service-desktop) · [Flows](#core-flows) · [Graphs](#graph-operations) · [Presentation](#presentation-mode) · [Editor & UI](#editor-interaction--thread-ui) · [Invariants](#architectural-invariants) · [Workflow](#development-workflow--agent-skills)
 
 ---
 
@@ -21,10 +21,13 @@ This doc is the **current, code-accurate** overview. For how to build/release, s
 
 | Principle | What it means in code |
 |---|---|
-| **Markdown is canonical** | Every note/task/command lives as `*.md` under `.flow/data`. Nothing hides in SQLite. |
-| **Index is derived & rebuildable** | `.flow/config/flow.index` can be deleted and rebuilt from Markdown. |
+| **The database is canonical** | Every note/task/command lives in `.flow/config/flow.db` as Editor.js block JSON (`documents.body_json`). Markdown is a derived view. |
+| **Configuration lives in the database** | Workspace settings (GUI port, appearance, panel widths, directory colors, canvas flags, command timeout, integration hosts/projects) live in `flow.db`. There is no `flow.yaml`; a legacy one is imported once and archived. |
+| **Markdown is export-only** | `.flow/data/*.md` is written by `flow export` (and pre-upgrade snapshots) and read only by `flow import`/`flow export`. The normal path never reads it, and `flow import --prune` can empty `data/` of content entirely. |
+| **Index is a derived cache** | `.flow/config/flow.index` is a projection of `flow.db`; it is never built from Markdown files and holds no user state of its own. |
+| **Durable writes** | WAL + `synchronous=FULL`, one transaction per mutation, append-on-save `document_revisions` bounded by a retention policy, integrity checks, and pre-upgrade rollback snapshots under `.flow/config/backups/`. |
 | **One domain, three shells** | `internal/core` holds business logic; `cmd/flow`, `internal/httpapi`, `internal/desktop` are thin adapters. |
-| **Write Markdown first** | Mutations → validate → write file → refresh index → return read model. |
+| **Write DB first** | Mutations → validate → single DB transaction → refresh the derived index → return read model. |
 
 ---
 
@@ -32,13 +35,13 @@ This doc is the **current, code-accurate** overview. For how to build/release, s
 
 ```text
   CLI (cmd/flow) ──┐
-                    ├─► Backend (Markdown ↔ SQLite index) ──► .flow/data + .flow/config/flow.index
-  Service (browser) ┤          ▲
-                    │          │  JSON API (internal/httpapi)
+                    ├─► Backend (store ↔ derived index) ──► .flow/config/flow.db
+  Service (browser) ┤          ▲                              + .flow/config/flow.index (cache)
+                    │          │  JSON API (internal/httpapi)  + .flow/data/*.md (export only; assets are inlined in flow.db)
   Desktop (Wails) ──┘          └──► React frontend (frontend/src)
 ```
 
-*User → CLI / browser / desktop → backend reads/writes Markdown → index rebuild/update → response from index.*
+*User → CLI / browser / desktop → backend reads/writes `flow.db` → derived index refresh → response from the store. Markdown appears only in explicit export/import.*
 
 ---
 
@@ -84,19 +87,23 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 ```text
 .flow/
   config/
-    flow.yaml        # workspace settings (host/projects per alias)
-    flow.index       # derived SQLite — deletable
+    flow.db          # CANONICAL store: documents (block JSON) + revisions + attachments + workspace configuration + UI state
+    flow.index       # derived SQLite projection of flow.db (never built from Markdown)
     gui-server.json  # GUI runtime state
-    flow.index.tmp   # rebuild scratch
+    version          # last version that established a rollback point
+    backups/         # pre-upgrade rollback snapshots: <from-version>-<ts>/{flow.db,snapshot.json,markdown/ (only when the export succeeded)}
     credentials      # per-workspace API tokens (0600, git-ignored, e.g. jira:default, jira:j1)
   logs/              # per-workspace logs, 15-day rotation
-  data/
+  data/              # EXPORT-ONLY Markdown tree (never read on the normal path; `flow import --prune` leaves no content here)
     home.md          # Home document
     content/
       design/YYYYMMDD-NNN-<type>-<title>/*.md
       development/YYYYMMDD-NNN-<type>-<title>/*.md
-      external/jira/<PROJECT>/*.md  # read-only mirrors from `flow sync` (git-ignored in practice via per-workspace credentials)
+      external/jira/<PROJECT>/*.md  # read-only mirrors from `flow sync`
 ```
+
+* `.flow/data` is produced by `flow export` and pre-upgrade snapshots; `flow import` loads it (a first open of a legacy workspace imports it once, then treats the DB as canonical). `flow import --prune` goes further: it classifies every source file, backs the tree up, imports what is missing, and only then deletes the verified Markdown and inlines the non-Markdown assets — after which `data/` holds no content at all.
+* Attachments (images, PDFs) live **in the store**: every upload writes the bytes to the `attachments` row (`path`, `document_id`, `mime`, `created_at`, `content`, `size`) through the single `workspace.SaveAsset` helper and creates no file on disk. `GET /api/files?path=…` serves the row's bytes, falling back to disk only for a legacy row with no inlined content or an untracked file, so a purged workspace still renders its images. **Deleting a document removes its rows** (a missing file is tolerated; unassociated uploads and files owned by another document are never touched), and a rename or graph move repaths its rows, carrying the bytes with them. `flow import --prune` backfills existing on-disk assets into rows, verifies each by read-back, and only then deletes the file.
 
 * **Local vs Global:** same schema and behavior. Local resolves `.flow` next to the project; Global resolves the user-level path configured via `flow -g configure --workspace`.
 * Both modes share discovery, indexing, and API contracts.
@@ -107,33 +114,38 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 
 | Type | Stored as | Key fields |
 |---|---|---|
-| **Home** | `.flow/data/home.md` | `id=home`, `type=home`, `title`, `description` |
-| **Note** | `content/<graph>/*.md` | `title`, `description`, `tags`, `links[]`, `createdAt/updatedAt` |
-| **Task** | `content/<graph>/*.md` | + `status` (`Ready`→`Running`→`Done`/`Success`/`Failed`/`Interrupted`), `session`/`session-at` (claim) |
-| **Command** | `content/<graph>/*.md` | + `name` (unique), `env{}`, `run` (shell string) |
+| **Home** | `documents` row (`id=home`) | `type=home`, `title`, `description`, `body_json` |
+| **Note** | `documents` row | `graph`, `title`, `description`, `tags`, `body_json`, frontmatter (links, timestamps) |
+| **Task** | `documents` row | + `status` (`Ready`→`Running`→`Done`/`Success`/`Failed`/`Interrupted`), `session`/`session-at` (claim) |
+| **Command** | `documents` row | + `name` (unique), `env{}`, `run` (shell string) |
+
+All bodies are Editor.js block JSON in `documents.body_json`; `content_format` records the encoding. Markdown is rendered from the blocks for display and export.
 
 **Relationships**
 
-* `links: [id]` in frontmatter → canonical edges.
-* `[[...]]` in body → parsed into `soft_references` (derived, not canonical).
-* Graph membership = filesystem path (`development/parser/build.md` ∈ `development/parser`, even if frontmatter disagrees). Graph tree/canvas are derived views.
+* `links: [id]` → canonical edges (frontmatter is stored on the row and projected).
+* `[[...]]` in body → parsed into soft references (derived, not canonical).
+* Graph membership is a **store column** (`documents.graph`), not a filesystem path; the graph tree/canvas are derived views. Rename/reparent updates the column and the stored path, so a move cannot strand a document.
 
 ---
 
-## Derived Index Architecture
+## Store & Derived Projections
 
-`internal/index` owns the rebuildable SQLite index (`.flow/config/flow.index`).
+`internal/store` owns the canonical database (`.flow/config/flow.db`, WAL + `synchronous=FULL`). It holds `documents` (metadata + `body_json` block JSON + `content_format`), `document_revisions` (append-on-save snapshots, capped per document by `DefaultRevisionRetention` and by `PruneRevisions`), `attachments` (one row per asset: `.flow`-relative path, owning document, mime, created time, and — since schema v6 — the inlined `content` bytes and `size`, so the asset itself is canonical; written on upload, repathed when the asset moves, and removed with its document), and **workspace configuration and UI state** — the singleton `workspace_config` row (port, appearance, panel ratios, command timeout, canvas flags, integration hosts/projects), `workspace_graph_directory_colors`, and graph layout (canvas positions and viewports). Configuration is read and written here, one transaction per mutation, and is never stored in a separate file.
 
-**Provides:**
+`internal/blockjson` is the Go markdown ↔ block-JSON codec (mirrors the frontend codec, lossless raw-block fallback); `internal/core` uses it for import/export and to derive a body for validation while the verbatim block JSON is what gets stored.
+
+`internal/index` owns the derived index (`.flow/config/flow.index`), a projection built from `flow.db`:
 
 * full-text + filtered search
 * graph tree & canvas projections
 * layered task/command views
 * node-centric reads, edge/neighbor lookups
 * inline `[[...]]` → soft-reference resolution + reverse lookups
-* UI projection state (canvas positions, viewports, panel widths)
 
-> Invariant: if you delete `flow.index`, `flow` rebuilds it from Markdown with no data loss.
+> Invariant: `flow.index` is a cache projected **from `flow.db`** via the store projector registered by `internal/core`; the derived index is never built by scanning Markdown files, and index state is never canonical. `internal/index` carries **no Markdown scanner at all** — the old `index.Rebuild` file walker is gone, and `TestProductionFilesDoNotReadMarkdown` parses the package's production files and fails the build if anything reintroduces `markdown.ParseDocument`, `os.ReadFile`, or a directory walk outside `collectGraphDirPaths` (directory *names* only, so an empty graph still projects). The fixture-driven rebuild that tests use lives in `markdown_fixture_test.go` and is compiled only for tests.
+
+At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending schema migration and writes a rollback snapshot under `.flow/config/backups/` (a physical `flow.db` copy + portable markdown export) before anything mutates. The same guard runs for an explicit `--store <path>` target (`workspace.GuardStoreUpgrade`), so `flow import`/`flow export` cannot migrate a database outside the workspace without a rollback point. The database copy is the authoritative artifact: if the optional markdown export fails, the snapshot is kept and the failure is recorded in `snapshot.json` (`markdown: false`, `markdownError`) instead of aborting the command.
 
 ---
 
@@ -144,13 +156,15 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 | Package | Role |
 |---|---|
 | `cmd/flow` | CLI parsing, mode resolution, process orchestration |
-| `internal/workspace` | Discovery, filesystem mutations, path contracts |
-| `internal/markdown` | Parse/validate/serialize frontmatter + body |
-| `internal/index` | Schema, rebuild, queries, projections |
+| `internal/store` | Canonical `flow.db`: schema, transactions, CRUD, revisions, integrity/backup, health |
+| `internal/workspace` | Discovery, path/config contracts, store-backed document load/mutations and bootstrap import |
+| `internal/blockjson` | Markdown ↔ Editor.js block-JSON codec (Go) |
+| `internal/markdown` | Frontmatter/body model used for parsing (import) and serializing (export); no longer a live read path |
+| `internal/index` | Derived-index schema, store-projected rebuild, queries, projections. Production files contain no Markdown/file-reading path (guarded by a test); Markdown fixtures are rebuilt only from `_test.go` code. |
 | `internal/graph` | Layering/composition for index & API |
 | `internal/httpapi` | Loopback JSON API + static serving (embeds `static/`) |
 | `internal/execution` | Env overlay + shell execution for commands |
-| `internal/config` | `flow.yaml` read/write & defaults (including `integrations.jira.<alias>` / `aha.<alias>` map) |
+| `internal/config` | Workspace config model, defaults, normalization, and validation; YAML parse/marshal is retained only for the one-shot import of a legacy `flow.yaml` (persistence now lives in `internal/store`) |
 | `internal/credentials` | Per-workspace `credentials` (0600) read/write for `jira`/`aha` tokens per alias, `FLOW_*_TOKEN` env fallback |
 | `internal/core` | **Shared orchestration** — `cli`/`server`/`desktop` agnostic |
 | `internal/desktop` | Wails adapter: `runner.go`, `runner_wails.go` (`//go:build wails`) vs `runner_stub.go` (`!wails`), `backend.go`/`app.go`, `icon_*`/`linux_integration.go` |
@@ -176,7 +190,7 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 * **CLI:** `flow init`, `flow create/update/delete`, `flow search`, `flow node ...`, `flow run`, `flow service [stop]`, `flow desktop [stop]`, `flow skill ...`, `flow roadmap`, `flow sync` (tracker mirrors).
 * **HTTP API** (`internal/httpapi`): workspace/home/document/graph CRUD, canvas & layout persistence, search/node views, reference lookups, UI controls. Used by both web and desktop — no direct frontend filesystem access.
 * **Installer:** `curl -fsSL .../flow-install.sh | bash` (latest) or `bash flow-install.sh 0.10.2`. Env: `FLOW_INSTALL_DIR`, `FLOW_RELEASE_REPO`, `FLOW_RELEASE_BASE_URL`, `FLOW_TARGET_OS`/`ARCH`, `FLOW_INSTALL_DRY_RUN`.
-* **Sync:** `flow sync --service jira --alias <alias>` / `flow sync jira` (legacy) mirrors to `external/jira/<PROJECT>/`. Host/projects live in `.flow/config/flow.yaml` per workspace; tokens live in `.flow/config/credentials` (0600, per-workspace, `jira:<alias>` → `email`/`token`), with env override `FLOW_JIRA_API_TOKEN` / `FLOW_JIRA_API_TOKEN_<ALIAS>` / `FLOW_JIRA_EMAIL`. Global vs local: `flow sync` uses local workspace, `flow -g sync` uses global workspace — each has its own `flow.yaml` + `credentials`. Configure via `flow sync configure --service jira --alias j1` (interactive like `aws configure`: prompts for host, email, hidden token, projects; `--host`/`--email`/`--token`/`--project` for non-interactive) or legacy `flow configure --jira-host` (default alias).
+* **Sync:** `flow sync --service jira --alias <alias>` / `flow sync jira` (legacy) mirrors to `external/jira/<PROJECT>/`. Host/projects live in the workspace store (`flow.db`) per workspace; tokens live in `.flow/config/credentials` (0600, per-workspace, `jira:<alias>` → `email`/`token`), with env override `FLOW_JIRA_API_TOKEN` / `FLOW_JIRA_API_TOKEN_<ALIAS>` / `FLOW_JIRA_EMAIL`. Global vs local: `flow sync` uses local workspace, `flow -g sync` uses global workspace — each has its own `flow.db` + `credentials`. Configure via `flow sync configure --service jira --alias j1` (interactive like `aws configure`: prompts for host, email, hidden token, projects; `--host`/`--email`/`--token`/`--project` for non-interactive) or legacy `flow configure --jira-host` (default alias).
 
 ---
 
@@ -186,9 +200,9 @@ All three share `internal/core`.
 
 * **CLI:** direct command execution.
 * **Service:** `flow service` spawns `--serve-internal` child, allocates per-workspace loopback port, opens browser. `flow service stop` shuts it down.
-* **Desktop:** `flow desktop` resolves local/global scope via `internal/workspace`, bootstraps files/index, builds `desktop.Backend` context. `runner_stub.go` returns a friendly error unless built with `wails`; `runner_wails.go` reuses `httpapi.NewMux` as the Wails `AssetServer.Handler` so the React app is unchanged.
+* **Desktop:** `flow desktop` resolves local/global scope via `internal/workspace`, bootstraps the store (importing legacy Markdown once), builds `desktop.Backend` context. `runner_stub.go` returns a friendly error unless built with `wails`; `runner_wails.go` reuses `httpapi.NewMux` as the Wails `AssetServer.Handler` so the React app is unchanged.
 
-**Workspace switching:** rebuilds the selected workspace's index before returning workspace/graph data — both service and desktop reflect on-disk changes immediately. A `Loading workspace...` indicator covers the switch.
+**Workspace switching:** opens the selected workspace's store and projects its derived index before returning workspace/graph data, so both service and desktop reflect the canonical DB immediately. A `Loading workspace...` indicator covers the switch.
 
 **Branding:** Linux uses `internal/desktop/assets/flow_logo_linux.png` → `~/.local/share/applications/flow.desktop`; macOS Dock icon via `applyMacOSDockIcon()` for raw-binary runs. Program split stays clean: `internal/core` (logic), `internal/httpapi`/`cmd/flow`/`internal/desktop` (adapters).
 
@@ -196,9 +210,11 @@ All three share `internal/core`.
 
 ## Core Flows
 
-**Init:** resolve workspace → ensure dirs/files → build/verify index.
+**Init:** resolve workspace → ensure dirs → open/create `flow.db` (migrating the schema) → import legacy `.flow/data` once if the DB is empty → import a legacy `flow.yaml` into the store once and archive it → project the derived index → return.
 
-**Mutation (CLI + UI):** validate → **write Markdown** → refresh index → return read model.
+**Mutation (CLI + UI):** validate → **single DB transaction** (documents + revision) → project the derived index → return read model. No Markdown file is written.
+
+**Export/Import:** `flow export` reads the store and replaces the Markdown tree crash-safely — the new tree is rendered into a temp sibling, the previous tree is moved aside (never deleted), the new tree is activated, and the parked copy is dropped only after activation succeeds, so a crash or a failed activation leaves the previous tree intact and restored. `flow import` reads a Markdown tree into the store with a timestamped source backup and writes it in **one transaction**, so a malformed file or a write failure leaves the database unchanged. These are the only normal read/write paths for `.flow/data`.
 
 **Service/Desktop:** start loopback server on per-workspace port → serve embedded frontend → frontend drives API.
 
@@ -213,10 +229,10 @@ All three share `internal/core`.
 `PATCH /api/graphs/<path>` with `{ name: "<new-full-path>" }` → `workspace.RenameGraph`:
 
 1. Validate source/target.
-2. `os.Rename` the whole directory (including sub-graphs).
+2. Update the stored `graph` and `path` columns of every document in the graph (including sub-graphs); an on-disk graph directory, when one exists, is renamed for export-tree consistency, while every attachment row under it is repathed so it keeps matching its document.
 3. `planGraphReferenceRewriteWrites` diffs old vs new breadcrumbs and rewrites stale `[[Breadcrumb > Path]]` in every workspace doc.
 4. Remap graph directory colors.
-5. Rebuild index for path-derived fields.
+5. Refresh the derived index from the store.
 
 *Safety:* `NodeLink` by ID and `[[doc-id]]` never break; `[[Title]]` may need disambiguation after scope changes.
 
@@ -269,17 +285,26 @@ Loading thread panels show a pulsing **skeleton** (header + body lines) to avoid
 
 > Must always hold — break one, break Flow.
 
-* ✅ Markdown on disk is **always** canonical.
-* ✅ Index is derivable; `flow.index` missing → **rebuild succeeds**.
+* ✅ `.flow/config/flow.db` is **always** canonical; nothing else holds durable content.
+* ✅ The normal path never reads `.flow/data`; Markdown is written only by `flow export` / pre-upgrade snapshots and read only by `flow import`.
+* ✅ `flow.index` is a derived cache projected from `flow.db`; it is always reproducible from the DB, is never built from Markdown files, and holds no user state (configuration and layout live in the store).
+* ✅ `internal/index` production code cannot read documents from disk: the Markdown-scanning rebuild was removed, and a guard test fails if any production file in the package parses Markdown or opens a file.
+* ✅ Workspace configuration is canonical in `flow.db` — no `flow.yaml` exists; a legacy file is imported once on first open and archived under `backups/`, it is never a runtime read path.
+* ✅ Every mutation is one DB transaction and appends a `document_revisions` snapshot; a failed write cannot leave partial content.
+* ✅ Revision history is bounded: every revision append prunes to the newest `DefaultRevisionRetention` (50) snapshots for that document, and `PruneRevisions` applies the same cap database-wide. The newest revision is always kept.
+* ✅ Import is all-or-nothing (one transaction, files parsed before the store is touched) and export replacement never deletes the previous tree before the new one is live.
+* ✅ `flow import --prune` deletes only what it proved stored: Markdown by id read-back, assets by byte-for-byte read-back, and only after a mandatory backup. `.flow/data` can therefore hold no content while `flow export` and the workspace/graph archives still emit every document and every inlined asset.
+* ✅ Every uploaded asset's bytes are inlined in its `attachments` row and the upload writes no file; `GET /api/files` serves from the store (with a disk fallback for legacy rows). Deleting a document removes its rows and any files they name — uploads never leave untracked files and deletes never leave orphaned ones.
+* ✅ A version upgrade or risky migration writes a rollback snapshot under `.flow/config/backups/` before mutating — including for an explicit `--store` database, which resolves the same guard before the store is opened.
+* ✅ A snapshot is only abandoned when its database copy could not be taken; a failed markdown export leaves the usable database copy in place and explains itself in the manifest.
 * ✅ Local and Global modes are deterministic (same schema/behavior).
-* ✅ All mutations keep Markdown schema-valid.
-* ✅ Layout/appearance state is auxiliary (non-canonical).
+* ✅ The derived index is auxiliary (non-canonical); layout and appearance state are canonical in the store, not in the index.
 
 ---
 
 ## Development Workflow & Agent Skills
 
-Flow eats its own dog food: work is tracked as Markdown task/note nodes under `.flow/data/content`.
+Flow eats its own dog food: work is tracked as task/note documents in the canonical `flow.db` store (exported as Markdown under `.flow/data/content`).
 
 **Single skill, embedded in the binary:**
 
@@ -303,7 +328,7 @@ skillcontent.go embeds packaging/skills/ → flow skill list / flow skill conten
 
 ## Quality Strategy
 
-* Go: `go test ./internal/... ./cmd/flow` (markdown/index/graph/workspace/config).
+* Go: `go test ./internal/... ./cmd/flow` (store/blockjson/markdown/index/graph/workspace/config).
 * Frontend: Vitest component tests + Playwright visual regression.
 * API & CLI: handler/server tests, command behavior tests.
 

@@ -1,0 +1,582 @@
+package blockjson
+
+import (
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	east "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
+)
+
+// TaskList is intentionally NOT enabled: task markers are detected textually so
+// the codec controls checkbox nesting rather than goldmark's flat checkbox
+// node. Tables and strikethrough match the frontend remark-gfm behavior.
+var markdownParser = goldmark.New(
+	goldmark.WithExtensions(extension.Table, extension.Strikethrough),
+)
+
+var checkboxPattern = regexp.MustCompile(`^\[([ xX])\]\s*`)
+
+func parseMarkdown(markdown string) []Block {
+	if strings.TrimSpace(markdown) == "" {
+		return []Block{paragraphBlock("")}
+	}
+
+	source := []byte(markdown)
+	document := markdownParser.Parser().Parse(text.NewReader(source))
+
+	blocks := make([]Block, 0)
+	for child := document.FirstChild(); child != nil; child = child.NextSibling() {
+		blocks = append(blocks, blocksForNode(child, source)...)
+	}
+	if len(blocks) == 0 {
+		blocks = append(blocks, paragraphBlock(""))
+	}
+	return blocks
+}
+
+func blocksForNode(node ast.Node, source []byte) []Block {
+	switch node.Kind() {
+	case ast.KindParagraph, ast.KindTextBlock:
+		return []Block{paragraphFromNode(node, source)}
+	case ast.KindHeading:
+		return []Block{headingFromNode(node.(*ast.Heading), source)}
+	case ast.KindList:
+		return []Block{listFromNode(node.(*ast.List), source)}
+	case ast.KindBlockquote:
+		return []Block{quoteFromNode(node, source)}
+	case ast.KindFencedCodeBlock:
+		return []Block{fencedCodeFromNode(node.(*ast.FencedCodeBlock), source)}
+	case ast.KindCodeBlock:
+		return []Block{{
+			Type: "code",
+			Data: map[string]any{"code": linesValue(node, source), "lang": ""},
+		}}
+	case east.KindTable:
+		return []Block{tableFromNode(node, source)}
+	case ast.KindThematicBreak:
+		return []Block{{Type: "delimiter", Data: map[string]any{}}}
+	default:
+		return []Block{rawBlock(node, source)}
+	}
+}
+
+func paragraphFromNode(node ast.Node, source []byte) Block {
+	if node.ChildCount() == 1 {
+		switch child := node.FirstChild(); child.Kind() {
+		case ast.KindImage:
+			// Editor.js's image tool renders only from `file.url` (its data setter
+			// reads `file` and ignores a top-level `url`) and takes the alt text
+			// from `caption`, so the parser emits the tool's own shape: a paragraph
+			// parsed out of Markdown must show its picture, not an empty uploader.
+			image := child.(*ast.Image)
+			return Block{
+				Type: "image",
+				Data: map[string]any{
+					"file":    map[string]any{"url": string(image.Destination)},
+					"caption": plainText(image, source),
+				},
+			}
+		case ast.KindLink:
+			// A paragraph that is nothing but a simple asset link becomes an
+			// embed block (PDF reader or attachment); anything else stays a
+			// paragraph so no surrounding text is lost.
+			if asset, ok := assetLinkFromLink(child.(*ast.Link), source); ok {
+				return assetBlockFor(asset)
+			}
+		}
+	}
+	return paragraphBlock(renderInlineChildren(node, source))
+}
+
+// assetLink is the parsed form of a `/api/files?path=…` link.
+type assetLink struct {
+	href      string
+	name      string
+	extension string
+	isPDF     bool
+}
+
+// assetLinkFromLink parses a `/api/files?path=…` link into its asset parts and
+// reports false when the paragraph must stay a plain paragraph.
+//
+// Deliberately conservative so the promotion is lossless: only a link whose
+// label is a single plain-text run is embedded. A label with inline formatting,
+// or one containing `[`/`]` (which the link syntax cannot re-emit verbatim),
+// stays an ordinary paragraph link.
+func assetLinkFromLink(link *ast.Link, source []byte) (assetLink, bool) {
+	if link.ChildCount() != 1 || link.FirstChild().Kind() != ast.KindText {
+		return assetLink{}, false
+	}
+	label := plainText(link, source)
+	if strings.TrimSpace(label) == "" || strings.ContainsAny(label, "[]") {
+		return assetLink{}, false
+	}
+
+	parsed, err := url.Parse(string(link.Destination))
+	if err != nil || parsed.Path != "/api/files" {
+		return assetLink{}, false
+	}
+	rawPath := strings.TrimSpace(parsed.Query().Get("path"))
+	if rawPath == "" {
+		return assetLink{}, false
+	}
+
+	// The query parser decodes once; the frontend decodes the result again, so
+	// an escaped path (a file name containing `%`) resolves identically here.
+	path := rawPath
+	if decoded, err := url.QueryUnescape(rawPath); err == nil {
+		path = decoded
+	}
+
+	segments := strings.Split(path, "/")
+	fileSegment := segments[len(segments)-1]
+	extension := ""
+	if dot := strings.LastIndex(fileSegment, "."); dot > 0 {
+		extension = strings.ToLower(fileSegment[dot+1:])
+	}
+
+	href := parsed.Path
+	if parsed.RawQuery != "" {
+		href += "?" + parsed.RawQuery
+	}
+
+	return assetLink{
+		href:      href,
+		name:      label,
+		extension: extension,
+		isPDF:     extension == "pdf",
+	}, true
+}
+
+// assetBlockFor picks the block an asset link becomes: a PDF reader, otherwise
+// an attachment.
+func assetBlockFor(asset assetLink) Block {
+	if asset.isPDF {
+		return Block{Type: "pdf", Data: map[string]any{"url": asset.href, "name": asset.name}}
+	}
+	return Block{
+		Type: "attachment",
+		Data: map[string]any{"file": map[string]any{
+			"url":       asset.href,
+			"name":      asset.name,
+			"extension": asset.extension,
+		}},
+	}
+}
+
+func paragraphBlock(text string) Block {
+	return Block{Type: "paragraph", Data: map[string]any{"text": text}}
+}
+
+func headingFromNode(heading *ast.Heading, source []byte) Block {
+	// Setext headings (text underlined with === or ---) are kept verbatim: the
+	// header tool only emits ATX (`## text`), so re-serializing a setext heading
+	// would split its multi-line text into separate blocks on the next parse.
+	if !strings.HasPrefix(strings.TrimLeft(nodeSource(heading, source), " \t"), "#") {
+		return setextRawBlock(heading, source)
+	}
+	if heading.Level >= 1 && heading.Level <= MaxHeadingLevel {
+		return Block{
+			Type: "header",
+			Data: map[string]any{
+				"text":  renderInlineChildren(heading, source),
+				"level": heading.Level,
+			},
+		}
+	}
+	return rawBlock(heading, source)
+}
+
+func listFromNode(list *ast.List, source []byte) Block {
+	hasCheckbox := false
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		if _, ok := itemCheckState(item, source); ok {
+			hasCheckbox = true
+			break
+		}
+	}
+
+	if hasCheckbox {
+		return Block{
+			Type: "checklist",
+			Data: map[string]any{"items": checkItemsFromList(list, source)},
+		}
+	}
+
+	style := "unordered"
+	if list.IsOrdered() {
+		style = "ordered"
+	}
+	return Block{
+		Type: "nested-list",
+		Data: map[string]any{
+			"style": style,
+			"items": listItemsFromList(list, source, list.IsOrdered()),
+		},
+	}
+}
+
+func listItemsFromList(list ast.Node, source []byte, ordered bool) []ListItem {
+	items := make([]ListItem, 0, list.ChildCount())
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		items = append(items, listItemFromNode(item, source, ordered))
+	}
+	return items
+}
+
+func listItemFromNode(item ast.Node, source []byte, ordered bool) ListItem {
+	contentParts := make([]string, 0)
+	nested := make([]ListItem, 0)
+
+	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
+		switch child.Kind() {
+		case ast.KindParagraph, ast.KindTextBlock:
+			contentParts = append(contentParts, renderInlineChildren(child, source))
+		case ast.KindList:
+			nested = append(nested, listItemsFromList(child, source, child.(*ast.List).IsOrdered())...)
+		default:
+			if text := blockChildText(child, source); text != "" {
+				contentParts = append(contentParts, escapeHTML(text))
+			}
+		}
+	}
+
+	return ListItem{
+		Content: strings.Join(contentParts, "<br>"),
+		Items:   nested,
+		Ordered: ordered,
+	}
+}
+
+func checkItemsFromList(list ast.Node, source []byte) []CheckItem {
+	items := make([]CheckItem, 0, list.ChildCount())
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		checked, _ := itemCheckState(item, source)
+
+		contentParts := make([]string, 0)
+		nested := make([]CheckItem, 0)
+		for child := item.FirstChild(); child != nil; child = child.NextSibling() {
+			switch child.Kind() {
+			case ast.KindParagraph, ast.KindTextBlock:
+				contentParts = append(contentParts, renderInlineChildren(child, source))
+			case ast.KindList:
+				nested = append(nested, checkItemsFromList(child, source)...)
+			default:
+				if text := blockChildText(child, source); text != "" {
+					contentParts = append(contentParts, escapeHTML(text))
+				}
+			}
+		}
+
+		items = append(items, CheckItem{
+			Text:    stripCheckboxMarker(strings.Join(contentParts, "<br>")),
+			Checked: checked,
+			Items:   nested,
+		})
+	}
+	return items
+}
+
+// itemCheckState reports whether a list item carries a task checkbox and
+// whether it is checked.
+func itemCheckState(item ast.Node, source []byte) (bool, bool) {
+	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
+		if child.Kind() != ast.KindParagraph && child.Kind() != ast.KindTextBlock {
+			continue
+		}
+		match := checkboxPattern.FindStringSubmatch(plainText(child, source))
+		if match == nil {
+			return false, false
+		}
+		return match[1] != " ", true
+	}
+	return false, false
+}
+
+func stripCheckboxMarker(text string) string {
+	return checkboxPattern.ReplaceAllString(text, "")
+}
+
+// blockChildText renders block content nested inside a list item (fenced code,
+// indented code, quotes) as text. Code bodies live in Line segments rather than
+// text nodes, so a plain text walk would drop them entirely.
+func blockChildText(node ast.Node, source []byte) string {
+	switch node.Kind() {
+	case ast.KindFencedCodeBlock, ast.KindCodeBlock:
+		return linesValue(node, source)
+	case ast.KindBlockquote:
+		return stripHTMLTags(blockChildrenToHTML(node, source))
+	default:
+		return plainText(node, source)
+	}
+}
+
+func quoteFromNode(node ast.Node, source []byte) Block {
+	return Block{Type: "quote", Data: map[string]any{"text": blockChildrenToHTML(node, source)}}
+}
+
+func blockChildrenToHTML(node ast.Node, source []byte) string {
+	parts := make([]string, 0)
+	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		switch child.Kind() {
+		case ast.KindParagraph, ast.KindTextBlock:
+			parts = append(parts, renderInlineChildren(child, source))
+		case ast.KindBlockquote:
+			parts = append(parts, blockChildrenToHTML(child, source))
+		case ast.KindList:
+			parts = append(parts, listPlainText(child, source))
+		default:
+			if plain := plainText(child, source); plain != "" {
+				parts = append(parts, plain)
+			}
+		}
+	}
+	return strings.Join(parts, "<br>")
+}
+
+func listPlainText(list ast.Node, source []byte) string {
+	lines := make([]string, 0)
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		parts := make([]string, 0)
+		for child := item.FirstChild(); child != nil; child = child.NextSibling() {
+			if child.Kind() == ast.KindParagraph || child.Kind() == ast.KindTextBlock {
+				parts = append(parts, renderInlineChildren(child, source))
+			}
+		}
+		lines = append(lines, strings.Join(parts, " "))
+	}
+	return strings.Join(lines, "<br>")
+}
+
+func fencedCodeFromNode(node *ast.FencedCodeBlock, source []byte) Block {
+	lang := string(node.Language(source))
+	code := linesValue(node, source)
+	if lang == "mermaid" || lang == "excalidraw" || lang == "math" {
+		return Block{Type: lang, Data: map[string]any{"code": code, "lang": lang}}
+	}
+	if lang == "flow-command" {
+		if documentID, task, ok := commandFromFence(code); ok {
+			data := map[string]any{"documentId": documentID}
+			if task != "" {
+				data["task"] = task
+			}
+			return Block{Type: "command", Data: data}
+		}
+		// A fence with no document id is not a usable command reference; keep it
+		// as ordinary code so nothing is lost.
+	}
+	return Block{Type: "code", Data: map[string]any{"code": code, "lang": lang}}
+}
+
+// commandFromFence parses a `flow-command` fence body: the first non-empty line
+// is the command document id, a second non-empty line the optional pinned task.
+// It reports false when the fence carries no id, so the caller keeps it as code.
+func commandFromFence(code string) (string, string, bool) {
+	lines := make([]string, 0, 2)
+	for _, line := range strings.Split(code, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	if len(lines) == 0 {
+		return "", "", false
+	}
+	task := ""
+	if len(lines) > 1 {
+		task = lines[1]
+	}
+	return lines[0], task, true
+}
+
+func tableFromNode(node ast.Node, source []byte) Block {
+	rows := make([][]string, 0)
+	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		if child.Kind() != east.KindTableHeader && child.Kind() != east.KindTableRow {
+			continue
+		}
+		row := make([]string, 0)
+		for cell := child.FirstChild(); cell != nil; cell = cell.NextSibling() {
+			if cell.Kind() != east.KindTableCell {
+				continue
+			}
+			row = append(row, cellText(renderInlineChildren(cell, source)))
+		}
+		rows = append(rows, row)
+	}
+	return Block{Type: "table", Data: map[string]any{"content": rows}}
+}
+
+// setextRawBlock slices a setext heading including its underline line. The
+// node's lines cover only the text lines, so a plain slice would drop the
+// `===`/`---` underline and turn the heading into a paragraph on re-parse.
+func setextRawBlock(node ast.Node, source []byte) Block {
+	lines := node.Lines()
+	if lines == nil || lines.Len() == 0 {
+		return rawBlock(node, source)
+	}
+
+	start := lines.At(0).Start
+	for start > 0 && source[start-1] != '\n' {
+		start--
+	}
+
+	stop := lines.At(lines.Len() - 1).Stop
+	for stop < len(source) && source[stop] != '\n' {
+		stop++
+	}
+	if stop < len(source) {
+		stop++ // consume the newline, then take the underline line
+		for stop < len(source) && source[stop] != '\n' {
+			stop++
+		}
+	}
+
+	if start < 0 || stop > len(source) || start > stop {
+		return rawBlock(node, source)
+	}
+	return Block{Type: "rawMarkdown", Data: map[string]any{"source": string(source[start:stop])}}
+}
+
+func rawBlock(node ast.Node, source []byte) Block {
+	return Block{Type: "rawMarkdown", Data: map[string]any{"source": nodeSource(node, source)}}
+}
+
+func nodeSource(node ast.Node, source []byte) string {
+	lines := node.Lines()
+	if lines == nil || lines.Len() == 0 {
+		return ""
+	}
+	start := lines.At(0).Start
+	stop := lines.At(lines.Len() - 1).Stop
+	if start < 0 || stop > len(source) || start > stop {
+		return ""
+	}
+	// Expand the start back to the beginning of its line so constructs whose
+	// Lines() begin after a marker (headings) keep the marker in the fallback.
+	for start > 0 && source[start-1] != '\n' {
+		start--
+	}
+	return string(source[start:stop])
+}
+
+func linesValue(node ast.Node, source []byte) string {
+	lines := node.Lines()
+	if lines == nil {
+		return ""
+	}
+	parts := make([]string, 0, lines.Len())
+	for index := 0; index < lines.Len(); index++ {
+		segment := lines.At(index)
+		// Fenced/indented code segments include their trailing line ending;
+		// Editor.js code fields do not, so each line is trimmed and rejoined.
+		parts = append(parts, strings.TrimSuffix(string(segment.Value(source)), "\n"))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// renderInlineChildren converts a block's inline children into the HTML
+// fragment Editor.js block tools store.
+func renderInlineChildren(node ast.Node, source []byte) string {
+	var builder strings.Builder
+	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		builder.WriteString(renderInline(child, source))
+	}
+	return builder.String()
+}
+
+func renderInline(node ast.Node, source []byte) string {
+	switch node.Kind() {
+	case ast.KindText:
+		textNode := node.(*ast.Text)
+		output := escapeHTML(string(textNode.Segment.Value(source)))
+		if textNode.HardLineBreak() {
+			return output + "<br>"
+		}
+		if textNode.SoftLineBreak() {
+			return output + "\n"
+		}
+		return output
+	case ast.KindString:
+		return escapeHTML(string(node.(*ast.String).Value))
+	case ast.KindCodeSpan:
+		return "<code>" + escapeHTML(plainText(node, source)) + "</code>"
+	case ast.KindEmphasis:
+		emphasis := node.(*ast.Emphasis)
+		tag := "i"
+		if emphasis.Level == 2 {
+			tag = "b"
+		}
+		return "<" + tag + ">" + renderInlineChildren(node, source) + "</" + tag + ">"
+	case east.KindStrikethrough:
+		return "<s>" + renderInlineChildren(node, source) + "</s>"
+	case ast.KindLink:
+		link := node.(*ast.Link)
+		return `<a href="` + escapeHref(string(link.Destination)) + `">` + renderInlineChildren(node, source) + `</a>`
+	case ast.KindAutoLink:
+		autoLink := node.(*ast.AutoLink)
+		return `<a href="` + escapeHref(string(autoLink.URL(source))) + `">` + escapeHTML(string(autoLink.Label(source))) + `</a>`
+	case ast.KindImage:
+		// Inline images (not a paragraph on their own) keep their alt text.
+		return escapeHTML(plainText(node, source))
+	case ast.KindRawHTML:
+		return escapeHTML(rawHTMLValue(node.(*ast.RawHTML), source))
+	default:
+		return renderInlineChildren(node, source)
+	}
+}
+
+func rawHTMLValue(node *ast.RawHTML, source []byte) string {
+	var builder strings.Builder
+	for index := 0; index < node.Segments.Len(); index++ {
+		segment := node.Segments.At(index)
+		builder.Write(segment.Value(source))
+	}
+	return builder.String()
+}
+
+// plainText collects the raw text of a node subtree.
+func plainText(node ast.Node, source []byte) string {
+	var builder strings.Builder
+	_ = ast.Walk(node, func(current ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch typed := current.(type) {
+		case *ast.Text:
+			builder.Write(typed.Segment.Value(source))
+		case *ast.String:
+			builder.Write(typed.Value)
+		}
+		return ast.WalkContinue, nil
+	})
+	return builder.String()
+}
+
+var breakTagPattern = regexp.MustCompile(`(?i)<br\s*/?>`)
+
+// cellText flattens inline HTML to plain text for table cells.
+func cellText(html string) string {
+	withSpacedBreaks := breakTagPattern.ReplaceAllString(html, " ")
+	return strings.TrimSpace(unescapeHTML(stripHTMLTags(withSpacedBreaks)))
+}
+
+func stripHTMLTags(html string) string {
+	var builder strings.Builder
+	inTag := false
+	for _, r := range html {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag:
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
+}

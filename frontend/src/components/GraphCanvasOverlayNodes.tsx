@@ -1,16 +1,326 @@
-import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, File as FileIcon, Download, ExternalLink } from "lucide-react";
 
 import { graphDirectoryColorHex } from "../lib/graphColors";
 import { graphCanvasTypeClassName, graphCanvasTypeLabel, TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { graphCanvasOverlayPosition } from "../lib/graphCanvasUtils";
-import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
+import type { GraphCanvasOverlayActions, GraphCanvasOverlayController } from "./graphCanvasOverlayController";
+import type { GraphCanvasFlowNodeData } from "../types";
+import type { Node } from "@xyflow/react";
 
 export interface GraphCanvasOverlayNodesProps {
   controller: GraphCanvasOverlayController;
   graphCanvasShellRef: RefObject<HTMLDivElement | null>;
 }
+
+/** Callbacks shared by every row; identities are stable across renders so the
+ * memoized rows only re-render when their per-node inputs change. */
+type OverlayNodeRowHandlers = {
+  onDraftTitleChange: (nodeId: string, value: string) => void;
+  onDraftDescriptionChange: (nodeId: string, value: string) => void;
+  commitTitle: (nodeId: string, fallbackTitle: string) => void;
+  commitDescription: (nodeId: string, fallbackDescription: string) => void;
+  handleTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string) => void;
+  handleDescriptionKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string) => void;
+  beginResize: (event: ReactPointerEvent<HTMLDivElement>, nodeId: string, width: number, height: number, axis: "horizontal" | "vertical" | "both", zoom?: number) => void;
+  openNodeContextMenu: (event: ReactMouseEvent<HTMLDivElement>, nodeId: string) => void;
+};
+
+type OverlayNodeRowProps = {
+  node: Node<GraphCanvasFlowNodeData>;
+  draftTitle: string | undefined;
+  draftDescription: string | undefined;
+  isShiftSelected: boolean;
+  /** Index within the shift-selection order; -1 when not shift-selected. */
+  shiftSelectionIndex: number;
+  actions: GraphCanvasOverlayActions;
+  handlers: OverlayNodeRowHandlers;
+};
+
+/**
+ * OverlayNodeRow renders one canvas node's interactive content (drag zone,
+ * card, connect handles). It is memoized on content-only props: the viewport
+ * transform lives on the wrapper div in GraphCanvasOverlayNodes, so panning,
+ * zooming, and dragging other nodes re-render just the cheap wrapper and skip
+ * this subtree entirely.
+ */
+const OverlayNodeRow = memo(function OverlayNodeRow({
+  node,
+  draftTitle,
+  draftDescription,
+  isShiftSelected,
+  shiftSelectionIndex,
+  actions,
+  handlers,
+}: OverlayNodeRowProps) {
+  const {
+    onNodePointerDown,
+    onHandlePointerDown,
+    onNodeStatusChange,
+  } = actions;
+  const graphColor = graphDirectoryColorHex(node.data.graphColor);
+  const nodeWidth = node.data.width ?? 288;
+  const nodeHeight = node.data.height ?? 130;
+  const splitExpandedNode = node.data.isExpanded;
+  const nodeStyle = {
+    ...(graphColor ? ({ "--graph-node-color": graphColor } as CSSProperties) : {}),
+    width: `${nodeWidth}px`,
+    height: `${nodeHeight}px`,
+    minHeight: `${nodeHeight}px`,
+    ...(splitExpandedNode ? ({ "--graph-node-core-height": `${node.data.baseHeight}px` } as CSSProperties) : {}),
+  } as CSSProperties;
+  const draftDescriptionValue = draftDescription ?? node.data.description ?? "";
+  return (
+    <>
+      <div
+        className="canvas-node-drag-zone"
+        onPointerDown={(event) => onNodePointerDown(event, node.id)}
+      >
+        <article
+          className={[
+            "graph-canvas-node",
+            `graph-canvas-node-${graphCanvasTypeClassName(node.data.type)}`,
+            graphColor ? "graph-canvas-node-tinted" : "",
+            node.data.isExpanded ? "graph-canvas-node-expanded" : "",
+            splitExpandedNode ? "graph-canvas-node-split" : "",
+            node.data.isCanvasSelected ? "graph-canvas-node-selected" : "",
+            node.data.isPanelDocument ? "graph-canvas-node-panel" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          style={nodeStyle}
+        >
+          {splitExpandedNode ? (
+            <>
+              <section className="graph-canvas-node-core">
+                <div className="graph-canvas-node-topline">
+                  <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
+                  <input
+                    type="text"
+                    className="graph-canvas-node-title-input"
+                    value={draftTitle ?? node.data.title}
+                    placeholder="Untitled"
+                    onChange={(event) => handlers.onDraftTitleChange(node.id, event.target.value)}
+                    onBlur={() => handlers.commitTitle(node.id, node.data.title ?? "")}
+                    onKeyDown={(event) => handlers.handleTitleKeyDown(event, node.id, node.data.title ?? "")}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    aria-label={`Title for ${node.data.title}`}
+                  />
+                  {node.data.type === "task" ? (
+                    <select
+                      className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
+                      value={node.data.status ?? ""}
+                      onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      aria-label={`Status for ${node.data.title}`}
+                    >
+                      <option value="">No status</option>
+                      {TASK_STATUS_OPTIONS.map((status) => (
+                        <option key={status} value={status}>{status}</option>
+                      ))}
+                      {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
+                        <option value={node.data.status}>{node.data.status}</option>
+                      ) : null}
+                    </select>
+                  ) : null}
+                </div>
+                <input
+                  type="text"
+                  className="graph-canvas-node-description-input"
+                  value={draftDescriptionValue}
+                  placeholder="Add a short description"
+                  onChange={(event) => handlers.onDraftDescriptionChange(node.id, event.target.value)}
+                  onBlur={() => handlers.commitDescription(node.id, node.data.description ?? "")}
+                  onKeyDown={(event) => handlers.handleDescriptionKeyDown(event, node.id, node.data.description ?? "")}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  aria-label={`Description for ${node.data.title}`}
+                />
+                {node.data.previewKind === "image" && node.data.previewURL ? (
+                  <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
+                    <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />
+                  </div>
+                ) : null}
+                {node.data.previewKind === "pdf" && node.data.previewURL ? (
+                  <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
+                    <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
+                      <FileIcon size={14} />
+                    </span>
+                    <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "PDF document"}</span>
+                  </div>
+                ) : null}
+                {node.data.previewKind === "file" ? (
+                  <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
+                    <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
+                      <FileIcon size={14} />
+                    </span>
+                    <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "Attached file"}</span>
+                  </div>
+                ) : null}
+                {(node.data.previewKind === "image" || node.data.previewKind === "pdf" || node.data.previewKind === "file") && node.data.previewURL ? (
+                  <div className="graph-canvas-node-preview-actions" onClick={(e) => e.stopPropagation()}>
+                    {node.data.previewKind === "pdf" && (
+                      <button
+                        type="button"
+                        className="graph-canvas-node-preview-open"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          window.open(node.data.previewURL, "_blank", "noopener,noreferrer");
+                        }}
+                        aria-label={`Open PDF ${node.data.previewName ?? node.data.title}`}
+                      >
+                        <ExternalLink size={12} /> Open PDF
+                      </button>
+                    )}
+                    {(node.data.previewAssetCount ?? 1) <= 1 ? (
+                      <a
+                        className="graph-canvas-node-preview-open"
+                        href={node.data.previewURL}
+                        download={node.data.previewName ?? true}
+                        onClick={(event) => event.stopPropagation()}
+                        aria-label={`Download ${node.data.previewName ?? node.data.title}`}
+                      >
+                        <Download size={12} /> Download
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+              <section className="graph-canvas-node-expansion" aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              <div className="graph-canvas-node-topline">
+                <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
+                {node.data.type === "task" ? (
+                  <select
+                    className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
+                    value={node.data.status ?? ""}
+                    onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    aria-label={`Status for ${node.data.title}`}
+                  >
+                    <option value="">No status</option>
+                    {TASK_STATUS_OPTIONS.map((status) => (
+                      <option key={status} value={status}>{status}</option>
+                    ))}
+                    {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
+                      <option value={node.data.status}>{node.data.status}</option>
+                    ) : null}
+                  </select>
+                ) : null}
+                <span className="graph-canvas-node-graph">{node.data.graph}</span>
+              </div>
+              <strong className="graph-canvas-node-title">{node.data.title}</strong>
+              {node.data.previewKind === "image" && node.data.previewURL ? (
+                <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
+                  <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />
+                </div>
+              ) : null}
+              {node.data.previewKind === "pdf" && node.data.previewURL ? (
+                <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
+                  <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
+                    <FileIcon size={14} />
+                  </span>
+                  <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "PDF document"}</span>
+                </div>
+              ) : null}
+              {node.data.previewKind === "file" ? (
+                <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
+                  <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
+                    <FileIcon size={14} />
+                  </span>
+                  <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "Attached file"}</span>
+                </div>
+              ) : null}
+              <input
+                type="text"
+                className="graph-canvas-node-description-input"
+                value={draftDescriptionValue}
+                placeholder="Add a short description"
+                onChange={(event) => handlers.onDraftDescriptionChange(node.id, event.target.value)}
+                onBlur={() => handlers.commitDescription(node.id, node.data.description ?? "")}
+                onKeyDown={(event) => handlers.handleDescriptionKeyDown(event, node.id, node.data.description ?? "")}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                aria-label={`Description for ${node.data.title}`}
+              />
+              {(node.data.previewKind === "image" || node.data.previewKind === "pdf" || node.data.previewKind === "file") && node.data.previewURL ? (
+                <div className="graph-canvas-node-preview-actions" onClick={(e) => e.stopPropagation()}>
+                  {node.data.previewKind === "pdf" && (
+                    <button
+                      type="button"
+                      className="graph-canvas-node-preview-open"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        window.open(node.data.previewURL, "_blank", "noopener,noreferrer");
+                      }}
+                      aria-label={`Open PDF ${node.data.previewName ?? node.data.title}`}
+                    >
+                      <ExternalLink size={12} /> Open PDF
+                    </button>
+                  )}
+                  {(node.data.previewAssetCount ?? 1) <= 1 ? (
+                    <a
+                      className="graph-canvas-node-preview-open"
+                      href={node.data.previewURL}
+                      download={node.data.previewName ?? true}
+                      onClick={(event) => event.stopPropagation()}
+                      aria-label={`Download ${node.data.previewName ?? node.data.title}`}
+                    >
+                      <Download size={12} /> Download
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+          {node.data.isCanvasSelected ? (
+            <>
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-right"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "horizontal")}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-bottom"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "vertical")}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "both")}
+                role="presentation"
+              />
+            </>
+          ) : null}
+        </article>
+      </div>
+      {isShiftSelected && (
+        <div className="canvas-selection-badge">{shiftSelectionIndex + 1}</div>
+      )}
+      {(["top", "right", "bottom", "left"] as const).map((pos) => (
+        <div
+          key={pos}
+          className={`canvas-connect-zone canvas-connect-zone-${pos}`}
+          onClick={(event) => event.stopPropagation()}
+          onPointerDown={(event) => onHandlePointerDown(event, node.id)}
+        >
+          <div className={`canvas-connect-handle canvas-connect-handle-${pos}`} />
+        </div>
+      ))}
+    </>
+  );
+});
 
 export function GraphCanvasOverlayNodes({
   controller,
@@ -27,13 +337,8 @@ export function GraphCanvasOverlayNodes({
   const {
     onNodeClick,
     onNodeDoubleClick,
-    onNodePointerDown,
-    onHandlePointerDown,
     onNodeDescriptionSave,
     onNodeTitleSave,
-    onNodeStatusChange,
-    onNodeResizePreview,
-    onNodeResizeCommit,
     onBringNodeToFront,
     onSendNodeToBack,
     onMerge,
@@ -77,22 +382,32 @@ export function GraphCanvasOverlayNodes({
       }
     };
   }, []);
-  const resizeSessionRef = useRef<{
-    nodeId: string;
-    startClientX: number;
-    startClientY: number;
-    startWidth: number;
-    startHeight: number;
-    axis: "horizontal" | "vertical" | "both";
-    zoom: number;
-    minWidth: number;
-    minHeight: number;
-    nextWidth: number;
-    nextHeight: number;
-  } | null>(null);
 
-  function handleDescriptionCommit(nodeId: string, fallbackDescription: string): void {
-    const draft = draftDescriptions[nodeId];
+  // beginResize reads the live zoom from a ref so its identity stays stable
+  // (a new callback per viewport frame would re-render every memoized row).
+  const rfViewportRef = useRef(rfViewport);
+  rfViewportRef.current = rfViewport;
+
+  const handleDraftTitleChange = useCallback((nodeId: string, value: string) => {
+    setDraftTitles((current) => ({ ...current, [nodeId]: value }));
+  }, []);
+
+  const handleDraftDescriptionChange = useCallback((nodeId: string, value: string) => {
+    setDraftDescriptions((current) => ({ ...current, [nodeId]: value }));
+  }, []);
+
+  const commitDescription = useCallback((nodeId: string, fallbackDescription: string) => {
+    // Read before clearing: the ref mirrors the latest committed render, and
+    // the state update below only lands on the next render.
+    const draft = draftDescriptionsRef.current[nodeId];
+    setDraftDescriptions((current) => {
+      if (current[nodeId] === undefined) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[nodeId];
+      return next;
+    });
     if (draft === undefined) {
       return;
     }
@@ -101,30 +416,27 @@ export function GraphCanvasOverlayNodes({
     if (nextDescription !== currentDescription) {
       onNodeDescriptionSave(nodeId, nextDescription);
     }
-    setDraftDescriptions((current) => {
+  }, [onNodeDescriptionSave]);
+
+  const commitTitle = useCallback((nodeId: string, fallbackTitle: string) => {
+    const draft = draftTitlesRef.current[nodeId];
+    setDraftTitles((current) => {
+      if (current[nodeId] === undefined) {
+        return current;
+      }
       const next = { ...current };
       delete next[nodeId];
       return next;
     });
-  }
-
-  function handleTitleCommit(nodeId: string, fallbackTitle: string): void {
-    const draft = draftTitles[nodeId];
     if (draft === undefined) return;
     const nextTitle = draft.trim();
     if (nextTitle === "" || nextTitle === (fallbackTitle ?? "").trim()) {
-      setDraftTitles((c) => { const n = { ...c }; delete n[nodeId]; return n; });
       return;
     }
     onNodeTitleSave(nodeId, nextTitle);
-    setDraftTitles((current) => {
-      const next = { ...current };
-      delete next[nodeId];
-      return next;
-    });
-  }
+  }, [onNodeTitleSave]);
 
-  function handleDescriptionKeyDown(event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string): void {
+  const handleDescriptionKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string) => {
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
@@ -142,9 +454,9 @@ export function GraphCanvasOverlayNodes({
       });
       (event.currentTarget as HTMLInputElement).blur();
     }
-  }
+  }, []);
 
-  function handleTitleKeyDown(event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string): void {
+  const handleTitleKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string) => {
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
@@ -154,23 +466,29 @@ export function GraphCanvasOverlayNodes({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setDraftTitles((c) => { const n = { ...c }; delete n[nodeId]; return n; });
+      setDraftTitles((current) => {
+        const next = { ...current };
+        delete next[nodeId];
+        return next;
+      });
       (event.currentTarget as HTMLInputElement).blur();
     }
-  }
+  }, []);
 
-  function beginResize(
+  const beginResize = useCallback((
     event: ReactPointerEvent<HTMLDivElement>,
     nodeId: string,
     width: number,
     height: number,
     axis: "horizontal" | "vertical" | "both",
-  ): void {
+    zoomOverride?: number,
+  ) => {
     event.preventDefault();
     event.stopPropagation();
 
-    const zoom = rfViewport.zoom > 0 ? rfViewport.zoom : 1;
-    resizeSessionRef.current = {
+    const liveViewport = rfViewportRef.current;
+    const zoom = zoomOverride ?? (liveViewport.zoom > 0 ? liveViewport.zoom : 1);
+    const resizeSessionRef = { current: {
       nodeId,
       startClientX: event.clientX,
       startClientY: event.clientY,
@@ -182,13 +500,10 @@ export function GraphCanvasOverlayNodes({
       minHeight: 96,
       nextWidth: width,
       nextHeight: height,
-    };
+    } };
 
     const handlePointerMove = (moveEvent: PointerEvent): void => {
       const session = resizeSessionRef.current;
-      if (session === null) {
-        return;
-      }
 
       const deltaX = (moveEvent.clientX - session.startClientX) / session.zoom;
       const deltaY = (moveEvent.clientY - session.startClientY) / session.zoom;
@@ -200,7 +515,7 @@ export function GraphCanvasOverlayNodes({
         : Math.max(session.minHeight, Math.round(session.startHeight + deltaY));
       session.nextWidth = nextWidth;
       session.nextHeight = nextHeight;
-      onNodeResizePreview(session.nodeId, nextWidth, nextHeight);
+      controller.actions.onNodeResizePreview(session.nodeId, nextWidth, nextHeight);
     };
 
     const finishResize = (): void => {
@@ -209,319 +524,83 @@ export function GraphCanvasOverlayNodes({
       window.removeEventListener("pointercancel", finishResize as any);
 
       const session = resizeSessionRef.current;
-      if (session !== null) {
-        onNodeResizeCommit(session.nodeId, session.nextWidth, session.nextHeight);
-      }
-      resizeSessionRef.current = null;
+      controller.actions.onNodeResizeCommit(session.nodeId, session.nextWidth, session.nextHeight);
     };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", finishResize);
     window.addEventListener("pointercancel", finishResize as any);
-  }
+  }, [controller.actions]);
+
+  const handleNodeContextMenu = useCallback((event: ReactMouseEvent<HTMLDivElement>, nodeId: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const shell = graphCanvasShellRef.current;
+    if (shell !== null) {
+      const rect = shell.getBoundingClientRect();
+      openNodeContextMenu(event.clientX - rect.left, event.clientY - rect.top, nodeId);
+    } else {
+      openNodeContextMenu(event.clientX, event.clientY, nodeId);
+    }
+  }, [graphCanvasShellRef, openNodeContextMenu]);
+
+  const rowHandlers = useMemo<OverlayNodeRowHandlers>(() => ({
+    onDraftTitleChange: handleDraftTitleChange,
+    onDraftDescriptionChange: handleDraftDescriptionChange,
+    commitTitle,
+    commitDescription,
+    handleTitleKeyDown,
+    handleDescriptionKeyDown,
+    beginResize,
+    openNodeContextMenu: handleNodeContextMenu,
+  }), [beginResize, commitDescription, commitTitle, handleDescriptionKeyDown, handleDraftDescriptionChange, handleDraftTitleChange, handleTitleKeyDown, handleNodeContextMenu]);
+
+  // O(1) membership/order lookups per row instead of includes/indexOf scans
+  // over the selection arrays (O(n²) across the full node list per render).
+  const shiftSelectionIndexById = useMemo(() => {
+    const next = new Map<string, number>();
+    shiftSelectedNodes.forEach((id, index) => next.set(id, index));
+    return next;
+  }, [shiftSelectedNodes]);
+  const intersectingSet = useMemo(() => new Set(intersectingNodeIds), [intersectingNodeIds]);
 
   return (
     <>
       {graphCanvasNodes.map((node) => {
+        // Wrapper keeps the per-frame transform; the memoized row below only
+        // re-renders when this node's content or selection state changes.
         const position = graphCanvasOverlayPosition(node);
         const screenX = position.x * rfViewport.zoom + rfViewport.x;
         const screenY = position.y * rfViewport.zoom + rfViewport.y;
-        const graphColor = graphDirectoryColorHex(node.data.graphColor);
-        const draftDescription = draftDescriptions[node.id] ?? node.data.description ?? "";
-        const isIntersecting = intersectingNodeIds.includes(node.id);
-        const isIntersectionSource = intersectingSourceNodeId === node.id && intersectingNodeIds.length > 0;
-        const nodeWidth = node.data.width ?? 288;
-        const nodeHeight = node.data.height ?? 130;
-        const splitExpandedNode = node.data.isExpanded;
-        const nodeStyle = {
-          ...(graphColor ? ({ "--graph-node-color": graphColor } as CSSProperties) : {}),
-          width: `${nodeWidth}px`,
-          height: `${nodeHeight}px`,
-          minHeight: `${nodeHeight}px`,
-          ...(splitExpandedNode ? ({ "--graph-node-core-height": `${node.data.baseHeight}px` } as CSSProperties) : {}),
-        } as CSSProperties;
+        const shiftSelectionIndex = shiftSelectionIndexById.get(node.id);
+        const isShiftSelected = shiftSelectionIndex !== undefined;
         return (
           <div
             key={node.id}
             data-nodeid={node.id}
             className={[
               "graph-canvas-overlay-node",
-              shiftSelectedNodes.includes(node.id) ? "canvas-node-shift-selected" : "",
+              isShiftSelected ? "canvas-node-shift-selected" : "",
               connectingTarget === node.id ? "canvas-node-connecting-target" : "",
-              isIntersecting ? "canvas-node-intersecting" : "",
-              isIntersectionSource ? "canvas-node-intersection-source" : "",
+              intersectingSet.has(node.id) ? "canvas-node-intersecting" : "",
+              intersectingSourceNodeId === node.id && intersectingNodeIds.length > 0 ? "canvas-node-intersection-source" : "",
             ]
               .filter(Boolean)
               .join(" ")}
             onClick={(event) => onNodeClick(event, node.id)}
             onDoubleClick={(event) => onNodeDoubleClick(event, node.id)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const shell = graphCanvasShellRef.current;
-              if (shell !== null) {
-                const rect = shell.getBoundingClientRect();
-                openNodeContextMenu(event.clientX - rect.left, event.clientY - rect.top, node.id);
-              } else {
-                openNodeContextMenu(event.clientX, event.clientY, node.id);
-              }
-            }}
+            onContextMenu={(event) => handleNodeContextMenu(event, node.id)}
             style={{ transform: `translate(${screenX}px, ${screenY}px) scale(${rfViewport.zoom})`, transformOrigin: "top left", zIndex: node.data.zIndex ?? 0 }}
           >
-            <div
-              className="canvas-node-drag-zone"
-              onPointerDown={(event) => onNodePointerDown(event, node.id)}
-            >
-              <article
-                className={[
-                  "graph-canvas-node",
-                  `graph-canvas-node-${graphCanvasTypeClassName(node.data.type)}`,
-                  graphColor ? "graph-canvas-node-tinted" : "",
-                  node.data.isExpanded ? "graph-canvas-node-expanded" : "",
-                  splitExpandedNode ? "graph-canvas-node-split" : "",
-                  node.data.isCanvasSelected ? "graph-canvas-node-selected" : "",
-                  node.data.isPanelDocument ? "graph-canvas-node-panel" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                style={nodeStyle}
-              >
-                {splitExpandedNode ? (
-                  <>
-                    <section className="graph-canvas-node-core">
-                      <div className="graph-canvas-node-topline">
-                        <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
-                        <input
-                          type="text"
-                          className="graph-canvas-node-title-input"
-                          value={draftTitles[node.id] ?? node.data.title}
-                          placeholder="Untitled"
-                          onChange={(event) => {
-                            const nextValue = event.target.value;
-                            setDraftTitles((current) => ({ ...current, [node.id]: nextValue }));
-                          }}
-                          onBlur={() => handleTitleCommit(node.id, node.data.title ?? "")}
-                          onKeyDown={(event) => handleTitleKeyDown(event, node.id, node.data.title ?? "")}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => event.stopPropagation()}
-                          onDoubleClick={(event) => event.stopPropagation()}
-                          aria-label={`Title for ${node.data.title}`}
-                        />
-                        {node.data.type === "task" ? (
-                          <select
-                            className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
-                            value={node.data.status ?? ""}
-                            onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
-                            onPointerDown={(event) => event.stopPropagation()}
-                            onClick={(event) => event.stopPropagation()}
-                            onDoubleClick={(event) => event.stopPropagation()}
-                            aria-label={`Status for ${node.data.title}`}
-                          >
-                            <option value="">No status</option>
-                            {TASK_STATUS_OPTIONS.map((status) => (
-                              <option key={status} value={status}>{status}</option>
-                            ))}
-                            {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
-                              <option value={node.data.status}>{node.data.status}</option>
-                            ) : null}
-                          </select>
-                        ) : null}
-                      </div>
-                      <input
-                        type="text"
-                        className="graph-canvas-node-description-input"
-                        value={draftDescription}
-                        placeholder="Add a short description"
-                        onChange={(event) => {
-                          const nextValue = event.target.value;
-                          setDraftDescriptions((current) => ({ ...current, [node.id]: nextValue }));
-                        }}
-                        onBlur={() => handleDescriptionCommit(node.id, node.data.description ?? "")}
-                        onKeyDown={(event) => handleDescriptionKeyDown(event, node.id, node.data.description ?? "")}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => event.stopPropagation()}
-                        onDoubleClick={(event) => event.stopPropagation()}
-                        aria-label={`Description for ${node.data.title}`}
-                      />
-                      {node.data.previewKind === "image" && node.data.previewURL ? (
-                        <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
-                          <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />
-                        </div>
-                      ) : null}
-                      {node.data.previewKind === "pdf" && node.data.previewURL ? (
-                        <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
-                          <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
-                            <FileIcon size={14} />
-                          </span>
-                          <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "PDF document"}</span>
-                        </div>
-                      ) : null}
-                      {node.data.previewKind === "file" ? (
-                        <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
-                          <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
-                            <FileIcon size={14} />
-                          </span>
-                          <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "Attached file"}</span>
-                        </div>
-                      ) : null}
-                      {(node.data.previewKind === "image" || node.data.previewKind === "pdf" || node.data.previewKind === "file") && node.data.previewURL ? (
-                        <div className="graph-canvas-node-preview-actions" onClick={(e) => e.stopPropagation()}>
-                          {node.data.previewKind === "pdf" && (
-                            <button
-                              type="button"
-                              className="graph-canvas-node-preview-open"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                window.open(node.data.previewURL, "_blank", "noopener,noreferrer");
-                              }}
-                              aria-label={`Open PDF ${node.data.previewName ?? node.data.title}`}
-                            >
-                              <ExternalLink size={12} /> Open PDF
-                            </button>
-                          )}
-                          {(node.data.previewAssetCount ?? 1) <= 1 ? (
-                            <a
-                              className="graph-canvas-node-preview-open"
-                              href={node.data.previewURL}
-                              download={node.data.previewName ?? true}
-                              onClick={(event) => event.stopPropagation()}
-                              aria-label={`Download ${node.data.previewName ?? node.data.title}`}
-                            >
-                              <Download size={12} /> Download
-                            </a>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </section>
-                    <section className="graph-canvas-node-expansion" aria-hidden="true" />
-                  </>
-                ) : (
-                  <>
-                    <div className="graph-canvas-node-topline">
-                      <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
-                      {node.data.type === "task" ? (
-                        <select
-                          className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
-                          value={node.data.status ?? ""}
-                          onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => event.stopPropagation()}
-                          onDoubleClick={(event) => event.stopPropagation()}
-                          aria-label={`Status for ${node.data.title}`}
-                        >
-                          <option value="">No status</option>
-                          {TASK_STATUS_OPTIONS.map((status) => (
-                            <option key={status} value={status}>{status}</option>
-                          ))}
-                          {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
-                            <option value={node.data.status}>{node.data.status}</option>
-                          ) : null}
-                        </select>
-                      ) : null}
-                      <span className="graph-canvas-node-graph">{node.data.graph}</span>
-                    </div>
-                    <strong className="graph-canvas-node-title">{node.data.title}</strong>
-                    {node.data.previewKind === "image" && node.data.previewURL ? (
-                      <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
-                        <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />
-                      </div>
-                    ) : null}
-                    {node.data.previewKind === "pdf" && node.data.previewURL ? (
-                      <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
-                        <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
-                          <FileIcon size={14} />
-                        </span>
-                        <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "PDF document"}</span>
-                      </div>
-                    ) : null}
-                    {node.data.previewKind === "file" ? (
-                      <div className="graph-canvas-node-preview graph-canvas-node-preview-file">
-                        <span className="graph-canvas-node-preview-file-icon" aria-hidden="true">
-                          <FileIcon size={14} />
-                        </span>
-                        <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "Attached file"}</span>
-                      </div>
-                    ) : null}
-                    <input
-                      type="text"
-                      className="graph-canvas-node-description-input"
-                      value={draftDescription}
-                      placeholder="Add a short description"
-                      onChange={(event) => {
-                        const nextValue = event.target.value;
-                        setDraftDescriptions((current) => ({ ...current, [node.id]: nextValue }));
-                      }}
-                      onBlur={() => handleDescriptionCommit(node.id, node.data.description ?? "")}
-                      onKeyDown={(event) => handleDescriptionKeyDown(event, node.id, node.data.description ?? "")}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                      aria-label={`Description for ${node.data.title}`}
-                    />
-                    {(node.data.previewKind === "image" || node.data.previewKind === "pdf" || node.data.previewKind === "file") && node.data.previewURL ? (
-                      <div className="graph-canvas-node-preview-actions" onClick={(e) => e.stopPropagation()}>
-                        {node.data.previewKind === "pdf" && (
-                          <button
-                            type="button"
-                            className="graph-canvas-node-preview-open"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              window.open(node.data.previewURL, "_blank", "noopener,noreferrer");
-                            }}
-                            aria-label={`Open PDF ${node.data.previewName ?? node.data.title}`}
-                          >
-                            <ExternalLink size={12} /> Open PDF
-                          </button>
-                        )}
-                        {(node.data.previewAssetCount ?? 1) <= 1 ? (
-                          <a
-                            className="graph-canvas-node-preview-open"
-                            href={node.data.previewURL}
-                            download={node.data.previewName ?? true}
-                            onClick={(event) => event.stopPropagation()}
-                            aria-label={`Download ${node.data.previewName ?? node.data.title}`}
-                          >
-                            <Download size={12} /> Download
-                          </a>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </>
-                )}
-                {node.data.isCanvasSelected ? (
-                  <>
-                    <div
-                      className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-right"
-                      onPointerDown={(event) => beginResize(event, node.id, nodeWidth, nodeHeight, "horizontal")}
-                      role="presentation"
-                    />
-                    <div
-                      className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-bottom"
-                      onPointerDown={(event) => beginResize(event, node.id, nodeWidth, nodeHeight, "vertical")}
-                      role="presentation"
-                    />
-                    <div
-                      className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner"
-                      onPointerDown={(event) => beginResize(event, node.id, nodeWidth, nodeHeight, "both")}
-                      role="presentation"
-                    />
-                  </>
-                ) : null}
-              </article>
-            </div>
-            {shiftSelectedNodes.includes(node.id) && (
-              <div className="canvas-selection-badge">{shiftSelectedNodes.indexOf(node.id) + 1}</div>
-            )}
-            {(["top", "right", "bottom", "left"] as const).map((pos) => (
-              <div
-                key={pos}
-                className={`canvas-connect-zone canvas-connect-zone-${pos}`}
-                onClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => onHandlePointerDown(event, node.id)}
-              >
-                <div className={`canvas-connect-handle canvas-connect-handle-${pos}`} />
-              </div>
-            ))}
+            <OverlayNodeRow
+              node={node}
+              draftTitle={draftTitles[node.id]}
+              draftDescription={draftDescriptions[node.id]}
+              isShiftSelected={isShiftSelected}
+              shiftSelectionIndex={isShiftSelected ? shiftSelectionIndex : -1}
+              actions={controller.actions}
+              handlers={rowHandlers}
+            />
           </div>
         );
       })}

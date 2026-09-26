@@ -1,11 +1,7 @@
-import 'prosekit/basic/style.css'
-import 'prosekit/basic/typography.css'
-
-import { createEditor } from 'prosekit/core'
-import { TextSelection } from 'prosekit/pm/state'
-import { ProseKit, useDocChange } from 'prosekit/react'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import EditorJS from '@editorjs/editorjs'
+import Undo from 'editorjs-undo'
 
 import { Calendar } from '@/components/ui/calendar'
 import {
@@ -13,22 +9,34 @@ import {
   DialogContent,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { editorHTMLToMarkdown, markdownToHTML, parseFlowReferenceHref, parseFlowDateHref, parseFlowAssetHref } from '../../richText'
-import { headingIdFromText } from '../../lib/docUtils'
-import { toISODateString } from '../../lib/dateEntries'
 import type { InlineReference } from '../../types'
-import { getWailsUpload, getWailsUploadFromPath, createFlowImageUploader } from '../../lib/imageUploader'
+import { createFlowImageUploader, getWailsUpload, getWailsUploadFromPath } from '../../lib/imageUploader'
 import { hasImageExtension } from './image-utils'
-import { BlockHandle } from './ui/block-handle'
-import { TableHandle } from './ui/table-handle'
-import { defineEditorExtension } from './define-editor-extension'
-import { searchHighlightPluginKey } from './search-highlight'
+import { embedBlockForFile, imageBlockData } from './blocktools/embedBlock'
 import { DropDiagBanner } from './ui/drop-diag-banner'
 import type { DropDiagEntry } from './ui/drop-diag-banner'
-import { DropIndicator } from './ui/drop-indicator'
-import { InlineMenu } from './ui/inline-menu'
-import ReferenceMenu from './ui/reference-menu/reference-menu'
-import { SlashMenu } from './ui/slash-menu'
+import { markdownToBlocks, blocksToMarkdown, type FlowBlock } from '../../blockEditor/markdownCodec'
+import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
+import { createFlowEditorTools } from './editorTools'
+import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
+
+/**
+ * RichTextEditor — Editor.js-backed block editor behind the same component
+ * contract the ProseKit implementation used (identical props and imperative
+ * handle), so every mount point (HomeSurface, DocumentEditorPane ×2,
+ * ThreadPanels ×3, RightSidebarPanel) works unchanged.
+ *
+ * Data flow (see design/20260919-001-FEAT-editorjs-migration):
+ *   typing → Editor.js onChange → blocksToMarkdown (debounced) → onChange(md)
+ *   external push → markdownToBlocks → editor.render (only when md differs)
+ *
+ * Durability contract (unchanged from ProseKit era):
+ *   - Saves never depend on the debounced onChange: flush paths read
+ *     getMarkdown(), which returns last-good markdown immediately and kicks
+ *     a fresh serialization in the background for the next save.
+ *   - Autosave echoes are skipped (lastEmittedRef) so external pushes never
+ *     clobber live typing.
+ */
 
 /** Open an external URL in the system browser.
  *  In Wails desktop mode, `window.runtime.BrowserOpenURL` opens the URL in the
@@ -81,9 +89,27 @@ function extractPathsFromHTML(html: string): string[] {
   return paths
 }
 
+/**
+ * Trailing window for coalescing the blocks→markdown→onChange emission while
+ * typing. Saving never depends on this callback: every change also refreshes
+ * the last-good refs that flush paths read immediately, so a short delay is
+ * safe.
+ */
+export const DOC_CHANGE_EMIT_DELAY_MS = 100
+
 export interface RichTextEditorProps {
   value: string
-  onChange: (markdown: string) => void
+  /**
+   * Canonical Editor.js block JSON for the document. When present the editor
+   * mounts (and re-renders on external pushes) straight from these blocks,
+   * without parsing `value` as markdown. `value` remains the derived markdown
+   * for consumers that need it (TOC, search, PDF) and as the fallback for
+   * documents that have no stored blocks (for example command bodies).
+   */
+  blocks?: FlowBlock[]
+  /** Receives the derived markdown and the canonical block JSON for every
+   *  edit, so callers can persist block JSON without a markdown round-trip. */
+  onChange: (markdown: string, blocks: FlowBlock[]) => void
   placeholder?: string
   ariaLabel?: string
   className?: string
@@ -102,26 +128,23 @@ export interface RichTextEditorProps {
 }
 
 export interface RichTextEditorHandle {
+  /** Awaits a live serialization and returns the newest content.
+   *
+   * Flush paths (navigation, teardown, autosave) must use this instead of the
+   * synchronous getters: Editor.js refreshes its own change observer on a
+   * trailing timer, so a click can arrive while the sync getters still hold the
+   * previous snapshot. */
+  flush?: () => Promise<{ markdown: string; blocks: FlowBlock[] }>
   getMarkdown: () => string
+  /** Canonical block JSON of the last committed content. */
+  getBlocks: () => FlowBlock[]
   getDocText?: () => string
   getSearchCount?: () => number
 }
 
-/**
- * Trailing window for coalescing the doc→markdown→onChange emission while
- * typing. ProseKit fires a doc change per transaction; serializing the whole
- * document and re-rendering the app on every keystroke causes typing jank on
- * larger documents. Saves never depend on this callback — flush paths read
- * getMarkdown() (live) — so a short delay is safe.
- */
-export const DOC_CHANGE_EMIT_DELAY_MS = 100
-
-function clampSelectionPosition(position: number | undefined, docSize: number): number {
-  if (typeof position !== 'number' || Number.isFinite(position) === false) {
-    return 1
-  }
-
-  return Math.min(Math.max(1, Math.round(position)), Math.max(docSize, 1))
+/** Stable key for comparing block content without re-serializing every render. */
+function serializeBlocks(blocks: FlowBlock[]): string {
+  return JSON.stringify(blocks ?? [])
 }
 
 function createInlineReferenceRenderKey(inlineReferences?: InlineReference[]): string {
@@ -141,50 +164,91 @@ function createInlineReferenceRenderKey(inlineReferences?: InlineReference[]): s
     .join('\u0002')
 }
 
-/** Inner component: lives inside ProseKit provider so it can use ProseKit hooks. */
-function DocChangeTracker({ onHtmlChange }: { onHtmlChange: () => void }) {
-  useDocChange(onHtmlChange)
-  return null
+/** True when a block list represents an empty document (no visible content). */
+function isDocumentEmpty(blocks: FlowBlock[]): boolean {
+  if (blocks.length === 0) return true
+  if (blocks.length === 1) {
+    const data = blocks[0].data
+    const text = typeof data.text === 'string' ? data.text : undefined
+    if (text !== undefined) return text.replace(/<[^>]*>/g, '').trim() === ''
+    const source = typeof data.source === 'string' ? data.source : undefined
+    if (source !== undefined) return source.trim() === ''
+  }
+  return false
 }
 
 export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
-  { value, onChange, placeholder, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
+  { value, blocks, onChange, placeholder, ariaLabel, className, inlineReferences, referenceLookupGraph: _referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
   ref,
 ) {
   const [datePickerOpen, setDatePickerOpen] = useState(false)
-  const [selectedAssetForToolbar, setSelectedAssetForToolbar] = useState<{ href: string; name: string; left: number; top: number } | null>(null)
   const [dropDiags, setDropDiags] = useState<DropDiagEntry[]>([])
   const dropDiagIdRef = useRef(0)
   const editorContainerRef = useRef<HTMLDivElement | null>(null)
+  const editorHolderRef = useRef<HTMLDivElement | null>(null)
   const selectedAssetAnchorRef = useRef<HTMLAnchorElement | null>(null)
-  // Track the last markdown value we emitted so we can skip re-syncing when
-  // the parent echoes back the same value after an auto-save.
-  const lastEmittedRef = useRef(value)
-  const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
-  const lastSyncedInlineReferencesKeyRef = useRef(inlineReferenceRenderKey)
-  // Only the render key matters for output, not the array identity: the parent
-  // recreates the inlineReferences array on every autosave echo with identical
-  // content, and re-running markdownToHTML for the whole document on each save
-  // stalls rendering on larger documents.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- inlineReferenceRenderKey fully encodes inlineReferences
-  const renderedHTML = useMemo(() => markdownToHTML(value, inlineReferences), [inlineReferenceRenderKey, value])
-  const lastRenderedHTMLRef = useRef(renderedHTML)
-  // Set to true briefly while we programmatically set content so we can
-  // suppress the resulting useDocChange callback.
-  const isSettingRef = useRef(false)
+  const [selectedAssetForToolbar, setSelectedAssetForToolbar] = useState<{ href: string; name: string; left: number; top: number } | null>(null)
+  const [editorReady, setEditorReady] = useState(false)
+  const initialBlocksRef = useRef<FlowBlock[]>(blocks ?? markdownToBlocks(value))
+  const [isEmpty, setIsEmpty] = useState(() => isDocumentEmpty(initialBlocksRef.current))
 
-  // Keep a stable getter so image uploads always have the latest documentPath.
+  // Stable refs for the latest props so the one-time editor creation and the
+  // emit path never read stale values.
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const searchStateRef = useRef({ searchQuery, searchIndex })
+  searchStateRef.current = { searchQuery, searchIndex }
+  const scrollToStateRef = useRef({ scrollToHeadingSlug, onScrollCompleted })
+  scrollToStateRef.current = { scrollToHeadingSlug, onScrollCompleted }
+
+  // Keep a stable uploader so the Image tool always has the latest documentPath.
   const documentPathRef = useRef(documentPath)
   documentPathRef.current = documentPath
   const getDocumentPath = useCallback(() => documentPathRef.current, [])
 
-  const extension = useMemo(() => defineEditorExtension(placeholder, getDocumentPath), [getDocumentPath, placeholder])
+  // The editor tools are constructed once, so the PDF reader's "open in panel"
+  // action reaches the host through a ref rather than a captured prop.
+  const onAssetOpenInThreadRef = useRef(onAssetOpenInThread)
+  onAssetOpenInThreadRef.current = onAssetOpenInThread
 
-  const editor = useMemo(() => {
-    const initialHTML = renderedHTML
-    return createEditor({ extension, defaultContent: initialHTML || undefined })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []) // only run once — external value updates handled via useEffect below
+  // The markdown this editor most recently emitted (echo-skip marker) and the
+  // last markdown known to be good for durability (returned by getMarkdown()
+  // even while a serialization is in flight).
+  const lastEmittedRef = useRef(value)
+  const lastGoodMarkdownRef = useRef(value)
+  // Block-JSON echo-skip markers (the canonical content channel).
+  const lastEmittedBlocksRef = useRef<string>(serializeBlocks(blocks ?? markdownToBlocks(value)))
+  const lastRenderedBlocksRef = useRef<string | null>(null)
+  const lastGoodBlocksRef = useRef<FlowBlock[]>(blocks ?? markdownToBlocks(value))
+  // Last external value actually rendered into the editor (push-skip marker).
+  const lastRenderedValueRef = useRef<string | null>(null)
+  // Set while a programmatic render/insert is in flight so the resulting
+  // onChange burst is suppressed.
+  const suppressEmitRef = useRef(false)
+
+  const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
+  const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
+  inlineReferenceRenderKeyRef.current = inlineReferenceRenderKey
+
+  // Document candidates for the reference inline tool. The tool receives the
+  // array once at construction (Editor.js tool config is fixed), so the shell
+  // mutates this array in place on each render — the picker always reads the
+  // current workspace documents at click time.
+  const referenceCandidatesRef = useRef<ReferenceDocumentCandidate[]>([])
+  const nextReferenceCandidates = (inlineReferences ?? []).map((reference) => ({
+    id: reference.targetId,
+    title: reference.targetTitle,
+    graph: reference.targetGraph,
+  }))
+  if (
+    nextReferenceCandidates.length !== referenceCandidatesRef.current.length ||
+    nextReferenceCandidates.some((candidate, index) => {
+      const existing = referenceCandidatesRef.current[index]
+      return existing.id !== candidate.id || existing.title !== candidate.title || existing.graph !== candidate.graph
+    })
+  ) {
+    referenceCandidatesRef.current = nextReferenceCandidates
+  }
 
   const emitTimerRef = useRef<number | null>(null)
 
@@ -195,124 +259,313 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     }
   }, [])
 
-  const flushPendingEmit = useCallback(() => {
-    cancelPendingEmit()
-    if (isSettingRef.current) {
-      // The pending change came from a programmatic content push; suppress it
-      // the same way the synchronous path used to.
-      isSettingRef.current = false
-      return
-    }
-    const html = editor.getDocHTML()
-    const markdown = editorHTMLToMarkdown(html)
-    lastEmittedRef.current = markdown
-    onChange(markdown)
-  }, [cancelPendingEmit, editor, onChange])
+/**
+ * Markdown files in this workspace conventionally end with a newline; the
+ * ProseKit-era serializer appended one and consumers (diffs, CLI) rely on it.
+ */
+function withTrailingNewline(markdown: string): string {
+  if (markdown === '' || markdown.endsWith('\n')) return markdown
+  return `${markdown}\n`
+}
 
-  const handleDocChange = useCallback(() => {
-    if (isSettingRef.current) {
-      isSettingRef.current = false
+  /** Serialize the editor's current blocks and emit them (plus derived
+   *  markdown) to the parent. Block JSON is the canonical channel; markdown is
+   *  derived once for display consumers and the save payload no longer
+   *  round-trips through it. */
+  const emitNow = useCallback((editorInstance: EditorJS) => {
+    void editorInstance.save().then((saved) => {
+      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
+      lastEmittedRef.current = markdown
+      lastGoodMarkdownRef.current = markdown
+      lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
+      lastGoodBlocksRef.current = savedBlocks
+      setIsEmpty(isDocumentEmpty(savedBlocks))
+      onChangeRef.current(markdown, savedBlocks)
+    }).catch(() => {
+      // Serialization failure: keep the parent at last-good markdown and
+      // surface via console for diagnosis; nothing is silently lost because
+      // getMarkdown() returns lastGoodMarkdownRef in the meantime.
+      // eslint-disable-next-line no-console
+      console.error('[flow] editor save() failed; keeping last-good markdown')
+    })
+  }, [])
+
+  /**
+   * Insert a block into the editor that is live *now*.
+   *
+   * An upload resolves asynchronously, and the editor instance is destroyed
+   * and recreated whenever its host remounts — for example while a document
+   * pane re-renders. The instance captured when the drop arrived is then dead
+   * (`blocks` is gone, and inserting through it throws), which silently lost
+   * the file the user dropped. Re-reading the ref at insert time keeps the
+   * block in the current editor and drops it cleanly if there is none.
+   */
+  const insertBlock = useCallback((type: string, data: unknown): void => {
+    const editorInstance = editorRef.current
+    if (editorInstance === null) return
+    const blocks = (editorInstance as { blocks?: EditorJS['blocks'] }).blocks
+    if (blocks === undefined) return
+    blocks.insert(type, data as never, undefined, undefined, true)
+  }, [])
+
+  /** Emit from the live editor; a torn-down instance has nothing to save. */
+  const emitLiveEditor = useCallback((): void => {
+    const editorInstance = editorRef.current
+    if (editorInstance === null) return
+    if ((editorInstance as { blocks?: EditorJS['blocks'] }).blocks === undefined) return
+    emitNow(editorInstance)
+  }, [emitNow])
+
+  /**
+   * Upload dropped or pasted files and insert the matching embed block.
+   *
+   *  Only reached for files no registered tool claims — images keep flowing
+   *  through the image tool's own paste config — so a PDF becomes a reader
+   *  block and anything else an attachment card.
+   */
+  const insertEmbedFiles = useCallback(async (files: File[]): Promise<void> => {
+    if (editorRef.current === null || files.length === 0) return
+    const upload = createFlowImageUploader(getDocumentPath)
+    suppressEmitRef.current = true
+    try {
+      for (const file of files) {
+        try {
+          const url = await upload({ file, onProgress: () => {} })
+          const block = embedBlockForFile(file, url, file.size)
+          insertBlock(block.type, block.data)
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.error('[flow] dropped file upload failed', { name: file.name, error })
+        }
+      }
+    } finally {
+      suppressEmitRef.current = false
+      // Emit once for the whole batch, as with the Linux drop path.
+      emitLiveEditor()
+    }
+  }, [emitLiveEditor, getDocumentPath, insertBlock])
+
+  /** Refresh the durability refs (`getMarkdown`/`getBlocks` results) from the
+   *  live editor without notifying the parent.
+   *
+   *  Editor.js serialization is async, so a change only becomes observable to a
+   *  flush path once this resolves. Refreshing on every change — rather than
+   *  only when the debounced emit below runs — is what makes "type, then
+   *  immediately open another document" persist the newest content instead of
+   *  the previous snapshot. The parent notification stays debounced so typing
+   *  does not re-render the parent on every keystroke. */
+  const refreshSnapshotRefs = useCallback((editorInstance: EditorJS) => {
+    void editorInstance.save().then((saved) => {
+      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      lastGoodBlocksRef.current = savedBlocks
+      lastGoodMarkdownRef.current = withTrailingNewline(blocksToMarkdown(savedBlocks))
+      setIsEmpty(isDocumentEmpty(savedBlocks))
+    }).catch(() => {
+      // Serialization failed: last-good stays authoritative; nothing is lost.
+    })
+  }, [])
+
+  const flushPendingEmit = useCallback((editorInstance: EditorJS) => {
+    cancelPendingEmit()
+    if (suppressEmitRef.current) {
+      suppressEmitRef.current = false
       return
     }
-    if (emitTimerRef.current !== null) {
-      return // a trailing emit is already scheduled; it will serialize the latest doc
+    emitNow(editorInstance)
+  }, [cancelPendingEmit, emitNow])
+
+  // ---------------------------------------------------------------------------
+  // Editor lifecycle (created once; content managed via effects below)
+  // ---------------------------------------------------------------------------
+
+  const editorRef = useRef<EditorJS | null>(null)
+
+  useEffect(() => {
+    const holder = editorHolderRef.current
+    if (!holder) return
+
+    suppressEmitRef.current = true
+    // Editor.js's own official tools and our local tools don't satisfy the
+    // strict `ToolConstructable` type (e.g. render signature variance), but
+    // they are the documented, working integrations — cast the config.
+    const tools = createFlowEditorTools({
+      getDocumentPath,
+      referenceDocuments: referenceCandidatesRef.current,
+      // Reuse the asset viewer the thread panel already opens PDFs with.
+      openPDFInPanel: (url, name) => onAssetOpenInThreadRef.current?.(url, name, 'pdf'),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any
+    // Global inline toolbar: standard marks plus the Flow reference picker.
+    const instance = new EditorJS({
+      holder,
+      autofocus: false,
+      inlineToolbar: ['bold', 'italic', 'strike', 'inlineCode', 'link', 'reference'],
+      tools,
+      onChange: () => {
+        if (suppressEmitRef.current) return
+        const current = editorRef.current
+        if (!current) return
+        // Durability refs first: a flush path that runs before the debounced
+        // emit (typing then immediately switching documents) has to read the
+        // newest content, not the previous snapshot.
+        refreshSnapshotRefs(current)
+        if (emitTimerRef.current !== null) return
+        emitTimerRef.current = window.setTimeout(() => flushPendingEmit(current), DOC_CHANGE_EMIT_DELAY_MS)
+      },
+      placeholder: placeholder ?? '',
+      minHeight: 40,
+    })
+
+    editorRef.current = instance
+
+    void instance.isReady.then(() => {
+      // Initial render straight from the stored blocks when available; `value`
+      // (markdown) is only parsed as a fallback for documents without blocks.
+      const initialBlocks = initialBlocksRef.current
+      lastRenderedValueRef.current = value
+      lastRenderedBlocksRef.current = serializeBlocks(initialBlocks)
+      suppressEmitRef.current = true
+      void instance.render({ time: Date.now(), blocks: initialBlocks } as never).then(() => {
+        // Re-arm user edits: everything until now was programmatic.
+        suppressEmitRef.current = false
+        setEditorReady(true)
+        // Undo/redo (editorjs-undo) must attach AFTER the editor is fully
+        // initialized and the initial document is rendered: the plugin reads
+        // editor.configuration (absent during the constructor) and its
+        // baseline stack should start from the initial content.
+        new Undo({ editor: instance })
+      })
+    }).catch(() => {
+      setEditorReady(true)
+    })
+
+    return () => {
+      cancelPendingEmit()
+      editorRef.current = null
+      setEditorReady(false)
+      // destroy() is async-safe in Editor.js 2.31; swallow teardown errors
+      // that fire when the holder is already detached.
+      try {
+        void instance.destroy()
+      } catch {
+        // holder already detached — nothing to clean up
+      }
     }
-    emitTimerRef.current = window.setTimeout(flushPendingEmit, DOC_CHANGE_EMIT_DELAY_MS)
-  }, [flushPendingEmit])
+    // Created once per mount; all later prop changes flow through effects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ---------------------------------------------------------------------------
+  // External value pushes (document switch / external edit)
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    const editorInstance = editorRef.current
+    if (!editorInstance || !editorReady) return
+
+    // Canonical channel: when the document carries block JSON, render from it.
+    if (blocks !== undefined) {
+      const blocksKey = serializeBlocks(blocks)
+      // Echo of our own output, or a push already rendered: nothing to do.
+      if (blocksKey === lastEmittedBlocksRef.current) return
+      if (blocksKey === lastRenderedBlocksRef.current) return
+      // Local edits pending — the pending emit reconciles the parent shortly.
+      if (emitTimerRef.current !== null) return
+
+      cancelPendingEmit()
+      lastRenderedBlocksRef.current = blocksKey
+      lastEmittedBlocksRef.current = blocksKey
+      lastGoodBlocksRef.current = blocks
+      lastRenderedValueRef.current = value
+      lastEmittedRef.current = value
+      lastGoodMarkdownRef.current = value
+      suppressEmitRef.current = true
+      void editorInstance.render({ time: Date.now(), blocks } as never).then(() => {
+        suppressEmitRef.current = false
+        setIsEmpty(isDocumentEmpty(blocks))
+      })
+      return
+    }
+
+    // Fallback (no stored blocks): markdown is the only content channel.
+    if (value === lastEmittedRef.current) return
+    if (value === lastRenderedValueRef.current) return
+    if (emitTimerRef.current !== null) return
+
+    cancelPendingEmit()
+    lastRenderedValueRef.current = value
+    lastEmittedRef.current = value
+    lastGoodMarkdownRef.current = value
+    suppressEmitRef.current = true
+    void editorInstance.render({ time: Date.now(), blocks: markdownToBlocks(value) } as never).then(() => {
+      suppressEmitRef.current = false
+      setIsEmpty(isDocumentEmpty(markdownToBlocks(value)))
+    })
+  }, [blocks, value, editorReady, cancelPendingEmit])
 
   // Cancel any pending emit on unmount. Navigation flush paths already read
   // getMarkdown() (which also cancels) before switching documents, so a
   // deferred onChange can never fire against a different document.
   useEffect(() => () => { cancelPendingEmit() }, [cancelPendingEmit])
 
-  // When the parent supplies a new markdown value (e.g. switching documents),
-  // push it into the editor without triggering our onChange.
+  // ---------------------------------------------------------------------------
+  // Scroll to heading by slug (TOC clicks) — DOM pass over rendered blocks
+  // ---------------------------------------------------------------------------
+
   useEffect(() => {
-    if (renderedHTML === lastRenderedHTMLRef.current) return
-
-    if (value === lastEmittedRef.current && inlineReferenceRenderKey === lastSyncedInlineReferencesKeyRef.current) {
-      lastRenderedHTMLRef.current = renderedHTML
-      return
-    }
-
-    // If the user has un-emitted local edits, they win over this incoming
-    // value: setContent would clobber live typing, and the pending emit will
-    // reconcile the parent shortly (the emitted markdown becomes the echoed
-    // value and this effect then skips). This also guards against a delayed
-    // echo of a previous emit being treated as an external push.
-    if (emitTimerRef.current !== null) {
-      return
-    }
-
-    lastRenderedHTMLRef.current = renderedHTML
-    lastSyncedInlineReferencesKeyRef.current = inlineReferenceRenderKey
-    lastEmittedRef.current = value
-    // Drop any pending user emit before replacing the document: the push is
-    // authoritative, and emitting after it would re-arm an autosave for stale
-    // content.
-    cancelPendingEmit()
-    const currentSelection = editor.view?.state.selection
-    isSettingRef.current = true
-    editor.setContent(renderedHTML || '<p></p>')
-
-    const nextView = editor.view
-    if (currentSelection !== undefined && nextView !== null && nextView !== undefined) {
-      const docSize = nextView.state.doc.content.size
-      const anchor = clampSelectionPosition(currentSelection.anchor, docSize)
-      const head = clampSelectionPosition(currentSelection.head, docSize)
-      nextView.dispatch(nextView.state.tr.setSelection(TextSelection.create(nextView.state.doc, anchor, head)))
-    }
-  }, [cancelPendingEmit, editor, inlineReferenceRenderKey, renderedHTML, value])
-
-  // Scroll to a heading by its slug when requested by the parent (e.g. TOC click).
-  useEffect(() => {
-    if (!scrollToHeadingSlug) return
-    const dom = editor.view?.dom
+    if (!editorReady) return
+    const { scrollToHeadingSlug: slug, onScrollCompleted: completed } = scrollToStateRef.current
+    if (!slug) return
+    const dom = editorHolderRef.current
     if (!dom) return
     const headings = dom.querySelectorAll('h1, h2, h3, h4, h5, h6')
     for (const heading of headings) {
-      const slug = headingIdFromText(heading.textContent ?? '')
-      if (slug === scrollToHeadingSlug) {
-        editor.view?.focus()
+      if ((heading.textContent ?? '').trim() === slug.replace(/-/g, ' ')) {
         heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        onScrollCompleted?.()
+        completed?.()
         break
       }
     }
-  }, [scrollToHeadingSlug, editor, onScrollCompleted])
+  }, [editorReady, scrollToHeadingSlug])
 
-  // Search highlight: push query/index into the decoration plugin and scroll current match into view.
+  // ---------------------------------------------------------------------------
+  // Search highlight: DOM pass over rendered blocks (no model mutation)
+  // ---------------------------------------------------------------------------
+
+  // Match count from the last highlight pass; surfaced via getSearchCount().
+  const searchCountRef = useRef(0)
+  // Bumped after each content render so highlighting re-runs over new DOM.
+  const contentVersionRef = useRef(0)
+
   useEffect(() => {
-    const view = editor.view as any
-    if (!view?.state) return
-    try {
-      const current = (searchHighlightPluginKey.getState(view.state) as any) as { query?: string; index?: number } | undefined
-      if (current && current.query === searchQuery && current.index === searchIndex) return
-      if (!current && searchQuery.trim() === "" && searchIndex === 0) return
-      const tr = view.state.tr.setMeta(searchHighlightPluginKey, { query: searchQuery, index: searchIndex })
-      view.dispatch(tr)
-    } catch {
+    if (!editorReady) return
+    const holder = editorHolderRef.current
+    if (!holder) return
+
+    if (searchQuery.trim() === '') {
+      clearSearchHighlight(holder)
+      searchCountRef.current = 0
       return
     }
-    // Scroll the current match (if any) into view after decorations are applied.
-    if (searchQuery.trim() === "") return
-    requestAnimationFrame(() => {
-      const dom = view.dom as HTMLElement | undefined
-      const current = dom?.querySelector?.(".local-search-match-current") as HTMLElement | null
-      if (current) {
-        current.scrollIntoView({ block: "center", behavior: "smooth" })
-        // Also ensure editor container scrolls if match is outside viewport
-        const container = editorContainerRef.current
-        if (container) {
-          const cRect = container.getBoundingClientRect()
-          const mRect = current.getBoundingClientRect()
-          if (mRect.top < cRect.top || mRect.bottom > cRect.bottom) {
-            current.scrollIntoView({ block: "center", behavior: "smooth" })
-          }
+
+    const { count } = applySearchHighlight(holder, searchQuery, searchIndex)
+    searchCountRef.current = count
+
+    // Scroll the current match into view.
+    if (count > 0) {
+      requestAnimationFrame(() => {
+        const current = holder.querySelector('.flow-search-match-current') as HTMLElement | null
+        if (current) {
+          current.scrollIntoView({ block: 'center', behavior: 'smooth' })
         }
-      }
-    })
-  }, [editor, searchQuery, searchIndex])
+      })
+    }
+  }, [editorReady, searchQuery, searchIndex, value])
+
+  // ---------------------------------------------------------------------------
+  // Link click handling (external URLs, assets, dates, references)
+  // ---------------------------------------------------------------------------
 
   const positionAssetToolbar = useCallback((anchor: HTMLAnchorElement, href: string, name: string) => {
     const container = editorContainerRef.current
@@ -351,7 +604,6 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
 
     const anchor = target.closest('a')
     if (!(anchor instanceof HTMLAnchorElement)) {
-      setSelectedAssetForToolbar(null)
       return
     }
 
@@ -367,116 +619,218 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       return
     }
 
-    const asset = parseFlowAssetHref(href)
-    if (asset !== null) {
+    // Asset links get a hover toolbar (download / open in thread).
+    if (href.startsWith('/api/files')) {
       event.preventDefault()
-      if ((event.metaKey || event.ctrlKey) && asset.isThreadViewable && asset.threadKind !== null && onAssetOpenInThread !== undefined) {
-        onAssetOpenInThread(asset.href, asset.name, asset.threadKind)
-        selectedAssetAnchorRef.current = null
+      const name = decodeURIComponent(href.split('path=')[1]?.split('&')[0] ?? 'asset').split('/').pop() ?? 'asset'
+      if ((event.metaKey || event.ctrlKey) && onAssetOpenInThread !== undefined) {
+        const kind: 'pdf' | 'text' = /\.(pdf|PDF)$/.test(name) ? 'pdf' : 'text'
+        onAssetOpenInThread(href, name, kind)
         setSelectedAssetForToolbar(null)
         return
       }
-
       selectedAssetAnchorRef.current = anchor
-      positionAssetToolbar(anchor, asset.href, asset.name)
+      positionAssetToolbar(anchor, href, name)
       return
     }
 
-    const dateResult = parseFlowDateHref(href)
-    if (dateResult !== null) {
+    // Date links open the entry for that date.
+    const dateMatch = href.includes('#flow-date?') ? new URLSearchParams(href.split('?')[1] ?? '').get('date') : null
+    if (dateMatch && /^\\d{4}-\\d{2}-\\d{2}$/.test(dateMatch)) {
       event.preventDefault()
-      onDateOpen?.(dateResult.date)
-      selectedAssetAnchorRef.current = null
+      onDateOpen?.(dateMatch)
       setSelectedAssetForToolbar(null)
       return
     }
 
-    if (onReferenceOpen === undefined) {
-      selectedAssetAnchorRef.current = null
+    // Wiki-style reference links open the target document.
+    if (href.includes('#flow-reference?')) {
+      const params = new URLSearchParams(href.split('?')[1] ?? '')
+      const targetId = params.get('target') ?? ''
+      if (targetId !== '') {
+        event.preventDefault()
+        onReferenceOpen?.(targetId, params.get('graph') ?? '')
+      }
       setSelectedAssetForToolbar(null)
-      return
     }
-
-    const reference = parseFlowReferenceHref(href)
-    if (reference === null) {
-      selectedAssetAnchorRef.current = null
-      setSelectedAssetForToolbar(null)
-      return
-    }
-
-    event.preventDefault()
-    onReferenceOpen(reference.documentId, reference.graphPath)
-    selectedAssetAnchorRef.current = null
-    setSelectedAssetForToolbar(null)
   }, [onAssetOpenInThread, onDateOpen, onReferenceOpen, positionAssetToolbar])
 
-  const handleEditorPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (typeof event.button === 'number' && event.button > 0) {
-      return
+  // ---------------------------------------------------------------------------
+  // Wails drag & drop (Linux WebKitGTK file URI handling)
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    const container = editorContainerRef.current
+    if (!container) return
+
+    const uriUpload = getWailsUploadFromPath()
+    const isWails = !!(uriUpload || getWailsUpload())
+
+    const handleDragOverCapture = (event: DragEvent) => {
+      if (!isWails) return
+      // Allow dropping on the editor in Wails mode so the drop event actually
+      // fires (some WebKitGTK builds skip the drop when dragover isn't
+      // prevented on the inner element).
+      event.preventDefault()
+      event.dataTransfer && (event.dataTransfer.dropEffect = 'copy')
     }
 
-    const view = editor.view
-    if (view === null || view === undefined) {
-      return
+    const handleDragEnterCapture = (event: DragEvent) => {
+      if (!isWails) return
+      event.preventDefault()
     }
 
-    const rawTarget = event.target
-    const target = rawTarget instanceof HTMLElement
-      ? rawTarget
-      : rawTarget instanceof Text
-        ? rawTarget.parentElement
-        : null
-    if (target?.closest('a') instanceof HTMLAnchorElement) {
-      return
-    }
-    if (target?.closest('[data-flow-editor-interactive="true"]') instanceof HTMLElement) {
-      return
+    const showDiag = (parts: string[]) => {
+      const id = ++dropDiagIdRef.current
+      setDropDiags((prev) => [...prev, { id, message: parts.join(' | '), timestamp: new Date() }])
     }
 
-    const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
-    const fallbackPos = typeof view.state.doc.content?.size === 'number'
-      ? view.state.doc.content.size
-      : 0
-    const selectionPos = coords?.pos ?? fallbackPos
-    // posAtCoords can report a boundary position (e.g. the doc start/end or a
-    // block edge) that is not inside inline content — notably in jsdom where
-    // there is no layout, but also for clicks on the very first/last pixel of
-    // the editor. TextSelection.create would warn ("endpoint not pointing into
-    // a node with inline content") and leave the caret on a boundary where the
-    // next keystroke lands in the wrong block. Snap to the nearest valid text
-    // position instead. (ProseMirror's own click handler snaps via near() too;
-    // this capture-phase dispatch runs first, so it must not leave an invalid
-    // selection behind.)
-    const clampedPos = clampSelectionPosition(selectionPos, view.state.doc.content.size)
-    const resolved = view.state.doc.resolve(clampedPos)
-    const caretPos = resolved.parent.isTextblock
-      ? clampedPos
-      : TextSelection.near(resolved, 1).from
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, caretPos)))
+    const handleDropCapture = (event: DragEvent) => {
+      const uriList = event.dataTransfer?.getData('text/uri-list') ?? ''
+      const plainText = event.dataTransfer?.getData('text/plain') ?? ''
+      const htmlText = event.dataTransfer?.getData('text/html') ?? ''
+      const types = event.dataTransfer ? Array.from(event.dataTransfer.types) : []
 
-    // Focus handling: For slash ("/") and heading ("#") shortcuts on the first
-    // textblock (the common case when a node is opened and the user clicks the
-    // first line), an immediate keystroke after the click was lost because the
-    // editor was only focused on the next animation frame. Focus synchronously
-    // there so the next keystroke lands in the editor. For other blocks
-    // (code blocks, diagrams) keep the original async focus to preserve the
-    // caret-settling timing that the mermaid tests rely on.
-    const parent = resolved.parent
-    const isFirstBlockText = parent.isTextblock && resolved.depth === 1 && resolved.index(0) === 0
-    const isSlashableBlock = isFirstBlockText && (parent.type.name === 'paragraph' || parent.type.name === 'heading')
-    if (isSlashableBlock) {
-      view.focus()
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => view.focus())
+      const diagParts: string[] = []
+      diagParts.push(`types=[${types.join(', ')}]`)
+      diagParts.push(`uriList=${uriList ? '"' + uriList.slice(0, 200) + '"' : 'null'}`)
+      diagParts.push(`plain=${plainText ? '"' + plainText.slice(0, 200) + '"' : 'null'}`)
+      diagParts.push(`html=${htmlText ? '"' + htmlText.slice(0, 200) + '"' : 'null'}`)
+      diagParts.push(`wails=${isWails}`)
+
+      // Files no tool claims never reach Editor.js (its drop handling matches
+      // tools by paste config, and only the image tool declares one), so a
+      // dropped PDF used to do nothing. Insert it as an embed block here.
+      // Propagation is left alone: a mixed drop still lets Editor.js add the
+      // images alongside.
+      if (uriList.trim() === '') {
+        const embedFiles = Array.from(event.dataTransfer?.files ?? []).filter(
+          (file) => !file.type.startsWith('image/'),
+        )
+        if (embedFiles.length > 0) {
+          event.preventDefault()
+          void insertEmbedFiles(embedFiles)
+        }
       }
-    } else {
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => view.focus())
+
+      if (!isWails) return
+
+      // --- Extract file:// URIs from data transfer formats ---
+      let fileURIs: string[] = []
+
+      // 1. text/uri-list — the canonical GNOME/KDE format.
+      if (uriList.trim()) {
+        const uris = uriList
+          .split('\n')
+          .map((u) => u.trim())
+          .filter((u) => u.startsWith('file://'))
+        fileURIs.push(...uris)
+      }
+
+      // 2. raw paths from text/plain
+      if (!fileURIs.length && plainText.trim()) {
+        const lines = plainText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0)
+        for (const line of lines) {
+          if (line.startsWith('/') && hasImageExtension(line)) {
+            fileURIs.push('file://' + line)
+          }
+        }
+      }
+
+      // 3. extract paths from text/html
+      if (!fileURIs.length && htmlText.trim()) {
+        fileURIs.push(...extractPathsFromHTML(htmlText))
+      }
+
+      if (fileURIs.length === 0) return
+
+      event.preventDefault()
+      event.stopPropagation()
+
+      const editorInstance = editorRef.current
+      if (!editorInstance) {
+        diagParts.push('action=editor-null')
+        showDiag(diagParts)
         return
       }
-      view.focus()
+
+      const imageURIs = fileURIs.filter((uri) => {
+        try {
+          return hasImageExtension(decodeURIComponent(uri))
+        } catch {
+          return false
+        }
+      })
+      const otherURIs = fileURIs.filter((uri) => !imageURIs.includes(uri))
+      const docPath = documentPathRef.current
+      diagParts.push(`action=upload ${imageURIs.length} image(s), ${otherURIs.length} file(s)`)
+      showDiag(diagParts)
+
+      void (async () => {
+        suppressEmitRef.current = true
+        try {
+          for (const uri of imageURIs) {
+            try {
+              const url = await uriUpload!(uri, docPath ?? '')
+              // The image tool renders only from `file.url`, so a bare `{ url }`
+              // would land as an empty "Select an Image" block.
+              insertBlock('image', imageBlockData(url))
+            } catch (error) {
+              // eslint-disable-next-line no-console
+              console.error('[flow] Linux image drop failed', { uri, error })
+              showDiag([...diagParts, `upload-error=${String(error)}`])
+            }
+          }
+          for (const uri of otherURIs) {
+            try {
+              const url = await uriUpload!(uri, docPath ?? '')
+              const decoded = uri.startsWith('file://') ? decodeURIComponent(uri.slice('file://'.length)) : decodeURIComponent(uri)
+              const fileName = decoded.split('/').pop() ?? decoded
+              // Same rule as the browser drop path: PDFs read inline, every
+              // other document becomes an attachment card.
+              const block = embedBlockForFile({ name: fileName }, url)
+              insertBlock(block.type, block.data)
+            } catch (error) {
+              // eslint-disable-next-line no-console
+              console.error('[flow] Linux file drop failed', { uri, error })
+              showDiag([...diagParts, `upload-error=${String(error)}`])
+            }
+          }
+        } finally {
+          suppressEmitRef.current = false
+          // Emit once after the whole batch of programmatic insertions.
+          emitLiveEditor()
+        }
+      })()
     }
-  }, [editor])
+
+    const handlePasteCapture = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []).filter(
+        (file) => !file.type.startsWith('image/'),
+      )
+      if (files.length === 0) return
+      event.preventDefault()
+      void insertEmbedFiles(files)
+    }
+
+    container.addEventListener('dragover', handleDragOverCapture, { capture: true })
+    container.addEventListener('dragenter', handleDragEnterCapture, { capture: true })
+    container.addEventListener('drop', handleDropCapture, { capture: true })
+    container.addEventListener('paste', handlePasteCapture, { capture: true })
+    return () => {
+      container.removeEventListener('dragover', handleDragOverCapture, { capture: true })
+      container.removeEventListener('dragenter', handleDragEnterCapture, { capture: true })
+      container.removeEventListener('drop', handleDropCapture, { capture: true })
+      container.removeEventListener('paste', handlePasteCapture, { capture: true })
+    }
+  }, [emitNow, emitLiveEditor, insertBlock, insertEmbedFiles])
+
+  // ---------------------------------------------------------------------------
+  // Asset toolbar repositioning
+  // ---------------------------------------------------------------------------
 
   useEffect(() => {
     if (selectedAssetForToolbar === null) {
@@ -517,331 +871,129 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     }
   }, [positionAssetToolbar, selectedAssetForToolbar])
 
-  // Intercept file drops in the Wails desktop app. On Linux, WebKitGTK either
-  // does not populate dataTransfer.files (placing file URIs in text/uri-list or
-  // text/plain instead) or creates unreadable File objects. The capturing-phase
-  // listener fires before ProseKit's handleDrop, so we can handle the upload
-  // ourselves and stop propagation to prevent ProseKit from inserting the
-  // filename as plain text.
-  useEffect(() => {
-    const container = editorContainerRef.current
-    if (!container) return
-
-    const uriUpload = getWailsUploadFromPath()
-    const isWails = !!(uriUpload || getWailsUpload())
-
-    const handleDragOverCapture = (event: DragEvent) => {
-      if (!isWails) return
-      // Allow dropping on the editor in Wails mode so the drop event actually
-      // fires (some WebKitGTK builds skip the drop when dragover isn't
-      // prevented on the inner element).
-      event.preventDefault()
-      event.dataTransfer && (event.dataTransfer.dropEffect = 'copy')
-    }
-
-    const handleDragEnterCapture = (event: DragEvent) => {
-      if (!isWails) return
-      event.preventDefault()
-    }
-
-    const showDiag = (parts: string[]) => {
-      const id = ++dropDiagIdRef.current
-      setDropDiags((prev) => [...prev, { id, message: parts.join(' | '), timestamp: new Date() }])
-    }
-
-    const handleDropCapture = (event: DragEvent) => {
-
-      // Collect everything the browser gives us so we can diagnose without
-      // needing a dev console (Wails on Linux often has no accessible inspector).
-      const types = event.dataTransfer ? Array.from(event.dataTransfer.types) : []
-      const uriList = event.dataTransfer?.getData('text/uri-list') ?? ''
-      const plainText = event.dataTransfer?.getData('text/plain') ?? ''
-      const htmlText = event.dataTransfer?.getData('text/html') ?? ''
-      const files = event.dataTransfer?.files
-      const filesCount = files?.length ?? 0
-
-      // Build a visible diagnostic string (shown in a temporary UI banner).
-      const diagParts: string[] = []
-      diagParts.push(`types=[${types.join(', ')}]`)
-      diagParts.push(`uriList=${uriList ? '"' + uriList.slice(0, 200) + '"' : 'null'}`)
-      diagParts.push(`plain=${plainText ? '"' + plainText.slice(0, 200) + '"' : 'null'}`)
-      diagParts.push(`html=${htmlText ? '"' + htmlText.slice(0, 200) + '"' : 'null'}`)
-      diagParts.push(`files=${filesCount}`)
-      diagParts.push(`wails=${isWails}`)
-
-      if (!isWails) {
-        diagParts.push('action=non-Wails-skip')
-        showDiag(diagParts)
-        return
-      }
-
-      // --- Extract file:// URIs from data transfer formats ---
-      // This is the Linux/WebKitGTK path where file managers provide URIs
-      // instead of readable File objects.
-      let fileURIs: string[] = []
-
-      // 1. text/uri-list — the canonical GNOME/KDE format.
-      if (uriList.trim()) {
-        const uris = uriList
-          .split('\n')
-          .map((u) => u.trim())
-          .filter((u) => u.startsWith('file://'))
-        fileURIs.push(...uris)
-      }
-
-      // 2. raw paths from text/plain
-      if (!fileURIs.length && plainText.trim()) {
-        const lines = plainText
-          .split('\n')
-          .map((l) => l.trim())
-          .filter((l) => l.length > 0)
-        for (const line of lines) {
-          if (line.startsWith('/') && hasImageExtension(line)) {
-            fileURIs.push('file://' + line)
-          }
-        }
-      }
-
-      // 3. extract paths from text/html
-      if (!fileURIs.length && htmlText.trim()) {
-        fileURIs.push(...extractPathsFromHTML(htmlText))
-      }
-
-      // --- If we have file URIs, handle uploads via Wails binding ---
-      // On Linux, file managers provide file:// URIs instead of readable
-      // File objects, so ProseKit cannot handle them. We upload files
-      // ourselves and insert them as images or links.
-      if (fileURIs.length > 0 && uriUpload) {
-        const imageURIs = fileURIs.filter((uri) => {
-          try {
-            return hasImageExtension(decodeURIComponent(uri))
-          } catch {
-            return false
-          }
-        })
-        const nonImageURIs = fileURIs.filter((uri) => {
-          try {
-            return !hasImageExtension(decodeURIComponent(uri))
-          } catch {
-            return true
-          }
-        })
-
-        // Handle image URIs — insert as image nodes.
-        if (imageURIs.length > 0) {
-          event.preventDefault()
-          event.stopPropagation()
-
-          const view = editor.view
-          if (!view) {
-            diagParts.push('action=editor-view-null')
-            showDiag(diagParts)
-            return
-          }
-
-          const pos = view.posAtCoords({
-            left: event.clientX,
-            top: event.clientY,
-          })
-          if (!pos) {
-            diagParts.push('action=posAtCoords-null')
-            showDiag(diagParts)
-            return
-          }
-          const insertPos = pos.pos
-          const docPath = documentPathRef.current
-
-          diagParts.push(`action=upload-uri ${imageURIs.length} image(s)`)
-          showDiag(diagParts)
-
-          void (async () => {
-            for (const uri of imageURIs) {
-              try {
-                const url = await uriUpload(uri, docPath ?? '')
-                const node = view.state.schema.nodes.image?.create({ src: url })
-                if (!node) continue
-                view.dispatch(view.state.tr.insert(insertPos, node))
-                showDiag([...diagParts, `url=${url}`])
-              } catch (error) {
-                // eslint-disable-next-line no-console
-                console.error('[flow] Linux image drop failed', { uri, error })
-                showDiag([...diagParts, `upload-error=${String(error)}`])
-              }
-            }
-          })()
-          return
-        }
-
-        // Handle non-image URIs (PDFs, etc.) — upload and insert as links.
-        if (nonImageURIs.length > 0) {
-          event.preventDefault()
-          event.stopPropagation()
-
-          const view = editor.view
-          if (!view) {
-            diagParts.push('action=editor-view-null')
-            showDiag(diagParts)
-            return
-          }
-
-          const pos = view.posAtCoords({
-            left: event.clientX,
-            top: event.clientY,
-          })
-          if (!pos) {
-            diagParts.push('action=posAtCoords-null')
-            showDiag(diagParts)
-            return
-          }
-          const insertPos = pos.pos
-          const docPath = documentPathRef.current
-
-          diagParts.push(`action=upload-uri-link ${nonImageURIs.length} file(s)`)
-          showDiag(diagParts)
-
-          void (async () => {
-            for (const uri of nonImageURIs) {
-              try {
-                const url = await uriUpload(uri, docPath ?? '')
-                // Extract filename from the URI for display.
-                const decoded = decodeURIComponent(uri)
-                const fileName = decoded.split('/').pop() ?? decoded
-                // Insert a paragraph with a link to the uploaded file.
-                const linkMark = view.state.schema.marks.link?.create({ href: url })
-                const textNode = view.state.schema.text(fileName, linkMark ? [linkMark] : undefined)
-                const paragraph = view.state.schema.nodes.paragraph?.create(null, textNode)
-                if (!paragraph) continue
-                view.dispatch(view.state.tr.insert(insertPos, paragraph))
-                showDiag([...diagParts, `url=${url}`])
-              } catch (error) {
-                // eslint-disable-next-line no-console
-                console.error('[flow] Linux file drop failed', { uri, error })
-                showDiag([...diagParts, `upload-error=${String(error)}`])
-              }
-            }
-          })()
-          return
-        }
-
-        // No image or non-image URIs found — let ProseKit handle naturally.
-        return
-      }
-
-      // --- No file URIs: let ProseKit handle naturally ---
-      // This covers: browser drops with readable File objects, macOS drops,
-      // paste events, and non-image file drops. ProseKit's canDropImage
-      // predicate will filter for images; other files pass through normally.
-    }
-
-    container.addEventListener('dragover', handleDragOverCapture, { capture: true })
-    container.addEventListener('dragenter', handleDragEnterCapture, { capture: true })
-    container.addEventListener('drop', handleDropCapture, { capture: true })
-    return () => {
-      container.removeEventListener('dragover', handleDragOverCapture, { capture: true })
-      container.removeEventListener('dragenter', handleDragEnterCapture, { capture: true })
-      container.removeEventListener('drop', handleDropCapture, { capture: true })
-    }
-  }, [editor])
-
-  useEffect(() => {
-    if (selectedAssetForToolbar === null) {
-      return
-    }
-
-    const anchor = selectedAssetAnchorRef.current
-    if (anchor === null || !anchor.isConnected) {
-      selectedAssetAnchorRef.current = null
-      setSelectedAssetForToolbar(null)
-      return
-    }
-
-    positionAssetToolbar(anchor, selectedAssetForToolbar.href, selectedAssetForToolbar.name)
-  }, [positionAssetToolbar, renderedHTML, selectedAssetForToolbar])
+  // ---------------------------------------------------------------------------
+  // Date picker
+  // ---------------------------------------------------------------------------
 
   function handleDateRequest() {
     setDatePickerOpen(true)
   }
+  void handleDateRequest // wired into the toolbox by the task-3 tools layer
 
   function handleDateSelect(date: Date | undefined) {
     setDatePickerOpen(false)
-    if (!date) {
-      editor.view?.focus()
-      return
+    const editorInstance = editorRef.current
+    if (!date || !editorInstance) return
+    // Insert the ISO date at the caret of the current block.
+    const holder = editorHolderRef.current
+    holder?.focus()
+    const selection = window.getSelection()
+    if (selection && selection.rangeCount > 0) {
+      document.execCommand('insertText', false, date.toISOString().slice(0, 10))
     }
-    editor.view?.focus()
-    editor.commands.insertText({ text: toISODateString(date) })
   }
 
+  // ---------------------------------------------------------------------------
+  // Imperative handle — the durability-critical API
+  // ---------------------------------------------------------------------------
+
+  /** Serialize the live editor, refresh the last-good refs, and notify the
+   *  parent. Resolves with the fresh content so a flush path can persist
+   *  exactly what it just read. */
+  const snapshotEditor = useCallback(async (editorInstance: EditorJS): Promise<{ markdown: string; blocks: FlowBlock[] }> => {
+    try {
+      const saved = await editorInstance.save()
+      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
+      lastGoodMarkdownRef.current = markdown
+      lastGoodBlocksRef.current = savedBlocks
+      lastEmittedRef.current = markdown
+      lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
+      setIsEmpty(isDocumentEmpty(savedBlocks))
+      onChangeRef.current(markdown, savedBlocks)
+      return { markdown, blocks: savedBlocks }
+    } catch {
+      // Serialization failed: last-good stays authoritative; nothing lost.
+      return { markdown: lastGoodMarkdownRef.current, blocks: lastGoodBlocksRef.current }
+    }
+  }, [])
+
+  /** Fire-and-forget form of {@link snapshotEditor}. */
+  const refreshLastGood = useCallback((editorInstance: EditorJS): void => {
+    void snapshotEditor(editorInstance)
+  }, [snapshotEditor])
+
   useImperativeHandle(ref, () => ({
+    flush: async () => {
+      // Await the live serialization. A click can follow a keystroke before
+      // Editor.js's own change observer (and therefore the debounced emit and
+      // the snapshot refs) has run, so a flush path that read the last snapshot
+      // here would persist the previous content and drop the newest block.
+      cancelPendingEmit()
+      const editorInstance = editorRef.current
+      if (!editorInstance) {
+        return { markdown: lastGoodMarkdownRef.current, blocks: lastGoodBlocksRef.current }
+      }
+      return snapshotEditor(editorInstance)
+    },
     getMarkdown: () => {
       // The caller (a flush/navigation path) is about to persist the live
       // document, so the deferred onChange must not fire later against a
       // different document.
       cancelPendingEmit()
-      return editorHTMLToMarkdown(editor.getDocHTML())
+      const editorInstance = editorRef.current
+      if (!editorInstance) return lastGoodMarkdownRef.current
+      // Return last-good markdown immediately; serialization is async, so the
+      // freshest content is emitted to the parent (which triggers a save of
+      // the returned markdown) and lastGoodMarkdownRef is updated for the
+      // next flush.
+      refreshLastGood(editorInstance)
+      return lastGoodMarkdownRef.current
+    },
+    getBlocks: () => {
+      // Canonical content for the save payload: last-good blocks immediately;
+      // a fresh serialization is scheduled and emitted for the next flush.
+      cancelPendingEmit()
+      const editorInstance = editorRef.current
+      if (!editorInstance) return lastGoodBlocksRef.current
+      refreshLastGood(editorInstance)
+      return lastGoodBlocksRef.current
     },
     getDocText: () => {
-      try {
-        return (editor.view?.state.doc as any)?.textContent ?? ""
-      } catch {
-        return ""
-      }
+      return editorHolderRef.current?.textContent ?? ''
     },
     getSearchCount: () => {
-      try {
-        const state = (searchHighlightPluginKey as any).getState(editor.view?.state)
-        const decos = state?.decorations
-        if (!decos) return 0
-        const found = (decos as any).find?.()
-        if (Array.isArray(found)) return found.length
-        // Fallback: DecorationSet size
-        return 0
-      } catch {
-        return 0
-      }
+      return searchCountRef.current
     },
-  }), [cancelPendingEmit, editor])
+  }), [cancelPendingEmit, refreshLastGood, snapshotEditor])
 
   return (
-    <ProseKit editor={editor}>
-      <div className={className ?? 'box-border h-full w-full overflow-y-hidden overflow-x-hidden flex flex-col bg-background text-foreground'}>
-        <DropDiagBanner
-          messages={dropDiags}
-          onClose={(id) => setDropDiags((prev) => prev.filter((d) => d.id !== id))}
-          onCloseAll={() => setDropDiags([])}
+    <div className={className ?? 'box-border h-full w-full overflow-y-hidden overflow-x-hidden flex flex-col bg-background text-foreground'}>
+      <DropDiagBanner
+        messages={dropDiags}
+        onClose={(id) => setDropDiags((prev) => prev.filter((d) => d.id !== id))}
+        onCloseAll={() => setDropDiags([])}
+      />
+      <div
+        ref={editorContainerRef}
+        className="relative w-full flex-1 box-border overflow-y-auto codex-editor-wrapper"
+        onClickCapture={handleEditorClickCapture}
+      >
+        {isEmpty && placeholder ? (
+          <div className="flow-editor-placeholder pointer-events-none absolute left-4 top-4 text-sm text-muted-foreground select-none" aria-hidden="true">
+            {placeholder}
+          </div>
+        ) : null}
+        <div
+          ref={editorHolderRef}
+          aria-label={ariaLabel}
+          className="flow-editor-content box-border min-h-full py-4 outline-hidden outline-0"
+          onPointerDownCapture={(event: ReactPointerEvent<HTMLDivElement>) => {
+            // Keep first-click focus behavior snappy: Editor.js handles caret
+            // placement itself; we only ensure the container has focus.
+            if (event.button > 0) return
+          }}
         />
-        <div ref={editorContainerRef} className="relative w-full flex-1 box-border overflow-y-auto" onClickCapture={handleEditorClickCapture}>
-          {selectedAssetForToolbar !== null ? (
-            <div
-              className="flow-editor-asset-toolbar"
-              style={{ left: `${selectedAssetForToolbar.left}px`, top: `${selectedAssetForToolbar.top}px` }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <span className="flow-editor-asset-toolbar-name" title={selectedAssetForToolbar.name}>{selectedAssetForToolbar.name}</span>
-              <a
-                className="flow-editor-asset-toolbar-download"
-                href={selectedAssetForToolbar.href}
-                download={selectedAssetForToolbar.name}
-                onClick={(event) => event.stopPropagation()}
-              >
-                Download
-              </a>
-            </div>
-          ) : null}
-          <div
-            ref={editor.mount}
-            aria-label={ariaLabel}
-            className="ProseMirror flow-editor-content box-border min-h-full py-4 outline-hidden outline-0"
-            onPointerDownCapture={handleEditorPointerDownCapture}
-          />
-          <InlineMenu />
-          <ReferenceMenu graphPath={referenceLookupGraph} />
-          <SlashMenu onDateRequest={handleDateRequest} uploader={createFlowImageUploader(getDocumentPath)} />
-          <BlockHandle />
-          <TableHandle />
-          <DropIndicator />
-          <DocChangeTracker onHtmlChange={handleDocChange} />
-        </div>
       </div>
       <Dialog open={datePickerOpen} onOpenChange={(open) => { if (!open) handleDateSelect(undefined) }}>
         <DialogContent className="w-auto p-0 overflow-hidden">
@@ -852,6 +1004,6 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           />
         </DialogContent>
       </Dialog>
-    </ProseKit>
+    </div>
   )
 })

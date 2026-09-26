@@ -24,8 +24,8 @@ func TestRebuildPersistsGraphEdgeViolations(t *testing.T) {
 	t.Parallel()
 
 	indexPath, flowPath := writeEdgeViolationFixture(t)
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	violations, err := ReadGraphEdgeViolations(indexPath)
@@ -59,16 +59,16 @@ func TestRebuildReplacesStaleGraphEdgeViolations(t *testing.T) {
 	t.Parallel()
 
 	indexPath, flowPath := writeEdgeViolationFixture(t)
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	// Fix the offending relationship, then rebuild: the persisted list must
 	// reflect the fresh state rather than accumulating stale rows.
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "task.md"),
 		"---\nid: task-a\ntype: task\ngraph: demo\ntitle: Task\nstatus: Ready\nlinks:\n  - node: note-a\n    relationships:\n      - relates-to\n---\n\nTask body\n")
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild(second) error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture(second) error = %v", err)
 	}
 
 	violations, err := ReadGraphEdgeViolations(indexPath)
@@ -84,14 +84,14 @@ func TestRebuildWithoutFlowPathLeavesViolationsEmpty(t *testing.T) {
 	t.Parallel()
 
 	indexPath, flowPath := writeEdgeViolationFixture(t)
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	// Rebuild without a flow path recreates the schema but indexes no documents,
 	// so the violations table must be empty rather than stale.
-	if err := Rebuild(indexPath); err != nil {
-		t.Fatalf("Rebuild(no flow path) error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture(no flow path) error = %v", err)
 	}
 
 	violations, err := ReadGraphEdgeViolations(indexPath)
@@ -115,8 +115,8 @@ func TestRebuildToleratesDuplicateRelationshipTags(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "task.md"),
 		"---\nid: task-a\ntype: task\ngraph: demo\ntitle: Task\nstatus: Ready\nlinks:\n  - node: note-a\n    relationships:\n      - depends-on\n      - depends-on\n---\n\nTask body\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v, want duplicate violations to be non-fatal", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v, want duplicate violations to be non-fatal", err)
 	}
 
 	violations, err := ReadGraphEdgeViolations(indexPath)
@@ -129,9 +129,8 @@ func TestRebuildToleratesDuplicateRelationshipTags(t *testing.T) {
 }
 
 func TestReadGraphEdgeViolationsWorkspaceRebuildsMissingIndex(t *testing.T) {
-	t.Parallel()
-
 	indexPath, flowPath := writeEdgeViolationFixture(t)
+	withMarkdownProjector(t, flowPath)
 
 	violations, err := ReadGraphEdgeViolationsWorkspace(indexPath, flowPath)
 	if err != nil {

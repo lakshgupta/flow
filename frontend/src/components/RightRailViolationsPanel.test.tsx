@@ -27,7 +27,6 @@ function renderPanel(props: Partial<RightRailViolationsPanelProps> = {}) {
     onFixViolation: vi.fn(),
     onFixAll: vi.fn(),
     onSelectViolation: vi.fn(),
-    onClose: vi.fn(),
     ...props,
   };
   render(<RightRailViolationsPanel {...panelProps} />);
@@ -106,10 +105,8 @@ describe("RightRailViolationsPanel", () => {
   });
 
   it("renders no close button; the panel closes by toggling the Edge violations icon", () => {
-    const onClose = vi.fn();
-    renderPanel({ violations: [violation()], onClose });
+    renderPanel({ violations: [violation()] });
 
     expect(screen.queryByRole("button", { name: "Close edge violations" })).not.toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
   });
 });

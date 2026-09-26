@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -17,9 +18,11 @@ import (
 	"testing"
 
 	"github.com/lex/flow/internal/config"
+	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/graph"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 )
 
@@ -199,11 +202,27 @@ func TestNewMuxKeepsMalformedDocumentInTreeAndReturnsOpenError(t *testing.T) {
 	t.Parallel()
 
 	root := createGraphTreeHTTPAPITestWorkspace(t)
-	if err := os.WriteFile(filepath.Join(root.FlowPath, "data", "content", "execution", "broken.md"), []byte("---\nid: broken-task\ntype: task\ngraph: execution\ntitle: Broken task\nlinks:\n  - node: task-1\n    context: malformed: yaml\n---\n\nBroken body\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(broken) error = %v", err)
+	// Import the fixture documents into the store, then add a document whose
+	// body cannot be decoded so the tree must keep it as a parse failure.
+	if _, err := workspace.LoadDocuments(root.FlowPath); err != nil {
+		t.Fatalf("LoadDocuments() error = %v", err)
 	}
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	database, err := store.Open(root.DatabasePath)
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	if _, err := database.CreateDocument(store.Document{
+		ID:       "broken-task",
+		Type:     string(markdown.TaskType),
+		Graph:    "execution",
+		Title:    "Broken task",
+		BodyJSON: "{not valid json",
+		Path:     "content/execution/broken.md",
+	}); err != nil {
+		t.Fatalf("CreateDocument(broken) error = %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
 	}
 
 	handler, err := NewMux(Options{Root: root})
@@ -254,9 +273,7 @@ func TestNewMuxServesHomeInlineReferencesWithoutFrontmatter(t *testing.T) {
 	t.Parallel()
 
 	root := createHTTPAPITestWorkspace(t)
-	if err := os.WriteFile(root.HomePath, []byte("# Home\n\nSee [[task-1]].\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(home) error = %v", err)
-	}
+	writeStoredHomeBodyForTest(t, root, "# Home\n\nSee [[task-1]].\n")
 
 	handler, err := NewMux(Options{Root: root})
 	if err != nil {
@@ -270,6 +287,56 @@ func TestNewMuxServesHomeInlineReferencesWithoutFrontmatter(t *testing.T) {
 	if home.InlineReferences[0].TargetID != "task-1" || home.InlineReferences[0].TargetTitle != "Parser" {
 		t.Fatalf("home.InlineReferences[0] = %#v, want task-1 Parser target", home.InlineReferences[0])
 	}
+}
+
+// TestNewMuxUpdatesHomeThroughDocumentAPI covers durability finding M6 at the
+// transport edge: the generic document endpoint must also be able to write the
+// home singleton, which previously returned "unsupported document type".
+func TestNewMuxUpdatesHomeThroughDocumentAPI(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphTreeHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	updated := performJSONRequestWithBody[DocumentResponse](t, handler, http.MethodPut, "/api/documents/home", map[string]any{
+		"title": "Workspace manual",
+		"body":  "# Workspace manual\n\nEdited through the document API.\n",
+	})
+	if updated.ID != "home" || updated.Type != "home" {
+		t.Fatalf("updated = %#v, want the home document", updated)
+	}
+	if updated.Path != "data/home.md" {
+		t.Fatalf("updated.Path = %q, want data/home.md", updated.Path)
+	}
+	if updated.Title != "Workspace manual" || !strings.Contains(updated.Body, "Edited through the document API") {
+		t.Fatalf("updated home = %#v, want the patched title and body", updated)
+	}
+
+	// Both the dedicated home endpoint and the generic document read see the
+	// same canonical row.
+	home := performJSONRequest[HomeResponse](t, handler, http.MethodGet, "/api/home")
+	if home.Title != "Workspace manual" || !strings.Contains(home.Body, "Edited through the document API") {
+		t.Fatalf("home = %#v, want the document API update", home)
+	}
+	fetched := performJSONRequest[DocumentResponse](t, handler, http.MethodGet, "/api/documents/home")
+	if fetched.Title != "Workspace manual" {
+		t.Fatalf("fetched.Title = %q, want Workspace manual", fetched.Title)
+	}
+
+	storedHome, found := loadStoredDocumentForTest(t, root, "data/home.md")
+	if !found {
+		t.Fatal("stored home document missing")
+	}
+	if storedHome.Title() != "Workspace manual" {
+		t.Fatalf("stored home title = %q, want Workspace manual", storedHome.Title())
+	}
+
+	// Home has no graph, so a move or rename is rejected instead of silently
+	// ignored.
+	assertStatusWithBody(t, handler, http.MethodPut, "/api/documents/home", map[string]any{"graph": "notes/home"}, http.StatusBadRequest)
 }
 
 func TestNewMuxUpdatesHomeAndReindexes(t *testing.T) {
@@ -296,12 +363,12 @@ func TestNewMuxUpdatesHomeAndReindexes(t *testing.T) {
 		t.Fatalf("updated.Body = %q, want updated body", updated.Body)
 	}
 
-	stored, err := os.ReadFile(root.HomePath)
-	if err != nil {
-		t.Fatalf("ReadFile(home) error = %v", err)
+	storedHome, found := loadStoredDocumentForTest(t, root, "data/home.md")
+	if !found {
+		t.Fatal("stored home document missing")
 	}
-	if !strings.Contains(string(stored), "type: home") || !strings.Contains(string(stored), "description: Workspace overview") {
-		t.Fatalf("stored home markdown = %q, want canonical home frontmatter", string(stored))
+	if storedHome.Description() != "Workspace overview" {
+		t.Fatalf("stored home description = %q, want Workspace overview", storedHome.Description())
 	}
 
 	results := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=overview")
@@ -332,16 +399,18 @@ func TestNewMuxServesCalendarDocumentsAcrossWorkspace(t *testing.T) {
 		byID[document.ID] = document
 	}
 
-	if byID["home"].Body != "## 2026-04-19\nHome planning\n" {
+	// Bodies round-trip through block JSON, which separates a heading from the
+	// following paragraph with a blank line.
+	if byID["home"].Body != "## 2026-04-19\n\nHome planning\n" {
 		t.Fatalf("home body = %q, want dated home content", byID["home"].Body)
 	}
 	if byID["home"].Graph != "" {
 		t.Fatalf("home graph = %q, want empty graph", byID["home"].Graph)
 	}
-	if byID["note-1"].Graph != "execution" || byID["note-1"].Body != "## 2026-04-19\nExecution note\n" {
+	if byID["note-1"].Graph != "execution" || byID["note-1"].Body != "## 2026-04-19\n\nExecution note\n" {
 		t.Fatalf("note-1 = %#v, want execution dated note", byID["note-1"])
 	}
-	if byID["task-1"].Graph != "planning" || byID["task-1"].Body != "## 2026-04-20\nPlanning task\n" {
+	if byID["task-1"].Graph != "planning" || byID["task-1"].Body != "## 2026-04-20\n\nPlanning task\n" {
 		t.Fatalf("task-1 = %#v, want planning dated task", byID["task-1"])
 	}
 }
@@ -369,7 +438,7 @@ func TestNewMuxUpdatesWorkspacePanelWidths(t *testing.T) {
 		t.Fatalf("updated.Appearance = %q, want dark", updated.Appearance)
 	}
 
-	storedConfig, err := config.Read(root.ConfigPath)
+	storedConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -380,15 +449,14 @@ func TestNewMuxUpdatesWorkspacePanelWidths(t *testing.T) {
 		t.Fatalf("storedConfig.GUI.Appearance = %q, want dark", storedConfig.GUI.Appearance)
 	}
 
-	indexedSettings, ok, err := index.ReadWorkspaceGUISettingsWorkspace(root.IndexPath, root.FlowPath)
+	// The store is the source of truth for appearance and panel widths; the
+	// derived index no longer holds user state.
+	storeConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
-		t.Fatalf("index.ReadWorkspaceGUISettingsWorkspace() error = %v", err)
+		t.Fatalf("workspace.WorkspaceConfig() error = %v", err)
 	}
-	if !ok {
-		t.Fatal("index.ReadWorkspaceGUISettingsWorkspace() ok = false, want true")
-	}
-	if indexedSettings.Appearance != "dark" || indexedSettings.PanelLeftRatio != 0.27 || indexedSettings.PanelRightRatio != 0.21 {
-		t.Fatalf("indexedSettings = %#v, want dark + 0.27/0.21", indexedSettings)
+	if storeConfig.GUI.Appearance != "dark" || storeConfig.GUI.PanelWidths.LeftRatio != 0.27 || storeConfig.GUI.PanelWidths.RightRatio != 0.21 {
+		t.Fatalf("storeConfig.GUI = %#v, want dark + 0.27/0.21", storeConfig.GUI)
 	}
 }
 
@@ -641,8 +709,8 @@ func TestNewMuxGraphTreeReportsViolationCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
 
 	// A clean graph with no links.
@@ -828,7 +896,7 @@ func TestNewMuxDeregisterLocalWorkspaceRejectsGlobalWorkspace(t *testing.T) {
 	}
 }
 
-func TestNewMuxRebuildsIndexAfterExternalFileChange(t *testing.T) {
+func TestNewMuxRebuildsIndexFromStore(t *testing.T) {
 	t.Parallel()
 
 	root := createGraphTreeHTTPAPITestWorkspace(t)
@@ -837,16 +905,17 @@ func TestNewMuxRebuildsIndexAfterExternalFileChange(t *testing.T) {
 		t.Fatalf("NewMux() error = %v", err)
 	}
 
-	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "execution", "external-note.md"), markdown.NoteDocument{
-		Metadata: markdown.NoteMetadata{
-			CommonFields: markdown.CommonFields{ID: "note-external", Type: markdown.NoteType, Graph: "execution", Title: "External Note"},
-		},
-		Body: "Changed outside Flow\n",
-	})
-
-	results := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=external")
-	if len(results) != 0 {
-		t.Fatalf("search results before rebuild = %#v, want empty", results)
+	// Content lives in the store, so a new document is added there and the
+	// rebuild endpoint must project it.
+	if _, err := workspace.CreateDocument(root, workspace.CreateDocumentInput{
+		Type:     markdown.NoteType,
+		Graph:    "execution",
+		FileName: "external-note",
+		ID:       "note-external",
+		Title:    "External Note",
+		Body:     "Changed outside Flow\n",
+	}); err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
 	}
 
 	rebuilt := performJSONRequest[rebuildIndexResponse](t, handler, http.MethodPost, "/api/index/rebuild")
@@ -854,7 +923,7 @@ func TestNewMuxRebuildsIndexAfterExternalFileChange(t *testing.T) {
 		t.Fatalf("rebuilt = %#v, want rebuilt=true", rebuilt)
 	}
 
-	results = performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=external")
+	results := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=external")
 	if len(results) != 1 || results[0].ID != "note-external" {
 		t.Fatalf("search results after rebuild = %#v, want note-external", results)
 	}
@@ -971,9 +1040,98 @@ func TestNewMuxDownloadsWorkspaceAsZip(t *testing.T) {
 	if !slices.Contains(entryNames, ".flow/data/home.md") {
 		t.Fatalf("zip entries = %#v, want .flow/data/home.md", entryNames)
 	}
-	if !slices.Contains(entryNames, ".flow/config/flow.yaml") {
-		t.Fatalf("zip entries = %#v, want .flow/config/flow.yaml", entryNames)
+	if !slices.Contains(entryNames, ".flow/config/flow.db") {
+		t.Fatalf("zip entries = %#v, want .flow/config/flow.db", entryNames)
 	}
+}
+
+// TestNewMuxArchivesIncludeInlinedAttachments covers export-assets-from-store at
+// the archive edge: the graph and workspace zips carry attachments whose bytes
+// live only in the store (no file on disk), keyed like their documents, while
+// on-disk markdown backups stay excluded.
+func TestNewMuxArchivesIncludeInlinedAttachments(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphTreeHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	database := openHTTPAPIAttachmentStore(t, root)
+	for _, attachment := range []store.Attachment{
+		{Path: "data/content/execution/photo.png", Mime: "image/png", Content: []byte("photo-bytes")},
+		{Path: "data/uploads/loose.txt", Mime: "text/plain", Content: []byte("loose-bytes")},
+	} {
+		if _, err := database.RecordAttachment(attachment); err != nil {
+			t.Fatalf("RecordAttachment(%s) error = %v", attachment.Path, err)
+		}
+	}
+
+	// A stale on-disk markdown backup must never be archived as content.
+	backupPath := filepath.Join(root.FlowPath, workspace.DataDirName, workspace.GraphsDirName, "execution", "loose-backup.md")
+	if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(backupPath, []byte("stale backup\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	download := func(t *testing.T, path string) map[string][]byte {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("GET %s status = %d, want 200, body = %s", path, recorder.Code, string(body))
+		}
+		return readArchiveEntries(t, recorder.Body.Bytes())
+	}
+
+	t.Run("graph archive carries the inlined image and drops on-disk markdown", func(t *testing.T) {
+		entries := download(t, "/api/graphs/execution/download")
+		if got := string(entries["execution/photo.png"]); got != "photo-bytes" {
+			t.Fatalf("execution/photo.png = %q, want photo-bytes", got)
+		}
+		if _, exists := entries["execution/loose-backup.md"]; exists {
+			t.Fatal("on-disk markdown must not be archived")
+		}
+	})
+
+	t.Run("workspace archive carries every inlined attachment under .flow/data", func(t *testing.T) {
+		entries := download(t, "/api/workspace/download")
+		if got := string(entries[".flow/data/content/execution/photo.png"]); got != "photo-bytes" {
+			t.Fatalf(".flow/data/content/execution/photo.png = %q, want photo-bytes", got)
+		}
+		if got := string(entries[".flow/data/uploads/loose.txt"]); got != "loose-bytes" {
+			t.Fatalf(".flow/data/uploads/loose.txt = %q, want loose-bytes", got)
+		}
+	})
+}
+
+// readArchiveEntries opens a zip body into a name→bytes map.
+func readArchiveEntries(t *testing.T, body []byte) map[string][]byte {
+	t.Helper()
+
+	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("zip.NewReader() error = %v", err)
+	}
+
+	entries := map[string][]byte{}
+	for _, file := range reader.File {
+		readCloser, err := file.Open()
+		if err != nil {
+			t.Fatalf("Open(%s) error = %v", file.Name, err)
+		}
+		data, readErr := io.ReadAll(readCloser)
+		_ = readCloser.Close()
+		if readErr != nil {
+			t.Fatalf("ReadAll(%s) error = %v", file.Name, readErr)
+		}
+		entries[file.Name] = data
+	}
+	return entries
 }
 
 func TestNewMuxGraphTreeRebuildsMissingIndex(t *testing.T) {
@@ -995,6 +1153,49 @@ func TestNewMuxGraphTreeRebuildsMissingIndex(t *testing.T) {
 	}
 	if _, err := os.Stat(root.IndexPath); err != nil {
 		t.Fatalf("Stat(index) error = %v", err)
+	}
+}
+
+func TestNewMuxProjectionsRebuildFromStoreWithoutMarkdown(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	if err := os.Remove(root.IndexPath); err != nil {
+		t.Fatalf("Remove(index) error = %v", err)
+	}
+
+	// Content lives only in the store: no Markdown file exists on disk.
+	if entries, err := os.ReadDir(filepath.Join(root.FlowPath, "data", "content")); err == nil && len(entries) > 0 {
+		t.Fatalf("data/content = %#v, want no markdown files in a store-only workspace", entries)
+	}
+
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	// Graph tree projection.
+	tree := performJSONRequest[graphTreeResponse](t, handler, http.MethodGet, "/api/graphs")
+	if len(tree.Graphs) != 4 {
+		t.Fatalf("len(tree.Graphs) = %d, want 4 (notes, planning, execution, release)", len(tree.Graphs))
+	}
+
+	// Search projection.
+	results := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=parser")
+	if len(results) != 1 || results[0].ID != "task-1" {
+		t.Fatalf("search results = %#v, want task-1", results)
+	}
+
+	// Node view projection.
+	document := performJSONRequest[DocumentResponse](t, handler, http.MethodGet, "/api/documents/task-1")
+	if document.ID != "task-1" || document.Graph != "execution" {
+		t.Fatalf("document = %#v, want task-1 in execution", document)
+	}
+
+	// Edge-violation projection.
+	validation := performJSONRequest[graphValidationResponse](t, handler, http.MethodGet, "/api/graph-validation")
+	if validation.Graph != "" {
+		t.Fatalf("validation.Graph = %q, want unscoped", validation.Graph)
 	}
 }
 
@@ -1051,8 +1252,8 @@ func TestNewMuxSearchSupportsFieldFilters(t *testing.T) {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
 
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
 
 	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "notes", "parser-architecture.md"), markdown.NoteDocument{
@@ -1082,7 +1283,7 @@ func TestNewMuxSearchSupportsFieldFilters(t *testing.T) {
 		Body: "Rendering details and toolbar notes.\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 
@@ -1126,8 +1327,8 @@ func TestNewMuxMutatesDocumentsAndReindexes(t *testing.T) {
 		t.Fatalf("created = %#v", created)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "release", "publish.md")); err != nil {
-		t.Fatalf("Stat(created file) error = %v", err)
+	if _, found := loadStoredDocumentForTest(t, root, "data/content/release/publish.md"); !found {
+		t.Fatal("created document missing from the store")
 	}
 
 	updated := performJSONRequestWithBody[DocumentResponse](t, handler, http.MethodPut, "/api/documents/task-2", map[string]any{
@@ -1156,14 +1357,82 @@ func TestNewMuxMutatesDocumentsAndReindexes(t *testing.T) {
 		t.Fatalf("deleted = %#v", deleted)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "release", "publish-release.md")); !os.IsNotExist(err) {
-		t.Fatalf("Stat(deleted file) error = %v, want not exist", err)
-	}
+	assertStoredDocumentAbsentForTest(t, root, "data/content/release/publish-release.md")
 
 	assertStatus(t, handler, http.MethodGet, "/api/documents/task-2", http.StatusNotFound)
 	results = performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=publish")
 	if len(results) != 0 {
 		t.Fatalf("search results = %#v, want empty after delete", results)
+	}
+}
+
+// TestNewMuxPersistsVerbatimBlockJSON verifies the editor's block-JSON save is
+// accepted and echoed back exactly, with markdown kept as a derived read model.
+func TestNewMuxPersistsVerbatimBlockJSON(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	updated := performJSONRequestWithBody[DocumentResponse](t, handler, http.MethodPut, "/api/documents/note-1", map[string]any{
+		"blocks": []map[string]any{{"type": "rawMarkdown", "data": map[string]any{"source": "# Verbatim"}}},
+	})
+	if len(updated.Blocks) == 0 || !strings.Contains(string(updated.Blocks), "Verbatim") {
+		t.Fatalf("updated.Blocks = %s, want verbatim block JSON", updated.Blocks)
+	}
+	if !strings.Contains(updated.Body, "Verbatim") {
+		t.Fatalf("updated.Body = %q, want markdown derived from blocks", updated.Body)
+	}
+
+	fetched := performJSONRequest[DocumentResponse](t, handler, http.MethodGet, "/api/documents/note-1")
+	if string(fetched.Blocks) != string(updated.Blocks) {
+		t.Fatalf("fetched.Blocks = %s, want %s", fetched.Blocks, updated.Blocks)
+	}
+}
+
+// TestNewMuxReadsContentWithoutMarkdownTree proves the normal read path never
+// touches `.flow/data`: renaming the markdown tree away leaves CLI/API content
+// unchanged because every document comes from the canonical store.
+func TestNewMuxReadsContentWithoutMarkdownTree(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	documentBefore := performJSONRequest[DocumentResponse](t, handler, http.MethodGet, "/api/documents/note-1")
+	homeBefore := performJSONRequest[HomeResponse](t, handler, http.MethodGet, "/api/home")
+	searchBefore := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=parser")
+
+	dataPath := filepath.Join(root.FlowPath, workspace.DataDirName)
+	if err := os.MkdirAll(dataPath, 0o755); err != nil {
+		t.Fatalf("create decoy data tree: %v", err)
+	}
+	if err := os.Rename(dataPath, dataPath+"-renamed"); err != nil {
+		t.Fatalf("rename markdown tree: %v", err)
+	}
+
+	documentAfter := performJSONRequest[DocumentResponse](t, handler, http.MethodGet, "/api/documents/note-1")
+	if documentAfter.Title != documentBefore.Title || documentAfter.Body != documentBefore.Body {
+		t.Fatalf("document changed without the markdown tree: before=%#v after=%#v", documentBefore, documentAfter)
+	}
+	if len(documentAfter.Blocks) != len(documentBefore.Blocks) {
+		t.Fatalf("blocks changed without the markdown tree: before=%s after=%s", documentBefore.Blocks, documentAfter.Blocks)
+	}
+
+	homeAfter := performJSONRequest[HomeResponse](t, handler, http.MethodGet, "/api/home")
+	if homeAfter.Title != homeBefore.Title || homeAfter.Body != homeBefore.Body {
+		t.Fatalf("home changed without the markdown tree: before=%#v after=%#v", homeBefore, homeAfter)
+	}
+
+	searchAfter := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=parser")
+	if len(searchAfter) != len(searchBefore) {
+		t.Fatalf("search changed without the markdown tree: before=%d after=%d", len(searchBefore), len(searchAfter))
 	}
 }
 
@@ -1183,11 +1452,14 @@ func TestNewMuxRenamesGraphsAndReindexes(t *testing.T) {
 		t.Fatalf("renamed = %#v", renamed)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "delivery", "execution", "parser.md")); err != nil {
-		t.Fatalf("Stat(renamed graph file) error = %v", err)
+	// Rename and reparent change store rows only: the document moves in the DB
+	// and no Markdown file is created or moved.
+	if _, found := loadStoredDocumentForTest(t, root, "data/content/delivery/execution/parser.md"); !found {
+		t.Fatal("renamed graph document missing from the store")
 	}
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "execution")); !os.IsNotExist(err) {
-		t.Fatalf("Stat(old graph directory) error = %v, want not exist", err)
+	assertStoredDocumentAbsentForTest(t, root, "data/content/execution/parser.md")
+	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "delivery", "execution", "parser.md")); !os.IsNotExist(err) {
+		t.Fatalf("Stat(markdown after rename) error = %v, want not exist (rename must not move files)", err)
 	}
 
 	tree := performJSONRequest[graphTreeResponse](t, handler, http.MethodGet, "/api/graphs")
@@ -1249,7 +1521,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 		t.Fatalf("graphTree.Graphs = %#v, want execution color mint", graphTree.Graphs)
 	}
 
-	workspaceConfig, err := config.Read(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -1257,7 +1529,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 		t.Fatalf("workspaceConfig.GUI.GraphDirectoryColors = %#v, want execution=mint", workspaceConfig.GUI.GraphDirectoryColors)
 	}
 
-	indexedColors, err := index.ReadWorkspaceGraphDirectoryColorsWorkspace(root.IndexPath, root.FlowPath)
+	indexedColors, err := workspace.WorkspaceGraphDirectoryColors(root)
 	if err != nil {
 		t.Fatalf("index.ReadWorkspaceGraphDirectoryColorsWorkspace() error = %v", err)
 	}
@@ -1269,7 +1541,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 		"name": "delivery/execution",
 	})
 
-	workspaceConfig, err = config.Read(root.ConfigPath)
+	workspaceConfig, err = workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() after rename error = %v", err)
 	}
@@ -1280,7 +1552,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 		t.Fatalf("workspaceConfig.GUI.GraphDirectoryColors = %#v, did not expect execution key", workspaceConfig.GUI.GraphDirectoryColors)
 	}
 
-	indexedColors, err = index.ReadWorkspaceGraphDirectoryColorsWorkspace(root.IndexPath, root.FlowPath)
+	indexedColors, err = workspace.WorkspaceGraphDirectoryColors(root)
 	if err != nil {
 		t.Fatalf("index.ReadWorkspaceGraphDirectoryColorsWorkspace() after rename error = %v", err)
 	}
@@ -1292,7 +1564,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 	}
 
 	performJSONRequest[deleteGraphResponse](t, handler, http.MethodDelete, "/api/graphs/delivery%2Fexecution")
-	workspaceConfig, err = config.Read(root.ConfigPath)
+	workspaceConfig, err = workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() after delete error = %v", err)
 	}
@@ -1300,7 +1572,7 @@ func TestNewMuxUpdatesGraphDirectoryColorAndPersistsAcrossRenameAndDelete(t *tes
 		t.Fatalf("workspaceConfig.GUI.GraphDirectoryColors = %#v, want empty after delete", workspaceConfig.GUI.GraphDirectoryColors)
 	}
 
-	indexedColors, err = index.ReadWorkspaceGraphDirectoryColorsWorkspace(root.IndexPath, root.FlowPath)
+	indexedColors, err = workspace.WorkspaceGraphDirectoryColors(root)
 	if err != nil {
 		t.Fatalf("index.ReadWorkspaceGraphDirectoryColorsWorkspace() after delete error = %v", err)
 	}
@@ -1325,14 +1597,14 @@ func TestNewMuxGraphTreePrunesStaleGraphDirectoryColorsAfterDiskSync(t *testing.
 		"color": config.GraphDirectoryColorPeach,
 	})
 
-	if err := os.RemoveAll(filepath.Join(root.FlowPath, "data", "content", "execution", "parser")); err != nil {
-		t.Fatalf("RemoveAll(parser graph dir) error = %v", err)
+	if err := workspace.DeleteGraph(root, "execution/parser"); err != nil {
+		t.Fatalf("DeleteGraph(execution/parser) error = %v", err)
 	}
 
 	performJSONRequest[rebuildIndexResponse](t, handler, http.MethodPost, "/api/index/rebuild")
 	performJSONRequest[graphTreeResponse](t, handler, http.MethodGet, "/api/graphs")
 
-	workspaceConfig, err := config.Read(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -1343,7 +1615,7 @@ func TestNewMuxGraphTreePrunesStaleGraphDirectoryColorsAfterDiskSync(t *testing.
 		t.Fatalf("workspaceConfig.GUI.GraphDirectoryColors = %#v, did not expect stale execution/parser key", workspaceConfig.GUI.GraphDirectoryColors)
 	}
 
-	indexedColors, err := index.ReadWorkspaceGraphDirectoryColorsWorkspace(root.IndexPath, root.FlowPath)
+	indexedColors, err := workspace.WorkspaceGraphDirectoryColors(root)
 	if err != nil {
 		t.Fatalf("index.ReadWorkspaceGraphDirectoryColorsWorkspace() error = %v", err)
 	}
@@ -1379,7 +1651,7 @@ func TestNewMuxGraphTreePreservesGraphDirectoryColorsWhenIndexUnavailable(t *tes
 		t.Fatalf("graphTree.Graphs = %#v, want execution color mint while index is unavailable", graphTree.Graphs)
 	}
 
-	workspaceConfig, err := config.Read(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -1568,7 +1840,7 @@ func TestNewMuxUpdatesGraphCanvasDisabledAndPreservesFilesInTree(t *testing.T) {
 	}
 
 	// Persisted config must only track enabled graphs (opt-in storage).
-	workspaceConfig, err := config.Read(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -1634,7 +1906,7 @@ func TestNewMuxGraphCanvasDisabledPrunesStaleEntriesAfterDelete(t *testing.T) {
 	})
 
 	// Verify both are enabled.
-	workspaceConfig, err := config.Read(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() error = %v", err)
 	}
@@ -1642,16 +1914,16 @@ func TestNewMuxGraphCanvasDisabledPrunesStaleEntriesAfterDelete(t *testing.T) {
 		t.Fatalf("workspaceConfig.GUI.GraphCanvasEnabled = %#v, want both enabled", workspaceConfig.GUI.GraphCanvasEnabled)
 	}
 
-	// Delete the parser subgraph directory and rebuild the index.
-	if err := os.RemoveAll(filepath.Join(root.FlowPath, "data", "content", "execution", "parser")); err != nil {
-		t.Fatalf("RemoveAll(parser) error = %v", err)
+	// Delete the parser subgraph from the store and rebuild the index.
+	if err := workspace.DeleteGraph(root, "execution/parser"); err != nil {
+		t.Fatalf("DeleteGraph(execution/parser) error = %v", err)
 	}
 	performJSONRequest[rebuildIndexResponse](t, handler, http.MethodPost, "/api/index/rebuild")
 
 	// Fetching the tree should prune the stale execution/parser entry.
 	performJSONRequest[graphTreeResponse](t, handler, http.MethodGet, "/api/graphs")
 
-	workspaceConfig, err = config.Read(root.ConfigPath)
+	workspaceConfig, err = workspace.WorkspaceConfig(root)
 	if err != nil {
 		t.Fatalf("config.Read() after prune error = %v", err)
 	}
@@ -1821,8 +2093,10 @@ func TestNewMuxGraphCanvasRebuildsMissingIndex(t *testing.T) {
 	if _, err := os.Stat(root.IndexPath); err != nil {
 		t.Fatalf("Stat(index) error = %v", err)
 	}
-	if graphCanvasNodeByID(t, view.Nodes, "note-1").PositionPersisted {
-		t.Fatal("note position remained persisted after index rebuild, want seeded fallback")
+	// Layout state lives in the store, so rebuilding the derived index keeps the
+	// persisted position instead of falling back to a seeded one.
+	if !graphCanvasNodeByID(t, view.Nodes, "note-1").PositionPersisted {
+		t.Fatal("note position fell back to seeded layout after index rebuild, want the store-backed position")
 	}
 }
 
@@ -2032,6 +2306,274 @@ func TestNewMuxUploadsGraphFilesAsNotesAndServesAssets(t *testing.T) {
 	}
 }
 
+// TestNewMuxGraphFileNoteSlugAvoidsStoreDocuments is the regression test for the
+// disk-based slug uniquing: documents live in the store rather than as markdown
+// files, so a graph-file note must skip a slug a store document already claims
+// instead of colliding on create.
+func TestNewMuxGraphFileNoteSlugAvoidsStoreDocuments(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphCanvasHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	// A document already claims `execution/photo`, the id the upload would pick.
+	performJSONRequestWithBody[DocumentResponse](t, handler, http.MethodPost, "/api/documents", map[string]any{
+		"type":     "note",
+		"id":       "execution/photo",
+		"graph":    "execution",
+		"fileName": "photo",
+		"title":    "Photo",
+	})
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("files", "photo.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile() error = %v", err)
+	}
+	if _, err := part.Write([]byte("photo-bytes")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/graphs/execution/files", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		responseBody, _ := io.ReadAll(recorder.Body)
+		t.Fatalf("status = %d, want 201, body = %s", recorder.Code, string(responseBody))
+	}
+	var created createGraphFilesResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&created); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if len(created.Created) != 1 {
+		t.Fatalf("len(created.Created) = %d, want 1 (the slug must not collide with a store document)", len(created.Created))
+	}
+	if created.Created[0].ID != "execution/photo-2" {
+		t.Fatalf("created id = %q, want execution/photo-2", created.Created[0].ID)
+	}
+}
+
+// TestNewMuxServesWorkspaceFilesFromStoreThenDisk covers the serve-from-store
+// contract for GET /api/files: an inlined asset is served from the store (with
+// the row's mime) even though no file exists, a legacy NULL-content row and an
+// untracked file fall back to disk, missing row + missing file is 404, and path
+// traversal is rejected before any store lookup.
+func TestNewMuxServesWorkspaceFilesFromStoreThenDisk(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	getFile := func(t *testing.T, pathValue string) *httptest.ResponseRecorder {
+		t.Helper()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/files?path="+url.QueryEscape(pathValue), nil)
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	t.Run("serves inlined bytes from the store with the row mime and no file on disk", func(t *testing.T) {
+		uploadRecorder := postMultipartFile(t, handler, "file", "store-served.png", []byte("store-bytes"))
+		if uploadRecorder.Code != http.StatusCreated {
+			body, _ := io.ReadAll(uploadRecorder.Body)
+			t.Fatalf("upload status = %d, want 201, body = %s", uploadRecorder.Code, string(body))
+		}
+
+		var uploaded uploadFileResponse
+		if err := json.NewDecoder(uploadRecorder.Body).Decode(&uploaded); err != nil {
+			t.Fatalf("Decode() error = %v", err)
+		}
+		parsed, err := url.Parse(uploaded.URL)
+		if err != nil {
+			t.Fatalf("url.Parse(%q) error = %v", uploaded.URL, err)
+		}
+		assetPath := parsed.Query().Get("path")
+
+		// The upload left no file behind, so a 200 can only come from the store.
+		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(assetPath))
+		if _, statErr := os.Stat(absolutePath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("Stat(%s) error = %v, want no file on disk", assetPath, statErr)
+		}
+
+		recorder := getFile(t, assetPath)
+		if recorder.Code != http.StatusOK {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("GET %s status = %d, want 200, body = %s", assetPath, recorder.Code, string(body))
+		}
+		if got := recorder.Body.String(); got != "store-bytes" {
+			t.Fatalf("body = %q, want store-bytes", got)
+		}
+		if contentType := recorder.Header().Get("Content-Type"); contentType != "image/png" {
+			t.Fatalf("Content-Type = %q, want image/png from the row mime", contentType)
+		}
+	})
+
+	t.Run("serves store bytes after the file behind the row is gone", func(t *testing.T) {
+		// Simulate a purged disk: a file is written next to a row, the row is
+		// inlined, then the file is removed. The store copy must win.
+		assetPath := "data/uploads/row-deleted.png"
+		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(assetPath))
+		if err := os.MkdirAll(filepath.Dir(absolutePath), 0o755); err != nil {
+			t.Fatalf("MkdirAll() error = %v", err)
+		}
+		if err := os.WriteFile(absolutePath, []byte("disk-bytes"), 0o644); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+
+		if _, err := openHTTPAPIAttachmentStore(t, root).RecordAttachment(store.Attachment{
+			Path: assetPath, Mime: "image/png", Content: []byte("inlined-bytes"),
+		}); err != nil {
+			t.Fatalf("RecordAttachment() error = %v", err)
+		}
+		if err := os.Remove(absolutePath); err != nil {
+			t.Fatalf("Remove(%s) error = %v", assetPath, err)
+		}
+
+		recorder := getFile(t, assetPath)
+		if recorder.Code != http.StatusOK {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("status = %d, want 200, body = %s", recorder.Code, string(body))
+		}
+		if got := recorder.Body.String(); got != "inlined-bytes" {
+			t.Fatalf("body = %q, want the inlined bytes, not the deleted file", got)
+		}
+	})
+
+	t.Run("falls back to disk for a legacy row with no bytes", func(t *testing.T) {
+		assetPath := "data/uploads/legacy.png"
+		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(assetPath))
+		if err := os.MkdirAll(filepath.Dir(absolutePath), 0o755); err != nil {
+			t.Fatalf("MkdirAll() error = %v", err)
+		}
+		if err := os.WriteFile(absolutePath, []byte("legacy-disk-bytes"), 0o644); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+		if _, err := openHTTPAPIAttachmentStore(t, root).RecordAttachment(store.Attachment{
+			Path: assetPath, Mime: "image/x-legacy",
+		}); err != nil {
+			t.Fatalf("RecordAttachment() error = %v", err)
+		}
+
+		recorder := getFile(t, assetPath)
+		if recorder.Code != http.StatusOK {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("status = %d, want 200, body = %s", recorder.Code, string(body))
+		}
+		if got := recorder.Body.String(); got != "legacy-disk-bytes" {
+			t.Fatalf("body = %q, want legacy-disk-bytes", got)
+		}
+		if contentType := recorder.Header().Get("Content-Type"); contentType != "image/x-legacy" {
+			t.Fatalf("Content-Type = %q, want the row's mime", contentType)
+		}
+	})
+
+	t.Run("serves an untracked on-disk file", func(t *testing.T) {
+		assetPath := "data/uploads/untracked.png"
+		absolutePath := filepath.Join(root.FlowPath, filepath.FromSlash(assetPath))
+		if err := os.MkdirAll(filepath.Dir(absolutePath), 0o755); err != nil {
+			t.Fatalf("MkdirAll() error = %v", err)
+		}
+		if err := os.WriteFile(absolutePath, []byte("untracked-bytes"), 0o644); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+
+		recorder := getFile(t, assetPath)
+		if recorder.Code != http.StatusOK {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("status = %d, want 200, body = %s", recorder.Code, string(body))
+		}
+		if got := recorder.Body.String(); got != "untracked-bytes" {
+			t.Fatalf("body = %q, want untracked-bytes", got)
+		}
+	})
+
+	t.Run("missing row and missing file is 404", func(t *testing.T) {
+		recorder := getFile(t, "data/uploads/absent.png")
+		if recorder.Code != http.StatusNotFound {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("status = %d, want 404, body = %s", recorder.Code, string(body))
+		}
+	})
+
+	t.Run("rejects traversal before any store lookup", func(t *testing.T) {
+		recorder := getFile(t, "../outside.png")
+		if recorder.Code != http.StatusBadRequest {
+			body, _ := io.ReadAll(recorder.Body)
+			t.Fatalf("status = %d, want 400 for traversal, body = %s", recorder.Code, string(body))
+		}
+	})
+}
+
+// TestNewMuxUploadRecordsAttachmentInStore covers durability finding M5 at the
+// transport edge: POST /api/files writes the file and records it in the store's
+// attachments table, linked to the document the upload names.
+func TestNewMuxUploadRecordsAttachmentInStore(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	created := performJSONRequestWithBody[DocumentResponse](t, handler, http.MethodPost, "/api/documents", map[string]any{
+		"type":     "note",
+		"id":       "notes/upload-target",
+		"graph":    "notes",
+		"fileName": "upload-target",
+		"title":    "Upload target",
+	})
+
+	recorder := postMultipartFileForDocument(t, handler, "diagram.png", []byte("image-bytes"), created.Path)
+	if recorder.Code != http.StatusCreated {
+		responseBody, _ := io.ReadAll(recorder.Body)
+		t.Fatalf("status = %d, want 201, body = %s", recorder.Code, string(responseBody))
+	}
+
+	var response uploadFileResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	parsed, err := url.Parse(response.URL)
+	if err != nil {
+		t.Fatalf("url.Parse(%q) error = %v", response.URL, err)
+	}
+	assetPath := parsed.Query().Get("path")
+	if assetPath == "" {
+		t.Fatalf("upload response URL %q carries no asset path", response.URL)
+	}
+
+	database, err := store.Open(core.StorePathForFlowPath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	attachment, err := database.GetAttachment(assetPath)
+	if err != nil {
+		t.Fatalf("GetAttachment(%s) error = %v", assetPath, err)
+	}
+	if attachment.DocumentID != created.ID {
+		t.Fatalf("attachment.DocumentID = %q, want %q", attachment.DocumentID, created.ID)
+	}
+	if !strings.HasPrefix(attachment.Mime, "image/png") {
+		t.Fatalf("attachment.Mime = %q, want an image/png type", attachment.Mime)
+	}
+}
+
 func TestNewMuxUploadFileCreatesUniqueNamesAndRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 
@@ -2060,12 +2602,9 @@ func TestNewMuxUploadFileCreatesUniqueNamesAndRejectsInvalidInput(t *testing.T) 
 		if parseErr != nil {
 			t.Fatalf("url.Parse(%q) error = %v", created.URL, parseErr)
 		}
-		uploadedPath := filepath.Join(root.FlowPath, filepath.FromSlash(parsed.Query().Get("path")))
-		if data, readErr := os.ReadFile(uploadedPath); readErr != nil || string(data) != "fake-image-bytes" {
-			t.Fatalf("ReadFile(uploaded) error = %v, data = %q, want fake-image-bytes", readErr, string(data))
-		}
+		requireInlinedAttachment(t, root, parsed.Query().Get("path"), []byte("fake-image-bytes"))
 
-		// Verify the file is reachable via GET /api/files.
+		// Verify the asset is still reachable via GET /api/files.
 		fileRecorder := httptest.NewRecorder()
 		fileRequest := httptest.NewRequest(http.MethodGet, created.URL, nil)
 		handler.ServeHTTP(fileRecorder, fileRequest)
@@ -2112,17 +2651,8 @@ func TestNewMuxUploadFileCreatesUniqueNamesAndRejectsInvalidInput(t *testing.T) 
 			t.Fatalf("duplicate upload returned same URL: %q", first.URL)
 		}
 
-		firstPath := filepath.Join(root.FlowPath, filepath.FromSlash(firstParsed.Query().Get("path")))
-		secondPath := filepath.Join(root.FlowPath, filepath.FromSlash(secondParsed.Query().Get("path")))
-
-		firstData, err := os.ReadFile(firstPath)
-		if err != nil || string(firstData) != "first-image" {
-			t.Fatalf("first file content = %q, want first-image, err = %v", string(firstData), err)
-		}
-		secondData, err := os.ReadFile(secondPath)
-		if err != nil || string(secondData) != "second-image" {
-			t.Fatalf("second file content = %q, want second-image, err = %v", string(secondData), err)
-		}
+		requireInlinedAttachment(t, root, firstParsed.Query().Get("path"), []byte("first-image"))
+		requireInlinedAttachment(t, root, secondParsed.Query().Get("path"), []byte("second-image"))
 	})
 
 	t.Run("rejects request with no file field", func(t *testing.T) {
@@ -2254,15 +2784,8 @@ func TestNewMuxUploadFileCreatesUniqueNamesAndRejectsInvalidInput(t *testing.T) 
 			t.Fatalf("path = %q, should reference content/notes directory", parsedPath)
 		}
 
-		// Verify the file was persisted alongside the document.
-		noteDir := filepath.Join(root.FlowPath, "data", "content", "notes")
-		persisted, readErr := os.ReadFile(filepath.Join(noteDir, "diagram.png"))
-		if readErr != nil {
-			t.Fatalf("ReadFile(diagram.png) error = %v", readErr)
-		}
-		if string(persisted) != "document-adjacent-image" {
-			t.Fatalf("persisted content = %q, want document-adjacent-image", string(persisted))
-		}
+		// The bytes live in the store under the document-adjacent path.
+		requireInlinedAttachment(t, root, parsedPath, []byte("document-adjacent-image"))
 	})
 
 	t.Run("rejects invalid documentPath", func(t *testing.T) {
@@ -2315,14 +2838,7 @@ func TestNewMuxUploadFileCreatesUniqueNamesAndRejectsInvalidInput(t *testing.T) 
 		if parseErr != nil {
 			t.Fatalf("url.Parse(%q) error = %v", created.URL, parseErr)
 		}
-		uploadedPath := filepath.Join(root.FlowPath, filepath.FromSlash(parsed.Query().Get("path")))
-		persisted, readErr := os.ReadFile(uploadedPath)
-		if readErr != nil {
-			t.Fatalf("ReadFile(uploaded) error = %v", readErr)
-		}
-		if !bytes.Equal(persisted, content) {
-			t.Fatalf("persisted content = %v, want %v", persisted, content)
-		}
+		requireInlinedAttachment(t, root, parsed.Query().Get("path"), content)
 	})
 }
 
@@ -2408,6 +2924,20 @@ func TestMakeUniqueUploadFileNameNoExtensionHTTP(t *testing.T) {
 func postMultipartFile(t *testing.T, handler http.Handler, fieldName string, fileName string, content []byte) *httptest.ResponseRecorder {
 	t.Helper()
 
+	return postMultipartContent(t, handler, fieldName, fileName, content, "")
+}
+
+// postMultipartFileForDocument posts a file upload naming the document it belongs
+// to, the way the editor does when inserting an asset beside a note.
+func postMultipartFileForDocument(t *testing.T, handler http.Handler, fileName string, content []byte, documentPath string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	return postMultipartContent(t, handler, "file", fileName, content, documentPath)
+}
+
+func postMultipartContent(t *testing.T, handler http.Handler, fieldName string, fileName string, content []byte, documentPath string) *httptest.ResponseRecorder {
+	t.Helper()
+
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile(fieldName, fileName)
@@ -2421,8 +2951,13 @@ func postMultipartFile(t *testing.T, handler http.Handler, fieldName string, fil
 		t.Fatalf("Close(multipart writer) error = %v", err)
 	}
 
+	target := "/api/files"
+	if documentPath != "" {
+		target += "?documentPath=" + url.QueryEscape(documentPath)
+	}
+
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/files", &body)
+	request := httptest.NewRequest(http.MethodPost, target, &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	handler.ServeHTTP(recorder, request)
 
@@ -2437,10 +2972,7 @@ func TestNewMuxGraphTreeDegradesGracefullyWhenIndexIsUnavailable(t *testing.T) {
 		t.Fatalf("Remove(index) error = %v", err)
 	}
 
-	badPath := filepath.Join(root.FlowPath, "data", "content", "execution", "broken.md")
-	if err := os.WriteFile(badPath, []byte("---\nid: broken\ntype: note\ngraph: execution\nthis-is-not-valid"), 0o644); err != nil {
-		t.Fatalf("WriteFile(broken.md) error = %v", err)
-	}
+	seedMalformedStoredDocumentForTest(t, root, "content/execution/broken.md", "broken", string(markdown.NoteType), "execution", "Broken")
 
 	handler, err := NewMux(Options{Root: root})
 	if err != nil {
@@ -2451,10 +2983,39 @@ func TestNewMuxGraphTreeDegradesGracefullyWhenIndexIsUnavailable(t *testing.T) {
 	if graphTree.Home.ID != "home" {
 		t.Fatalf("graphTree.Home = %#v, want fallback home response", graphTree.Home)
 	}
-	// The index is missing, so the handler rebuilds it from the workspace files.
-	// The broken document is stored as a parse failure; valid graphs are still returned.
+	// The index is missing, so the handler rebuilds it from the canonical store.
+	// The undecodable record surfaces as a parse failure; valid graphs are still returned.
 	if len(graphTree.Graphs) != 2 {
-		t.Fatalf("len(graphTree.Graphs) = %d, want 2 graphs rebuilt from workspace (execution, execution/parser)", len(graphTree.Graphs))
+		t.Fatalf("len(graphTree.Graphs) = %d, want 2 graphs rebuilt from the store (execution, execution/parser)", len(graphTree.Graphs))
+	}
+}
+
+// openHTTPAPIAttachmentStore opens a test workspace's canonical store.
+func openHTTPAPIAttachmentStore(t *testing.T, root workspace.Root) *store.Store {
+	t.Helper()
+
+	database, err := store.Open(core.StorePathForFlowPath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	return database
+}
+
+// requireInlinedAttachment asserts an asset's bytes live in the store and that no
+// file backs them on disk.
+func requireInlinedAttachment(t *testing.T, root workspace.Root, relativePath string, want []byte) {
+	t.Helper()
+
+	attachment, err := openHTTPAPIAttachmentStore(t, root).GetAttachment(relativePath)
+	if err != nil {
+		t.Fatalf("GetAttachment(%s) error = %v", relativePath, err)
+	}
+	if !bytes.Equal(attachment.Content, want) {
+		t.Fatalf("attachment.Content = %q, want %q", string(attachment.Content), string(want))
+	}
+	if _, statErr := os.Stat(filepath.Join(root.FlowPath, filepath.FromSlash(relativePath))); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Stat(%s) error = %v, want no file on disk", relativePath, statErr)
 	}
 }
 
@@ -2467,8 +3028,8 @@ func createHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
 
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
 
 	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "notes", "architecture.md"), markdown.NoteDocument{
@@ -2510,7 +3071,7 @@ func createHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		Body: "Build release binary\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 
@@ -2526,15 +3087,10 @@ func createGraphTreeHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
 
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(root.HomePath), 0o755); err != nil {
-		t.Fatalf("MkdirAll(home) error = %v", err)
-	}
-	if err := os.WriteFile(root.HomePath, []byte("# Home\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(home) error = %v", err)
-	}
+	writeStoredHomeBodyForTest(t, root, "# Home\n")
 
 	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "execution", "build.md"), markdown.TaskDocument{
 		Metadata: markdown.TaskMetadata{
@@ -2552,7 +3108,7 @@ func createGraphTreeHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		Body: "Parse body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 
@@ -2579,15 +3135,10 @@ func createCalendarHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
 
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(root.HomePath), 0o755); err != nil {
-		t.Fatalf("MkdirAll(home) error = %v", err)
-	}
-	if err := os.WriteFile(root.HomePath, []byte("---\ntype: home\ntitle: Home\n---\n\n## 2026-04-19\nHome planning\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile(home) error = %v", err)
-	}
+	writeStoredHomeTitleAndBodyForTest(t, root, "Home", "\n## 2026-04-19\nHome planning\n")
 
 	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "execution", "overview.md"), markdown.NoteDocument{
 		Metadata: markdown.NoteMetadata{
@@ -2603,7 +3154,7 @@ func createCalendarHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		Body: "## 2026-04-20\nPlanning task\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 
@@ -2619,8 +3170,8 @@ func createGraphCanvasHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		t.Fatalf("ResolveLocal() error = %v", err)
 	}
 
-	if err := config.Write(root.ConfigPath, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
-		t.Fatalf("config.Write() error = %v", err)
+	if err := workspace.SaveWorkspaceConfig(root, config.Workspace{GUI: config.GUI{Port: 4812, PanelWidths: config.PanelWidths{LeftRatio: 0.31, RightRatio: 0.22}}}); err != nil {
+		t.Fatalf("workspace.SaveWorkspaceConfig() error = %v", err)
 	}
 
 	writeWorkspaceDocument(t, filepath.Join(root.FlowPath, "data", "content", "planning", "foundation.md"), markdown.TaskDocument{
@@ -2665,11 +3216,11 @@ func createGraphCanvasHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 		Body: "Launch body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 
-	if err := index.WriteGraphLayoutPositions(root.IndexPath, []index.GraphLayoutPosition{{
+	if err := workspace.WriteGraphLayoutPositions(root, []store.GraphLayoutPosition{{
 		GraphPath:  "execution",
 		DocumentID: "note-1",
 		X:          640,
@@ -2720,7 +3271,48 @@ func assertGraphCanvasEdgeIDs(t *testing.T, edges []graph.GraphCanvasEdge, want 
 	}
 }
 
+// loadStoredDocumentForTest reads a document from the canonical store by its
+// `.flow`-relative path, reporting whether it exists.
+func loadStoredDocumentForTest(t *testing.T, root workspace.Root, relativePath string) (markdown.Document, bool) {
+	t.Helper()
+
+	documents, err := workspace.LoadDocuments(root.FlowPath)
+	if err != nil {
+		t.Fatalf("LoadDocuments() error = %v", err)
+	}
+	for _, item := range documents {
+		if item.Path == relativePath {
+			return item.Document, true
+		}
+	}
+	return nil, false
+}
+
+// assertStoredDocumentAbsentForTest fails when a document is still stored at
+// the given `.flow`-relative path.
+func assertStoredDocumentAbsentForTest(t *testing.T, root workspace.Root, relativePath string) {
+	t.Helper()
+
+	if _, found := loadStoredDocumentForTest(t, root, relativePath); found {
+		t.Fatalf("document %s is still present in the store", relativePath)
+	}
+}
+
+// writeWorkspaceDocument seeds a document into the canonical store at the given
+// `.flow`-relative path. Adapter tests use the store as the source of truth, so
+// no Markdown file is written: reads, the graph tree, search, node views, and
+// edge violations all resolve from `flow.db`.
 func writeWorkspaceDocument(t *testing.T, path string, document markdown.Document) {
+	t.Helper()
+
+	flowPath, storeRelativePath := flowPathAndStoreRelativePathForTest(t, path)
+	seedStoredDocumentForTest(t, flowPath, storeRelativePath, document)
+}
+
+// writeWorkspaceMarkdownFile materializes a Markdown file on disk. Only tests
+// that exercise the export/archive/asset surfaces (which legitimately touch the
+// filesystem) should use this; content fixtures must go through the store.
+func writeWorkspaceMarkdownFile(t *testing.T, path string, document markdown.Document) {
 	t.Helper()
 
 	data, err := markdown.SerializeDocument(document)
@@ -2734,6 +3326,109 @@ func writeWorkspaceDocument(t *testing.T, path string, document markdown.Documen
 
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
+	}
+}
+
+// flowPathAndStoreRelativePathForTest splits a test document path of the form
+// `<flowPath>/data/content/...` into the `.flow` directory and the data-relative
+// store path.
+func flowPathAndStoreRelativePathForTest(t *testing.T, path string) (string, string) {
+	t.Helper()
+
+	slash := filepath.ToSlash(path)
+	marker := "/data/"
+	index := strings.Index(slash, marker)
+	if index < 0 {
+		t.Fatalf("test document path %q is not inside the workspace data directory", path)
+	}
+	return slash[:index], slash[index+len(marker):]
+}
+
+// writeStoredHomeBodyForTest upserts the canonical home document body in the
+// store. Home is store-sourced like every other document; no markdown is
+// written.
+func writeStoredHomeBodyForTest(t *testing.T, root workspace.Root, body string) {
+	t.Helper()
+
+	writeStoredHomeTitleAndBodyForTest(t, root, "", body)
+}
+
+// writeStoredHomeTitleAndBodyForTest upserts the canonical home document with an
+// optional title.
+func writeStoredHomeTitleAndBodyForTest(t *testing.T, root workspace.Root, title string, body string) {
+	t.Helper()
+
+	home := markdown.HomeDocument{
+		Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType, Title: title},
+		Body:     body,
+	}
+	record, err := core.StoreDocumentFromMarkdown("home.md", home)
+	if err != nil {
+		t.Fatalf("StoreDocumentFromMarkdown(home) error = %v", err)
+	}
+
+	database, err := store.Open(core.StorePathForFlowPath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.GetDocument("home"); err == nil {
+		if _, err := database.UpdateDocument(record); err != nil {
+			t.Fatalf("UpdateDocument(home) error = %v", err)
+		}
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetDocument(home) error = %v", err)
+	}
+
+	if _, err := database.CreateDocument(record); err != nil {
+		t.Fatalf("CreateDocument(home) error = %v", err)
+	}
+}
+
+// seedMalformedStoredDocumentForTest inserts a store row with an undecodable
+// body so projections can be tested against a broken record.
+func seedMalformedStoredDocumentForTest(t *testing.T, root workspace.Root, storeRelativePath string, id string, docType string, graph string, title string) {
+	t.Helper()
+
+	database, err := store.Open(core.StorePathForFlowPath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.CreateDocument(store.Document{
+		ID:            id,
+		Type:          docType,
+		Graph:         graph,
+		Title:         title,
+		BodyJSON:      "{not-valid-json",
+		ContentFormat: store.DefaultContentFormat,
+		Path:          storeRelativePath,
+	}); err != nil {
+		t.Fatalf("CreateDocument(%s) error = %v", storeRelativePath, err)
+	}
+}
+
+// seedStoredDocumentForTest writes one document directly into `flow.db` at the
+// given `.flow` directory and data-relative path.
+func seedStoredDocumentForTest(t *testing.T, flowPath string, storeRelativePath string, document markdown.Document) {
+	t.Helper()
+
+	record, err := core.StoreDocumentFromMarkdown(storeRelativePath, document)
+	if err != nil {
+		t.Fatalf("StoreDocumentFromMarkdown() error = %v", err)
+	}
+
+	database, err := store.Open(core.StorePathForFlowPath(flowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.CreateDocument(record); err != nil {
+		t.Fatalf("CreateDocument(%s) error = %v", storeRelativePath, err)
 	}
 }
 
@@ -3089,7 +3784,7 @@ func createReferencesAPITestWorkspace(t *testing.T) workspace.Root {
 		Body: "Details body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		t.Fatalf("index.Rebuild() error = %v", err)
 	}
 

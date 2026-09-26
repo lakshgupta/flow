@@ -39,7 +39,7 @@ type Store struct {
 }
 
 // ServiceCredentials holds the sensitive part for one alias.
-// Host is stored in flow.yaml; only token/email live here.
+// Host is stored in the workspace database; only token/email live here.
 type ServiceCredentials struct {
 	Email string `yaml:"email,omitempty"`
 	Token string `yaml:"token,omitempty"`

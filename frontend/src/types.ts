@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import type { FlowBlock } from "./blockEditor/markdownCodec";
+
 export type WorkspaceResponse = {
   scope: string;
   workspacePath: string;
@@ -27,6 +29,8 @@ export type HomeResponse = {
   description: string;
   path: string;
   body: string;
+  /** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
+  blocks?: FlowBlock[];
   inlineReferences?: InlineReference[];
 };
 
@@ -104,10 +108,11 @@ export type DocumentResponse = {
   description: string;
   path: string;
   tags?: string[];
-  createdAt?: string;
-  updatedAt?: string;
-  body: string;
-  status?: string;
+  createdAt?: string;	updatedAt?: string;
+	body: string;
+	/** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
+	blocks?: FlowBlock[];
+	status?: string;
   links?: NodeLink[];
   name?: string;
   env?: Record<string, string>;
@@ -136,6 +141,9 @@ export type DocumentFormState = {
   tags: string;
   description: string;
   body: string;
+  /** Canonical Editor.js block JSON for this document (absent for command nodes,
+   *  whose body is Taskfile YAML rather than rich text). */
+  blocks?: FlowBlock[];
   status: string;
   links: string;
   name: string;
@@ -149,6 +157,8 @@ export type HomeFormState = {
   title: string;
   description: string;
   body: string;
+  /** Canonical Editor.js block JSON for the home document. */
+  blocks?: FlowBlock[];
 };
 
 export type DeleteDocumentResponse = {
@@ -272,6 +282,7 @@ export type CreateDocumentPayload = {
   createdAt: string;
   updatedAt: string;
   body: string;
+  blocks?: FlowBlock[];
   status?: string;
   links?: NodeLink[];
   name?: string;

@@ -278,7 +278,7 @@ Task-writing rules:
 - Size tasks for single-run execution.
 - Use action-oriented language ("Add", "Update", "Test", "Wire", "Document").
 - Map explicit task dependencies within the graph.
-- Every task body must include an **Acceptance Criteria** section — each criterion checkable by a test, a command, or a concrete verification, never by adjectives.
+- Every task body must include an **Acceptance Criteria** section — each criterion checkable by a test, a command, or a concrete verification, never by adjectives. `flow roadmap` reports a readiness gap when an unfinished task (`Ready`/`Running`) lacks one; finished tasks are not re-flagged.
 - Every task body must include an **Evidence Strategy** line stating how the acceptance criteria will be proven at close time (which tests run, what output or commit ids get recorded).
 
 Execution alignment rules:
@@ -786,7 +786,7 @@ Use when the user names several features at once or asks to "plan ahead":
 
 #### Roadmap Status and Execution Packets
 
-Use `flow roadmap [--graph <slug>] [--json]` to inspect: per-feature progress (`Planned/Open/In Progress/Completed`), readiness gaps (tasks missing acceptance criteria, open `question`-tagged notes), and the next-ready queue ordered by dependency layer then age. Use `flow roadmap --next` to print a self-contained execution packet for the next ready task — a cold session must implement from the packet without re-reading the graph.
+Use `flow roadmap [--graph <slug>] [--json]` to inspect: per-feature progress (`Planned/Open/In Progress/Completed`), readiness gaps (an unfinished task — status `Ready` or `Running` — missing acceptance criteria, and open `question`-tagged notes), and the next-ready queue ordered by dependency layer then age. Use `flow roadmap --next` to print a self-contained execution packet for the next ready task — a cold session must implement from the packet without re-reading the graph.
 
 #### Parallel Batch Development
 

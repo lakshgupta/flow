@@ -5,13 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
-	"github.com/lex/flow/internal/index"
+	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 )
 
-func TestCreateDocumentWritesMarkdownAndRebuildsIndex(t *testing.T) {
+func TestCreateDocumentPersistsToStoreWithoutWritingFiles(t *testing.T) {
 	t.Parallel()
 
 	root, err := ResolveLocal(t.TempDir())
@@ -37,8 +39,11 @@ func TestCreateDocumentWritesMarkdownAndRebuildsIndex(t *testing.T) {
 		t.Fatalf("workspaceDocument.Path = %q, want data/content/release/publish/publish.md", workspaceDocument.Path)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "release", "publish", "publish.md")); err != nil {
-		t.Fatalf("Stat(created file) error = %v", err)
+	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "release", "publish", "publish.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Stat(created file) error = %v, want not exist (store is canonical)", err)
+	}
+	if _, err := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "release", "publish", "publish.md")); err != nil {
+		t.Fatalf("stored created document error = %v", err)
 	}
 
 	createdTask, ok := workspaceDocument.Document.(markdown.TaskDocument)
@@ -49,13 +54,86 @@ func TestCreateDocumentWritesMarkdownAndRebuildsIndex(t *testing.T) {
 	if createdTask.Metadata.Description != "Publish release task" {
 		t.Fatalf("createdTask.Metadata.Description = %q, want Publish release task", createdTask.Metadata.Description)
 	}
+}
 
-	if _, err := os.Stat(root.IndexPath); err != nil {
-		t.Fatalf("Stat(index) error = %v", err)
+// TestUpdateHomeDocumentThroughTheDocumentPatchPath covers durability finding M6:
+// the generic document patch path — which backs `flow node update --id home`,
+// `flow update --path …/home.md`, and `PUT /api/documents/home` — must be able to
+// write the home singleton. Before the store became canonical this path was
+// unreachable for home and failed with "unsupported document type".
+func TestUpdateHomeDocumentThroughTheDocumentPatchPath(t *testing.T) {
+	t.Parallel()
+
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	writeMutationDocument(t, filepath.Join(root.FlowPath, "data", "home.md"), markdown.HomeDocument{
+		Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType, Title: "Home"},
+		Body:     "# Home\n\nold body\n",
+	})
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
+	}
+
+	updated, err := UpdateDocumentByID(root, "home", DocumentPatch{
+		Title: stringPointer("Workspace manual"),
+		Body:  stringPointer("# Workspace manual\n\nnew body\n"),
+	})
+	if err != nil {
+		t.Fatalf("UpdateDocumentByID(home) error = %v", err)
+	}
+	if updated.Path != "data/home.md" {
+		t.Fatalf("updated.Path = %q, want data/home.md", updated.Path)
+	}
+	updatedHome, ok := updated.Document.(markdown.HomeDocument)
+	if !ok {
+		t.Fatalf("updated.Document = %T, want markdown.HomeDocument", updated.Document)
+	}
+	if updatedHome.Metadata.Title != "Workspace manual" {
+		t.Fatalf("updated title = %q, want Workspace manual", updatedHome.Metadata.Title)
+	}
+
+	stored, err := LoadHomeDocument(root)
+	if err != nil {
+		t.Fatalf("LoadHomeDocument() error = %v", err)
+	}
+	if stored.Metadata.Title != "Workspace manual" || !strings.Contains(stored.Body, "new body") {
+		t.Fatalf("stored home = %#v, want the patched title and body", stored)
+	}
+
+	// The path form used by `flow update --path .flow/data/home.md` works too,
+	// and a body-only patch keeps the title set above.
+	byPath, err := UpdateDocumentByPath(root, "data/home.md", DocumentPatch{
+		Body: stringPointer("# Workspace manual\n\npath body\n"),
+	})
+	if err != nil {
+		t.Fatalf("UpdateDocumentByPath(home) error = %v", err)
+	}
+	if byPath.Path != "data/home.md" {
+		t.Fatalf("byPath.Path = %q, want data/home.md", byPath.Path)
+	}
+	stored, err = LoadHomeDocument(root)
+	if err != nil {
+		t.Fatalf("LoadHomeDocument() after path update error = %v", err)
+	}
+	if stored.Metadata.Title != "Workspace manual" || !strings.Contains(stored.Body, "path body") {
+		t.Fatalf("stored home after path update = %#v, want the patched body and kept title", stored)
+	}
+
+	// Home has no graph: a move or rename is rejected rather than silently
+	// ignored.
+	if _, err := UpdateDocumentByID(root, "home", DocumentPatch{Graph: stringPointer("notes/home")}); err == nil {
+		t.Fatal("UpdateDocumentByID(home, graph) error = nil, want a rejection")
+	} else if !strings.Contains(err.Error(), "cannot be renamed or moved") {
+		t.Fatalf("graph move error = %v, want the home rejection", err)
+	}
+	if _, err := UpdateDocumentByID(root, "home", DocumentPatch{FileName: stringPointer("manual.md")}); err == nil {
+		t.Fatal("UpdateDocumentByID(home, fileName) error = nil, want a rejection")
 	}
 }
 
-func TestUpdateDocumentByIDAppliesPatchAndRebuildsIndex(t *testing.T) {
+func TestUpdateDocumentByIDAppliesPatchToStore(t *testing.T) {
 	t.Parallel()
 
 	root := createInlineReferenceMutationWorkspace(t)
@@ -88,16 +166,76 @@ func TestUpdateDocumentByIDAppliesPatchAndRebuildsIndex(t *testing.T) {
 		t.Fatalf("updatedTask.Metadata.Graph = %q, want release/parser", updatedTask.Metadata.Graph)
 	}
 
-	results, err := index.Search(root.IndexPath, "updated", 10)
-	if err != nil {
-		t.Fatalf("index.Search() error = %v", err)
+	stored := mustLoadDocument(t, root, "data/content/release/parser/parser.md")
+	storedTask, ok := stored.(markdown.TaskDocument)
+	if !ok {
+		t.Fatalf("stored document = %T, want markdown.TaskDocument", stored)
 	}
-	if len(results) == 0 || results[0].ID != "task-1" {
-		t.Fatalf("search results = %#v, want task-1 match", results)
+	if storedTask.Metadata.Title != "Updated parser" || storedTask.Body != "Updated body\n" {
+		t.Fatalf("storedTask.Metadata = %#v", storedTask.Metadata)
 	}
 }
 
-func TestUpdateDocumentByIDRenamesFileAndRebuildsIndex(t *testing.T) {
+// TestCreateAndUpdatePersistVerbatimBlockJSON verifies the editor save path
+// stores block JSON exactly as sent instead of round-tripping it through
+// markdown (the markdown body is only a derived read model).
+func TestCreateAndUpdatePersistVerbatimBlockJSON(t *testing.T) {
+	t.Parallel()
+
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+
+	// rawMarkdown is deliberately a block the markdown codec would never emit
+	// from parsing, so equality proves the JSON was stored verbatim.
+	blocks := `[{"type":"rawMarkdown","data":{"source":"# Verbatim"}}]`
+	workspaceDocument, err := CreateDocument(root, CreateDocumentInput{
+		Type:     markdown.NoteType,
+		FileName: "blocks",
+		ID:       "note-blocks",
+		Graph:    "content",
+		Title:    "Blocks",
+		Blocks:   blocks,
+	})
+	if err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
+	}
+	if note, ok := workspaceDocument.Document.(markdown.NoteDocument); !ok || !strings.Contains(note.Body, "Verbatim") {
+		t.Fatalf("created document body = %q, want markdown derived from blocks", note.Body)
+	}
+
+	if stored := storedBodyJSON(t, root, "note-blocks"); stored != blocks {
+		t.Fatalf("stored body_json = %s, want %s", stored, blocks)
+	}
+
+	nextBlocks := `[{"type":"rawMarkdown","data":{"source":"# Updated"}}]`
+	if _, err := UpdateDocumentByID(root, "note-blocks", DocumentPatch{Blocks: stringPointer(nextBlocks)}); err != nil {
+		t.Fatalf("UpdateDocumentByID() error = %v", err)
+	}
+	if stored := storedBodyJSON(t, root, "note-blocks"); stored != nextBlocks {
+		t.Fatalf("stored body_json after update = %s, want %s", stored, nextBlocks)
+	}
+}
+
+// storedBodyJSON returns the verbatim body_json stored for a document id.
+func storedBodyJSON(t *testing.T, root Root, documentID string) string {
+	t.Helper()
+
+	database, err := store.Open(FlowDatabasePath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	record, err := database.GetDocument(documentID)
+	if err != nil {
+		t.Fatalf("GetDocument(%s) error = %v", documentID, err)
+	}
+	return record.BodyJSON
+}
+
+func TestUpdateDocumentByIDRenamesStoredPath(t *testing.T) {
 	t.Parallel()
 
 	root := createMutationWorkspace(t)
@@ -112,19 +250,118 @@ func TestUpdateDocumentByIDRenamesFileAndRebuildsIndex(t *testing.T) {
 		t.Fatalf("workspaceDocument.Path = %q, want data/content/demo/execution/parser-renamed.md", workspaceDocument.Path)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser-renamed.md")); err != nil {
-		t.Fatalf("Stat(renamed file) error = %v", err)
+	if _, err := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser-renamed.md")); err != nil {
+		t.Fatalf("stored renamed document error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Stat(old file) error = %v, want not exist", err)
+	assertDocumentAbsent(t, root, "data/content/demo/execution/parser.md")
+}
+
+// TestConcurrentSavesBothPersist proves two overlapping saves through the
+// workspace write path both succeed and both append a revision, instead of one
+// failing with SQLITE_BUSY and silently losing an edit.
+func TestConcurrentSavesBothPersist(t *testing.T) {
+	t.Parallel()
+
+	root := createMutationWorkspace(t)
+	const target = "data/content/demo/execution/parser.md"
+
+	base, err := readStoreDocument(root.FlowPath, target, "task-1")
+	if err != nil {
+		t.Fatalf("readStoreDocument() error = %v", err)
+	}
+	task, ok := base.(markdown.TaskDocument)
+	if !ok {
+		t.Fatalf("document type = %T, want markdown.TaskDocument", base)
 	}
 
-	results, err := index.Search(root.IndexPath, "parser", 10)
-	if err != nil {
-		t.Fatalf("index.Search() error = %v", err)
+	bodies := []string{"first concurrent save\n", "second concurrent save\n"}
+	start := make(chan struct{})
+	errs := make([]error, len(bodies))
+	var group sync.WaitGroup
+	for index := range bodies {
+		group.Add(1)
+		go func(index int) {
+			defer group.Done()
+			<-start
+			copy := task
+			copy.Body = bodies[index]
+			errs[index] = persistDocument(root.FlowPath, target, "", copy, "", false)
+		}(index)
 	}
-	if len(results) == 0 || results[0].Path != "data/content/demo/execution/parser-renamed.md" {
-		t.Fatalf("search results = %#v, want renamed path", results)
+	close(start)
+	group.Wait()
+
+	for index, err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent persistDocument(%d) error = %v, want success", index, err)
+		}
+	}
+
+	database, err := store.Open(FlowDatabasePath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	revisions, err := database.ListRevisions("task-1")
+	if err != nil {
+		t.Fatalf("ListRevisions() error = %v", err)
+	}
+	if len(revisions) != 3 {
+		t.Fatalf("revisions = %d, want 3 (create plus both concurrent saves)", len(revisions))
+	}
+}
+
+// TestUpdateDocumentIDChangeMovesRevisionsAtomically proves the identity-change
+// path renames the stored row instead of deleting and recreating it: the
+// document keeps its content and its full revision history under the new id.
+func TestUpdateDocumentIDChangeMovesRevisionsAtomically(t *testing.T) {
+	t.Parallel()
+
+	root := createMutationWorkspace(t)
+
+	if _, err := UpdateDocumentByID(root, "task-1", DocumentPatch{Body: stringPointer("changed parser body\n")}); err != nil {
+		t.Fatalf("UpdateDocumentByID(body) error = %v", err)
+	}
+
+	database, err := store.Open(FlowDatabasePath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	before, err := database.GetDocument("task-1")
+	if err != nil {
+		t.Fatalf("GetDocument(task-1) error = %v", err)
+	}
+	beforeRevisions, err := database.ListRevisions("task-1")
+	if err != nil {
+		t.Fatalf("ListRevisions(task-1) error = %v", err)
+	}
+	if len(beforeRevisions) != 2 {
+		t.Fatalf("revisions before rename = %d, want 2", len(beforeRevisions))
+	}
+
+	if _, err := UpdateDocumentByID(root, "task-1", DocumentPatch{ID: stringPointer("task-renamed")}); err != nil {
+		t.Fatalf("UpdateDocumentByID(id) error = %v", err)
+	}
+
+	if _, err := database.GetDocument("task-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetDocument(old id) error = %v, want ErrNotFound", err)
+	}
+	moved, err := database.GetDocument("task-renamed")
+	if err != nil {
+		t.Fatalf("GetDocument(new id) error = %v", err)
+	}
+	if moved.BodyJSON != before.BodyJSON {
+		t.Fatalf("body after rename = %s, want %s", moved.BodyJSON, before.BodyJSON)
+	}
+	movedRevisions, err := database.ListRevisions("task-renamed")
+	if err != nil {
+		t.Fatalf("ListRevisions(new id) error = %v", err)
+	}
+	if len(movedRevisions) != len(beforeRevisions) {
+		t.Fatalf("revisions after rename = %d, want %d", len(movedRevisions), len(beforeRevisions))
 	}
 }
 
@@ -142,12 +379,10 @@ func TestUpdateDocumentByIDMoveAcrossGraphsRejectsOutgoingLinks(t *testing.T) {
 		t.Fatalf("UpdateDocumentByID() error = %v, want outgoing-links message", err)
 	}
 
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "proj", "child-task.md")); statErr != nil {
-		t.Fatalf("Stat(original child-task path) error = %v", statErr)
+	if _, statErr := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "proj", "child-task.md")); statErr != nil {
+		t.Fatalf("child-task missing from original store path after blocked update: %v", statErr)
 	}
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "proj", "moved", "child-task.md")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("Stat(moved child-task path) error = %v, want not exist", statErr)
-	}
+	assertDocumentAbsent(t, root, "data/content/proj/moved/child-task.md")
 	childTaskDocument, readErr := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "proj", "child-task.md"))
 	if readErr != nil {
 		t.Fatalf("readDocumentFile(child-task) error = %v", readErr)
@@ -186,9 +421,7 @@ func TestUpdateDocumentByIDMoveAcrossGraphsRemovesIncomingLinks(t *testing.T) {
 	if movedTask.Metadata.Graph != "proj/moved" {
 		t.Fatalf("movedTask.Metadata.Graph = %q, want proj/moved", movedTask.Metadata.Graph)
 	}
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "proj", "parent-task.md")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("Stat(original parent-task path) error = %v, want not exist", statErr)
-	}
+	assertDocumentAbsent(t, root, "data/content/proj/parent-task.md")
 
 	childTaskDocument, readErr := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "proj", "child-task.md"))
 	if readErr != nil {
@@ -239,7 +472,7 @@ func TestUpdateDocumentByIDRewritesInlineReferenceBreadcrumbs(t *testing.T) {
 	}
 }
 
-func TestRenameGraphMovesDirectoryAndRebuildsIndex(t *testing.T) {
+func TestRenameGraphUpdatesStoredPaths(t *testing.T) {
 	t.Parallel()
 
 	root := createMutationWorkspace(t)
@@ -247,20 +480,11 @@ func TestRenameGraphMovesDirectoryAndRebuildsIndex(t *testing.T) {
 		t.Fatalf("RenameGraph() error = %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "renamed", "demo", "execution", "parser.md")); err != nil {
-		t.Fatalf("Stat(renamed graph file) error = %v", err)
+	if _, err := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "renamed", "demo", "execution", "parser.md")); err != nil {
+		t.Fatalf("stored renamed document error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Stat(old graph directory) error = %v, want not exist", err)
-	}
-
-	results, err := index.Search(root.IndexPath, "parser", 10)
-	if err != nil {
-		t.Fatalf("index.Search() error = %v", err)
-	}
-	if len(results) == 0 || results[0].Path != "data/content/renamed/demo/execution/parser.md" {
-		t.Fatalf("search results = %#v, want renamed graph path", results)
-	}
+	assertDocumentAbsent(t, root, "data/content/demo/execution/parser.md")
+	assertDocumentAbsent(t, root, "data/content/demo/notes/architecture.md")
 }
 
 func TestRenameGraphRewritesInlineReferenceBreadcrumbs(t *testing.T) {
@@ -297,9 +521,7 @@ func TestDeleteDocumentByIDRemovesMarkdownAndReportsMissingDocument(t *testing.T
 		t.Fatalf("relativePath = %q, want data/content/demo/execution/parser.md", relativePath)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Stat(deleted file) error = %v, want not exist", err)
-	}
+	assertDocumentAbsent(t, root, "data/content/demo/execution/parser.md")
 
 	_, err = DeleteDocumentByID(root, "task-1")
 	var notFound DocumentNotFoundError
@@ -321,9 +543,7 @@ func TestDeleteDocumentByIDCleansUpNoteRelationshipsAndSoftReferences(t *testing
 		t.Fatalf("relativePath = %q, want data/content/demo/notes/architecture.md", relativePath)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo", "notes", "architecture.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Stat(deleted note) error = %v, want not exist", err)
-	}
+	assertDocumentAbsent(t, root, "data/content/demo/notes/architecture.md")
 
 	followUpDocument, err := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "demo", "notes", "follow-up.md"))
 	if err != nil {
@@ -359,16 +579,6 @@ func TestDeleteDocumentByIDCleansUpNoteRelationshipsAndSoftReferences(t *testing
 	}
 	if len(command.Metadata.Links) != 0 {
 		t.Fatalf("command.Metadata.Links = %#v, want empty", command.Metadata.Links)
-	}
-
-	results, err := index.Search(root.IndexPath, "architecture", 10)
-	if err != nil {
-		t.Fatalf("index.Search() error = %v", err)
-	}
-	for _, result := range results {
-		if result.ID == "note-1" {
-			t.Fatalf("search results still include deleted note: %#v", results)
-		}
 	}
 }
 
@@ -414,8 +624,8 @@ func createMutationWorkspace(t *testing.T) Root {
 		Body: "Build body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	return root
@@ -449,27 +659,46 @@ func createInlineReferenceMutationWorkspace(t *testing.T) Root {
 		Body: "Track [[demo/execution > Parser]] from outside the graph.\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	return root
 }
 
+// writeMutationDocument upserts a document into the canonical store at the given
+// absolute data path. Mutation tests seed the store because content lives there,
+// not in markdown files.
 func writeMutationDocument(t *testing.T, path string, document markdown.Document) {
 	t.Helper()
 
-	data, err := markdown.SerializeDocument(document)
+	flowPath, dataRelativePath, err := flowPathForDataPath(path)
 	if err != nil {
-		t.Fatalf("SerializeDocument() error = %v", err)
+		t.Fatalf("flowPathForDataPath() error = %v", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
+	record, err := core.StoreDocumentFromMarkdown(storePathFromWorkspacePath(dataRelativePath), document)
+	if err != nil {
+		t.Fatalf("StoreDocumentFromMarkdown() error = %v", err)
 	}
 
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+	database, err := store.Open(FlowDatabasePath(flowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	if _, err := database.GetDocument(record.ID); err == nil {
+		if _, err := database.UpdateDocument(record); err != nil {
+			t.Fatalf("UpdateDocument(%s) error = %v", record.ID, err)
+		}
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetDocument(%s) error = %v", record.ID, err)
+	}
+
+	if _, err := database.CreateDocument(record); err != nil {
+		t.Fatalf("CreateDocument(%s) error = %v", record.ID, err)
 	}
 }
 
@@ -550,9 +779,9 @@ func TestDeleteDocumentByIDBlockedByInlineReferences(t *testing.T) {
 		t.Fatalf("DeleteDocumentByID() error = %q, want both referencer paths", err.Error())
 	}
 
-	// The referenced node must still exist on disk.
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser.md")); statErr != nil {
-		t.Fatalf("Stat(parser.md) error = %v, want still present after blocked delete", statErr)
+	// The referenced node must still exist in the store.
+	if _, statErr := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "demo", "execution", "parser.md")); statErr != nil {
+		t.Fatalf("parser.md error = %v, want still present after blocked delete", statErr)
 	}
 }
 
@@ -633,8 +862,8 @@ func TestDeleteDocumentByPathBlockedByCrossGraphBreadcrumbReference(t *testing.T
 		Body: "References [[proj > Node B]] here.\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	_, err = DeleteDocumentByPath(root, "data/content/proj/node-b.md")
@@ -652,9 +881,9 @@ func TestDeleteDocumentByPathBlockedByCrossGraphBreadcrumbReference(t *testing.T
 		t.Fatalf("DeleteDocumentByPath() error = %q, want referencer label with title and path", err.Error())
 	}
 
-	// The referenced node must still exist on disk.
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "proj", "node-b.md")); statErr != nil {
-		t.Fatalf("Stat(node-b.md) error = %v, want still present after blocked delete", statErr)
+	// The referenced node must still exist in the store.
+	if _, statErr := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "proj", "node-b.md")); statErr != nil {
+		t.Fatalf("node-b.md error = %v, want still present after blocked delete", statErr)
 	}
 }
 
@@ -692,8 +921,8 @@ func TestForceDeleteDocumentByPathStripsInlineReferences(t *testing.T) {
 		Body: "Survivor body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	relativePath, strippedReferences, err := ForceDeleteDocumentByPath(root, "data/content/proj/node-b.md")
@@ -707,10 +936,8 @@ func TestForceDeleteDocumentByPathStripsInlineReferences(t *testing.T) {
 		t.Fatalf("ForceDeleteDocumentByPath() strippedReferences = %v, want data/content/other/node-a.md", strippedReferences)
 	}
 
-	// The deleted node is gone from disk.
-	if _, statErr := os.Stat(filepath.Join(root.FlowPath, "data", "content", "proj", "node-b.md")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("Stat(node-b.md) error = %v, want gone after force delete", statErr)
-	}
+	// The deleted node is gone from the store.
+	assertDocumentAbsent(t, root, "data/content/proj/node-b.md")
 
 	// The referencer's dangling reference is stripped, but the unrelated
 	// reference to the surviving node is preserved.
@@ -759,8 +986,8 @@ func TestForceDeleteDocumentByIDWithNoReferencers(t *testing.T) {
 		Body: "Node C body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	_, strippedReferences, err := ForceDeleteDocumentByID(root, "proj/node-b")
@@ -793,13 +1020,13 @@ func TestForceDeleteDocumentByIDDoesNotReportHardLinkOnlyReferencers(t *testing.
 	writeMutationDocument(t, filepath.Join(root.FlowPath, "data", "content", "proj", "node-a.md"), markdown.NoteDocument{
 		Metadata: markdown.NoteMetadata{
 			CommonFields: markdown.CommonFields{ID: "proj/node-a", Type: markdown.NoteType, Graph: "proj", Title: "Node A"},
-			Links: []markdown.NodeLink{{Node: "proj/node-b"}},
+			Links:        []markdown.NodeLink{{Node: "proj/node-b"}},
 		},
 		Body: "Node A body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	_, strippedReferences, err := ForceDeleteDocumentByID(root, "proj/node-b")
@@ -850,8 +1077,8 @@ func TestForceDeleteDocumentByIDStripsSameGraphTitleReference(t *testing.T) {
 		Body: "Depends on [[Node B]] here.\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	if _, strippedReferences, err := ForceDeleteDocumentByID(root, "proj/node-b"); err != nil {
@@ -907,8 +1134,8 @@ func TestMergeDocumentsTransfersAndRetargetsLinks(t *testing.T) {
 		Body:     "Outside B body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	merged, err := MergeDocuments(root, MergeDocumentsInput{DocumentIDs: []string{"target", "other"}})
@@ -933,9 +1160,7 @@ func TestMergeDocumentsTransfersAndRetargetsLinks(t *testing.T) {
 		t.Fatalf("merged links = %#v, want outgoing links from both documents", mergedNote.Metadata.Links)
 	}
 
-	if _, err := os.Stat(filepath.Join(root.FlowPath, "data", "content", "graph1", "other.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Stat(merged-away doc) error = %v, want not exist", err)
-	}
+	assertDocumentAbsent(t, root, "data/content/graph1/other.md")
 
 	incomingDoc, err := readDocumentFile(filepath.Join(root.FlowPath, "data", "content", "graph1", "incoming.md"))
 	if err != nil {
@@ -1002,8 +1227,8 @@ func createDependencyCleanupWorkspace(t *testing.T) Root {
 		Body: "Ref note body\n",
 	})
 
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	return root
@@ -1029,8 +1254,8 @@ func TestAddReferenceAppendsInlineReference(t *testing.T) {
 			CommonFields: markdown.CommonFields{ID: "note-b", Type: markdown.NoteType, Graph: "proj", Title: "Beta"},
 		},
 	})
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	if err := AddLink(root, "note-a", "note-b", "informs", []string{"depends_on", "blocks"}); err != nil {
@@ -1074,8 +1299,8 @@ func TestRemoveReferenceRemovesInlineReference(t *testing.T) {
 			CommonFields: markdown.CommonFields{ID: "note-b", Type: markdown.NoteType, Graph: "proj", Title: "Beta"},
 		},
 	})
-	if err := index.Rebuild(root.IndexPath, root.FlowPath); err != nil {
-		t.Fatalf("index.Rebuild() error = %v", err)
+	if err := rebuildIndex(root); err != nil {
+		t.Fatalf("rebuildIndex() error = %v", err)
 	}
 
 	if err := RemoveLink(root, "note-a", "note-b"); err != nil {

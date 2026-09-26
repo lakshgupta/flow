@@ -7,14 +7,48 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
 )
 
-// rebuildMu serializes concurrent calls to ensureIndexExists so that two
-// goroutines arriving at the same time (e.g. /api/workspace and /api/graphs
-// fired in parallel by the frontend on startup) cannot race on writing the
-// same temporary index file.
+// rebuildMu serializes every derived-index rebuild (the store-backed
+// RebuildFromWorkspaceDocuments and the lazy rebuild behind ensureIndexExists).
+// Two goroutines arriving at the same time — a startup request and a save, or
+// two concurrent saves — must not race on the shared temporary index file, which
+// could otherwise be renamed into place half written.
 var rebuildMu sync.Mutex
+
+// storeProjector, when registered, rebuilds the derived index from canonical
+// store documents instead of scanning Markdown files. internal/core owns store
+// access and registers it at init, so every adapter read path is store-sourced
+// without the index package importing the store (which would be a cycle).
+var (
+	storeProjectorMu sync.RWMutex
+	storeProjector   func(indexPath string, flowPath string) error
+)
+
+// SetStoreProjector registers the store-backed projection rebuild. It is called
+// from internal/core so that `ensureIndexExists` never reads `.md` files when
+// the canonical store is available.
+func SetStoreProjector(project func(indexPath string, flowPath string) error) {
+	storeProjectorMu.Lock()
+	defer storeProjectorMu.Unlock()
+	storeProjector = project
+}
+
+// rebuildProjection rebuilds the missing derived index from the canonical store.
+// The store-backed projector is registered by internal/core, which every real
+// binary imports; when it is absent (an index-only unit test) the projection is
+// refused rather than falling back to scanning Markdown files, so the normal
+// operating path can never read `.flow/data`.
+func rebuildProjection(indexPath string, flowPath string) error {
+	storeProjectorMu.RLock()
+	project := storeProjector
+	storeProjectorMu.RUnlock()
+	if project == nil {
+		return fmt.Errorf("index: no store projector registered; refusing to rebuild the derived index from markdown files")
+	}
+
+	return project(indexPath, flowPath)
+}
 
 // SearchResult holds one indexed document match.
 type SearchResult struct {
@@ -100,82 +134,6 @@ func ReadGraphNodesWorkspace(indexPath string, flowPath string) ([]GraphNode, er
 	}
 
 	return ReadGraphNodes(indexPath)
-}
-
-// ReadGraphLayoutPositionsWorkspace returns persisted graph layout rows, rebuilding the index first when needed.
-func ReadGraphLayoutPositionsWorkspace(indexPath string, flowPath string, graphPath string) ([]GraphLayoutPosition, error) {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return nil, err
-	}
-
-	return ReadGraphLayoutPositions(indexPath, graphPath)
-}
-
-// WriteGraphLayoutPositionsWorkspace writes persisted graph layout rows, rebuilding the index first when needed.
-func WriteGraphLayoutPositionsWorkspace(indexPath string, flowPath string, positions []GraphLayoutPosition) error {
-	if len(positions) == 0 {
-		return nil
-	}
-
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return err
-	}
-
-	return WriteGraphLayoutPositions(indexPath, positions)
-}
-
-// ReadGraphLayoutViewportWorkspace returns persisted graph viewport row, rebuilding the index first when needed.
-func ReadGraphLayoutViewportWorkspace(indexPath string, flowPath string, graphPath string) (GraphLayoutViewport, bool, error) {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return GraphLayoutViewport{}, false, err
-	}
-
-	return ReadGraphLayoutViewport(indexPath, graphPath)
-}
-
-// WriteGraphLayoutViewportWorkspace writes a persisted graph viewport row, rebuilding the index first when needed.
-func WriteGraphLayoutViewportWorkspace(indexPath string, flowPath string, viewport GraphLayoutViewport) error {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return err
-	}
-
-	return WriteGraphLayoutViewport(indexPath, viewport)
-}
-
-// ReadWorkspaceGUISettingsWorkspace returns persisted GUI settings, rebuilding the index first when needed.
-func ReadWorkspaceGUISettingsWorkspace(indexPath string, flowPath string) (WorkspaceGUISettings, bool, error) {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return WorkspaceGUISettings{}, false, err
-	}
-
-	return ReadWorkspaceGUISettings(indexPath)
-}
-
-// WriteWorkspaceGUISettingsWorkspace writes persisted GUI settings, rebuilding the index first when needed.
-func WriteWorkspaceGUISettingsWorkspace(indexPath string, flowPath string, settings WorkspaceGUISettings) error {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return err
-	}
-
-	return WriteWorkspaceGUISettings(indexPath, settings)
-}
-
-// ReadWorkspaceGraphDirectoryColorsWorkspace returns persisted graph directory colors, rebuilding first when needed.
-func ReadWorkspaceGraphDirectoryColorsWorkspace(indexPath string, flowPath string) (map[string]string, error) {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return nil, err
-	}
-
-	return ReadWorkspaceGraphDirectoryColors(indexPath)
-}
-
-// ReplaceWorkspaceGraphDirectoryColorsWorkspace replaces persisted graph directory colors, rebuilding first when needed.
-func ReplaceWorkspaceGraphDirectoryColorsWorkspace(indexPath string, flowPath string, colors map[string]string) error {
-	if err := ensureIndexExists(indexPath, flowPath); err != nil {
-		return err
-	}
-
-	return ReplaceWorkspaceGraphDirectoryColors(indexPath, colors)
 }
 
 func ReadGraphTreeFilesWorkspace(indexPath string, flowPath string) ([]GraphTreeFile, error) {
@@ -418,29 +376,18 @@ func snippetQueryForFilters(filters SearchFilters) string {
 
 func ensureIndexExists(indexPath string, flowPath string) error {
 	// Fast path: if the index already exists, no rebuild is needed.
-	// This check avoids taking the mutex on every read in the steady state.
+	// This check avoids taking the rebuild lock on every read in the steady state.
 	if _, err := os.Stat(indexPath); err == nil {
 		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("stat index file: %w", err)
 	}
 
-	// Serialize concurrent rebuilds. Two goroutines (e.g. /api/workspace and
-	// /api/graphs arriving in parallel on startup) would otherwise both find the
-	// file absent, both write to the same .tmp path, and corrupt or lose each
-	// other's work.
-	rebuildMu.Lock()
-	defer rebuildMu.Unlock()
-
-	// Re-check inside the lock: a concurrent goroutine may have rebuilt while we
-	// were waiting.
-	if _, err := os.Stat(indexPath); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("stat index file: %w", err)
-	}
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
+	// The rebuild itself takes rebuildMu, so two goroutines arriving at the same
+	// time (e.g. /api/workspace and /api/graphs fired in parallel by the frontend
+	// on startup) rebuild one after the other instead of corrupting the shared
+	// temporary index file.
+	if err := rebuildProjection(indexPath, flowPath); err != nil {
 		return fmt.Errorf("rebuild missing index: %w", err)
 	}
 

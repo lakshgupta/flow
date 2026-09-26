@@ -158,26 +158,41 @@ export function renderGraphCanvasNodeLabel(data: GraphCanvasFlowNodeInput): Reac
   );
 }
 
-export function buildGraphCanvasFlowNodes(
-  graphCanvasData: GraphCanvasResponse | null,
-  graphCanvasPositions: Record<string, GraphCanvasPosition>,
+/**
+ * Per-node build cache for buildGraphCanvasFlowNodes.
+ *
+ * Node drags fire a position update per pointermove frame, and node selection
+ * swaps on every click. Both call sites rebuild the full node list; without a
+ * cache that re-creates every node object, every data payload and every ghost
+ * label element each frame, so the entire overlay re-renders even though only
+ * one node changed. Keyed by the payload item object (a WeakMap entry dies with
+ * the payload that produced it, so stale canvases cannot leak): payloads arrive
+ * as fresh objects from each fetch, so payload identity is the cache key.
+ */
+const nodeBuildCache = new WeakMap<
+  object,
+  { node: Node<GraphCanvasFlowNodeData>; colors: Record<string, string> }
+>();
+
+/**
+ * buildGraphCanvasFlowNode assembles one React Flow node for the canvas.
+ * Exported for tests; callers should go through buildGraphCanvasFlowNodes.
+ */
+export function buildGraphCanvasFlowNode(
+  item: GraphCanvasNodePayload,
+  position: GraphCanvasPosition | undefined,
   selectedCanvasNodeId: string,
   selectedDocumentId: string,
   graphDirectoryColorsByPath: Record<string, string>,
-): Node<GraphCanvasFlowNodeData>[] {
-  if (graphCanvasData === null) {
-    return [];
-  }
-
-  return graphCanvasData.nodes.map((item) => {
-    const shape = graphCanvasNodeShape(item.shape);
-    const baseDimensions = graphCanvasNodeDimensions(shape, item.previewKind);
-    const dimensions = graphCanvasNodeDimensions(shape, item.previewKind, item.width, item.height);
-    const isExpanded = dimensions.width > baseDimensions.width || dimensions.height > baseDimensions.height;
-    // Per-node color overrides the inherited graph directory color when set.
-    const inheritedColor = resolveParentGraphDirectoryColor(item.graph, graphDirectoryColorsByPath);
-    const graphColor = item.nodeColor || inheritedColor;
-    const data: GraphCanvasFlowNodeData = {
+): Node<GraphCanvasFlowNodeData> {
+  const shape = graphCanvasNodeShape(item.shape);
+  const baseDimensions = graphCanvasNodeDimensions(shape, item.previewKind);
+  const dimensions = graphCanvasNodeDimensions(shape, item.previewKind, item.width, item.height);
+  const isExpanded = dimensions.width > baseDimensions.width || dimensions.height > baseDimensions.height;
+  // Per-node color overrides the inherited graph directory color when set.
+  const inheritedColor = resolveParentGraphDirectoryColor(item.graph, graphDirectoryColorsByPath);
+  const graphColor = item.nodeColor || inheritedColor;
+  const data: GraphCanvasFlowNodeData = {
       label: renderGraphCanvasNodeLabel({
         id: item.id,
         type: item.type,
@@ -230,7 +245,7 @@ export function buildGraphCanvasFlowNodes(
     return {
       ...dimensions,
       id: item.id,
-      position: graphCanvasPositions[item.id] ?? item.position,
+      position: position ?? item.position,
       data,
       className: "graph-canvas-ghost-node",
       width: dimensions.width,
@@ -251,6 +266,41 @@ export function buildGraphCanvasFlowNodes(
       connectable: false,
       selectable: false,
     };
+}
+
+export function buildGraphCanvasFlowNodes(
+  graphCanvasData: GraphCanvasResponse | null,
+  graphCanvasPositions: Record<string, GraphCanvasPosition>,
+  selectedCanvasNodeId: string,
+  selectedDocumentId: string,
+  graphDirectoryColorsByPath: Record<string, string>,
+): Node<GraphCanvasFlowNodeData>[] {
+  if (graphCanvasData === null) {
+    return [];
+  }
+
+  return graphCanvasData.nodes.map((item) => {
+    // The position the node should carry this build: the user/layout position
+    // map wins over the payload's own position.
+    const effectivePosition = graphCanvasPositions[item.id] ?? item.position;
+    const cached = nodeBuildCache.get(item);
+    // Identity-stable reuse: while a drag updates one node's position per frame
+    // (fresh position object) every other node's effective position keeps its
+    // object identity, so exactly the dragged node is rebuilt and re-rendered.
+    // Selection membership, layout mode, and the colors map participate via
+    // guards so clicks/recolors never render stale state.
+    if (
+      cached !== undefined &&
+      cached.colors === graphDirectoryColorsByPath &&
+      cached.node.position === effectivePosition &&
+      cached.node.data.isCanvasSelected === (item.id === selectedCanvasNodeId) &&
+      cached.node.data.isPanelDocument === (item.id === selectedDocumentId)
+    ) {
+      return cached.node;
+    }
+    const node = buildGraphCanvasFlowNode(item, graphCanvasPositions[item.id], selectedCanvasNodeId, selectedDocumentId, graphDirectoryColorsByPath);
+    nodeBuildCache.set(item, { node, colors: graphDirectoryColorsByPath });
+    return node;
   });
 }
 

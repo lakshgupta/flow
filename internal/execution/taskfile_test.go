@@ -552,7 +552,7 @@ func TestRegistrySnapshotIsConcurrencySafe(t *testing.T) {
 		registry.Snapshot(id)
 	}
 	<-done
-	registry.finish(record, TaskRunStatusSuccess, 0, nil)
+	registry.finish(record, TaskRunStatusSuccess, 0, nil, TaskRunOptions{})
 
 	snapshot, ok := registry.Snapshot(id)
 	if !ok || snapshot.Status != TaskRunStatusSuccess {

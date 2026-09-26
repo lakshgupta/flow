@@ -18,12 +18,19 @@ const (
 	DataDirName = "data"
 	// ConfigFileName is the persisted workspace configuration file name.
 	ConfigFileName = "flow.yaml"
-	// IndexFileName is the derived workspace index file name.
+	// IndexFileName is the legacy derived index file name.
 	IndexFileName = "flow.index"
+	// DatabaseFileName is the canonical workspace database file name.
+	DatabaseFileName = "flow.db"
 	// GraphsDirName is the directory that stores graph-backed Markdown content.
 	GraphsDirName = "content"
 	// HomeFileName is the canonical home document file name.
 	HomeFileName = "home.md"
+	// VersionFileName records the Flow version that last opened the workspace,
+	// so a version upgrade can trigger an automatic rollback snapshot.
+	VersionFileName = "version"
+	// BackupsDirName stores timestamped rollback snapshots under the config dir.
+	BackupsDirName = "backups"
 	// AppConfigDirName is the platform-config subdirectory used by Flow.
 	AppConfigDirName = "flow"
 	// GlobalLocatorFileName stores the configured global workspace location.
@@ -46,6 +53,7 @@ type Root struct {
 	ConfigDirPath string
 	ConfigPath    string
 	IndexPath     string
+	DatabasePath  string
 	DataPath      string
 	GraphsPath    string
 	HomePath      string
@@ -280,6 +288,7 @@ func newRoot(scope Scope, workspacePath string) (Root, error) {
 		ConfigDirPath: configDirPath,
 		ConfigPath:    filepath.Join(configDirPath, ConfigFileName),
 		IndexPath:     filepath.Join(configDirPath, IndexFileName),
+		DatabasePath:  filepath.Join(configDirPath, DatabaseFileName),
 		DataPath:      dataPath,
 		GraphsPath:    filepath.Join(dataPath, GraphsDirName),
 		HomePath:      filepath.Join(dataPath, HomeFileName),

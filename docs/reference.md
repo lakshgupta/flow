@@ -12,14 +12,14 @@ This document keeps the detailed workspace, storage, and development reference m
 - `.flow/data/home.md` — workspace home document
 - `.flow/data/content/<graph>/` — graph-backed documents; canonical roots are `design/` and `development/`
 - `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal
-- `.flow/config/flow.yaml` — persisted workspace settings, including `integrations.jira` (`host`, `projects`); tracker credentials are read from environment variables only
+- `.flow/config/flow.db` — canonical workspace configuration, including the GUI port/panel widths/appearance, graph directory colors and canvas flags, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
 
 `flow init` creates this baseline workspace structure:
 
 ```text
 .flow/
   config/
-    flow.yaml
+    flow.db
     flow.index
     gui-server.json
   data/
@@ -44,7 +44,7 @@ Layout rules:
 - `NNN` is the zero-padded incremental count of directories created on that `YYYYMMDD` date.
 - Frontmatter `type` determines whether a document is a note, a task, or a command.
 - Filesystem location is authoritative for graph membership when it disagrees with frontmatter `graph`.
-- `flow init` creates `.flow/data/home.md` and writes default GUI panel width ratios when those files or settings are missing.
+- `flow init` creates `.flow/data/home.md` and stores default GUI panel width ratios in `flow.db` when no configuration has been written yet.
 - Creating a graph path silently creates missing parent directories, but graphs appear in the visible tree only after their subtree contains canonical Markdown content.
 - Graph counts shown by the GUI are derived counts in the format `3 direct / 11 total`.
 
@@ -58,7 +58,7 @@ Layout rules:
 - Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so on-disk graph and node changes are reflected.
 - While a workspace switch is in flight, the bottom of the left sidebar shows `Loading workspace...` until the refreshed workspace snapshot is applied.
 - The right panel opens as the contextual editor for the selected document.
-- The left and right split bars are draggable, and their width ratios persist in `.flow/config/flow.yaml`.
+- The left and right split bars are draggable, and their width ratios persist in `.flow/config/flow.db`.
 - The settings dialog includes an export action to download the entire current workspace data as a zip archive.
 - The settings dialog includes a dedicated `Workspaces` section for viewing and de-registering tracked local workspaces.
 - The settings dialog includes an `About` section that shows Flow version, license, and copyright information.
@@ -203,10 +203,11 @@ Core commands:
   - Runs standard CLI behavior.
 - `flow init`
   - Initializes local workspace files and folders. After setup, interactive terminals are offered one-time agent-skill installation (`.agents/skills/` + managed `AGENTS.md` section, with optional workspace-mode selection); non-interactive runs print a `flow skill init --local` hint instead.
-- `flow configure --gui-port <port>`
-  - Sets the local GUI port.
-- `flow -g configure --workspace <absolute-path> [--gui-port <port>]`
-  - Configures global workspace location and optionally GUI port.
+- `flow configure [options]`
+  - Writes workspace settings to `flow.db`. Options: `--gui-port <port>`, `--appearance <system|light|dark>`, `--panel-left-ratio <0..1>`, `--panel-right-ratio <0..1>`, `--command-timeout <duration>`, `--graph-color <graph>=<color>` (repeatable; an empty color clears it), `--graph-canvas <graph>=<on|off>` (repeatable; `off` clears it), `--jira-host <url>`, and `--jira-project <key>` (repeatable). Graph-scoped flags require the graph to exist, and panel ratios must stay below `0.9` combined.
+  - With no options it prints the current configuration (port, appearance, panel ratios, command timeout, graph colors, and canvas flags) instead of changing anything.
+- `flow -g configure --workspace <absolute-path> [options]`
+  - Configures the global workspace location and, with any setting option, the global workspace settings. With only `--workspace` it just registers the locator; with no options at all it prints the global workspace configuration.
 - `flow service`
   - Starts the service and opens the browser.
 - `flow service stop`

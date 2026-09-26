@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/lex/flow/internal/httpapi"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 )
 
@@ -34,7 +36,7 @@ type Backend struct {
 // viewport so a desktop client can restore its editing state in one call.
 type GraphCanvasSnapshot struct {
 	View     graph.GraphCanvasView      `json:"view"`
-	Viewport *index.GraphLayoutViewport `json:"viewport,omitempty"`
+	Viewport *store.GraphLayoutViewport `json:"viewport,omitempty"`
 }
 
 // GraphTreeNode mirrors the graph tree data needed by the desktop surface.
@@ -54,7 +56,7 @@ type GraphTreeNode struct {
 // desktop sidebar and graph browser.
 type GraphTreeSnapshot struct {
 	Home   markdown.HomeDocument `json:"home"`
-	Graphs []GraphTreeNode        `json:"graphs"`
+	Graphs []GraphTreeNode       `json:"graphs"`
 }
 
 // NewBackend constructs the canonical desktop backend for one resolved
@@ -78,10 +80,10 @@ func (backend Backend) resolvedRoot() workspace.Root {
 	return root
 }
 
-// WorkspaceConfig returns the workspace GUI settings, using the default
-// configuration when the config file is missing.
+// WorkspaceConfig returns the workspace configuration, using defaults when the
+// workspace has never been configured.
 func (backend Backend) WorkspaceConfig() (config.Workspace, error) {
-	return workspace.ReadOrDefaultConfig(backend.resolvedRoot().ConfigPath)
+	return workspace.WorkspaceConfig(backend.resolvedRoot())
 }
 
 // Documents loads the current workspace documents for read-only desktop views.
@@ -107,7 +109,7 @@ func (backend Backend) GraphCanvas(selectedGraph string) (GraphCanvasSnapshot, e
 		return GraphCanvasSnapshot{}, err
 	}
 
-	layoutPositions, err := index.ReadGraphLayoutPositionsWorkspace(backend.resolvedRoot().IndexPath, backend.resolvedRoot().FlowPath, selectedGraph)
+	layoutPositions, err := workspace.GraphLayoutPositions(backend.resolvedRoot(), selectedGraph)
 	if err != nil {
 		return GraphCanvasSnapshot{}, err
 	}
@@ -127,7 +129,7 @@ func (backend Backend) GraphCanvas(selectedGraph string) (GraphCanvasSnapshot, e
 		return GraphCanvasSnapshot{}, err
 	}
 
-	viewport, hasViewport, err := index.ReadGraphLayoutViewportWorkspace(backend.resolvedRoot().IndexPath, backend.resolvedRoot().FlowPath, selectedGraph)
+	viewport, hasViewport, err := workspace.GraphLayoutViewport(backend.resolvedRoot(), selectedGraph)
 	if err != nil {
 		return GraphCanvasSnapshot{}, err
 	}
@@ -153,7 +155,9 @@ func (backend Backend) GraphTree() (GraphTreeSnapshot, error) {
 		files = nil
 	}
 
-	home, err := readHomeDocument(backend.resolvedRoot().HomePath)
+	// Home is read from the canonical store; `.flow/data/home.md` is never read
+	// on the normal path.
+	home, err := workspace.LoadHomeDocument(backend.resolvedRoot())
 	if err != nil {
 		return GraphTreeSnapshot{}, err
 	}
@@ -172,7 +176,7 @@ func (backend Backend) GraphTree() (GraphTreeSnapshot, error) {
 		})
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(backend.resolvedRoot().ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(backend.resolvedRoot())
 	if err != nil {
 		return GraphTreeSnapshot{}, err
 	}
@@ -342,11 +346,11 @@ type UpdateGraphColorResult struct {
 // UpdateGraphColor sets or clears the persisted graph directory color, matching
 // the HTTP handler including the index GUI-state sync.
 func (backend Backend) UpdateGraphColor(request UpdateGraphColorRequest) (UpdateGraphColorResult, error) {
-	if err := requireGraphDirectory(backend.resolvedRoot(), request.GraphPath); err != nil {
+	if err := requireGraph(backend.resolvedRoot(), request.GraphPath); err != nil {
 		return UpdateGraphColorResult{}, err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(backend.resolvedRoot().ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(backend.resolvedRoot())
 	if err != nil {
 		return UpdateGraphColorResult{}, err
 	}
@@ -387,11 +391,11 @@ type UpdateGraphCanvasDisabledResult struct {
 // the HTTP handler, this is config-only state and deliberately skips the index
 // GUI-state sync to avoid transient index contention.
 func (backend Backend) UpdateGraphCanvasDisabled(request UpdateGraphCanvasDisabledRequest) (UpdateGraphCanvasDisabledResult, error) {
-	if err := requireGraphDirectory(backend.resolvedRoot(), request.GraphPath); err != nil {
+	if err := requireGraph(backend.resolvedRoot(), request.GraphPath); err != nil {
 		return UpdateGraphCanvasDisabledResult{}, err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(backend.resolvedRoot().ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(backend.resolvedRoot())
 	if err != nil {
 		return UpdateGraphCanvasDisabledResult{}, err
 	}
@@ -407,22 +411,18 @@ func (backend Backend) UpdateGraphCanvasDisabled(request UpdateGraphCanvasDisabl
 		workspaceConfig.GUI.GraphCanvasEnabled[request.GraphPath] = true
 	}
 
-	if err := config.Write(backend.resolvedRoot().ConfigPath, workspaceConfig); err != nil {
+	if err := workspace.SaveWorkspaceConfig(backend.resolvedRoot(), workspaceConfig); err != nil {
 		return UpdateGraphCanvasDisabledResult{}, err
 	}
 
 	return UpdateGraphCanvasDisabledResult{Name: request.GraphPath, CanvasDisabled: !workspaceConfig.GUI.GraphCanvasEnabled[request.GraphPath]}, nil
 }
 
-// requireGraphDirectory returns an error when the graph directory does not
-// exist, mirroring the HTTP handler's not-found check.
-func requireGraphDirectory(root workspace.Root, graphPath string) error {
-	graphDir := filepath.Join(root.GraphsPath, filepath.FromSlash(graphPath))
-	if _, err := os.Stat(graphDir); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("graph %q not found", graphPath)
-		}
-		return err
+// requireGraph returns an error when the graph does not exist in the canonical
+// store, mirroring the HTTP handler's not-found check.
+func requireGraph(root workspace.Root, graphPath string) error {
+	if !workspace.GraphExists(root, graphPath) {
+		return fmt.Errorf("graph %q not found", graphPath)
 	}
 	return nil
 }
@@ -552,23 +552,20 @@ func (backend Backend) CreateGraphFileNoteFromPath(localURI string, graphPath st
 		return GraphFileNoteResponse{}, fmt.Errorf("invalid file name")
 	}
 
-	graphDir := filepath.Join(backend.resolvedRoot().GraphsPath, filepath.FromSlash(graphPath))
-	if info, err := os.Stat(graphDir); err != nil || !info.IsDir() {
-		return GraphFileNoteResponse{}, fmt.Errorf("graph %q not found", graphPath)
+	if err := requireGraph(backend.resolvedRoot(), graphPath); err != nil {
+		return GraphFileNoteResponse{}, err
 	}
 
-	assetFileName := workspace.MakeUniqueFileName(graphDir, workspace.SanitizeAssetFileName(originalFileName))
-	assetRelativePath := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.GraphsDirName, filepath.FromSlash(graphPath), assetFileName))
-	assetAbsolutePath := filepath.Join(backend.resolvedRoot().FlowPath, filepath.FromSlash(assetRelativePath))
-
-	if err := os.MkdirAll(filepath.Dir(assetAbsolutePath), 0o755); err != nil {
-		return GraphFileNoteResponse{}, fmt.Errorf("create file directory: %w", err)
+	// The graph directory is only an addressing scheme now: the bytes land in
+	// the store under the same `.flow`-relative path, with no file on disk.
+	assetRelativeDir := filepath.ToSlash(filepath.Join(workspace.DataDirName, workspace.GraphsDirName, filepath.FromSlash(graphPath)))
+	asset, err := workspace.SaveAsset(backend.resolvedRoot(), assetRelativeDir, originalFileName, content, "")
+	if err != nil {
+		return GraphFileNoteResponse{}, err
 	}
-	if err := os.WriteFile(assetAbsolutePath, content, 0o644); err != nil {
-		return GraphFileNoteResponse{}, fmt.Errorf("write file: %w", err)
-	}
+	assetFileName := filepath.Base(filepath.FromSlash(asset.RelativePath))
 
-	assetURL := "/api/files?path=" + url.QueryEscape(assetRelativePath)
+	assetURL := asset.URL
 	extension := strings.ToLower(filepath.Ext(originalFileName))
 	title := titleFromFileName(originalFileName)
 	body := noteBodyForAsset(assetURL, title, extension)
@@ -636,55 +633,11 @@ func noteBodyForAsset(assetURL string, title string, extension string) string {
 // writeUploadedFile persists file content to the workspace asset directory and
 // returns the public URL. It is shared by UploadFile and UploadFileFromLocalPath.
 func (backend Backend) writeUploadedFile(fileName string, content []byte, documentPath string) (string, error) {
-	if err := workspace.ValidateFileName(fileName); err != nil {
+	// The desktop path shares the workspace upload logic with the HTTP handler,
+	// so both record the asset in the store's attachments table.
+	asset, err := workspace.SaveUploadedAsset(backend.resolvedRoot(), fileName, bytes.NewReader(content), documentPath)
+	if err != nil {
 		return "", err
 	}
-
-	assetDir, assetRelativeDir, dirErr := workspace.ResolveAssetDir(backend.resolvedRoot().FlowPath, documentPath)
-	if dirErr != nil {
-		return "", dirErr
-	}
-
-	if err := os.MkdirAll(assetDir, 0o755); err != nil {
-		return "", fmt.Errorf("create asset directory: %w", err)
-	}
-
-	assetFileName := workspace.MakeUniqueFileName(assetDir, workspace.SanitizeAssetFileName(fileName))
-	assetAbsolutePath := filepath.Join(assetDir, assetFileName)
-
-	if err := os.WriteFile(assetAbsolutePath, content, 0o644); err != nil {
-		return "", fmt.Errorf("write file: %w", err)
-	}
-
-	assetRelativePath := filepath.Join(assetRelativeDir, assetFileName)
-	return workspace.BuildAssetURL(assetRelativePath), nil
-}
-
-func readHomeDocument(homePath string) (markdown.HomeDocument, error) {
-	data, err := os.ReadFile(homePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return markdown.HomeDocument{
-				Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType, Title: "Home"},
-			}, nil
-		}
-		return markdown.HomeDocument{}, fmt.Errorf("read home document: %w", err)
-	}
-
-	home, err := markdown.ParseHomeDocument(data)
-	if err != nil {
-		return markdown.HomeDocument{}, fmt.Errorf("parse home document: %w", err)
-	}
-
-	if strings.TrimSpace(home.Metadata.ID) == "" {
-		home.Metadata.ID = "home"
-	}
-	if strings.TrimSpace(home.Metadata.Title) == "" {
-		home.Metadata.Title = markdown.DeriveHomeTitle(home.Body)
-	}
-	if home.Metadata.Type == "" {
-		home.Metadata.Type = markdown.HomeType
-	}
-
-	return home, nil
+	return asset.URL, nil
 }

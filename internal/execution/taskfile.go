@@ -92,6 +92,9 @@ type RunRegistry struct {
 	// subscribers are notified after every registry mutation of a run
 	// (output appended, status change). They back the SSE run stream.
 	subscribers []chan string
+	// activeRuns counts run goroutines that have not fully finished yet,
+	// including their OnComplete persistence hook. WaitForIdle joins them.
+	activeRuns sync.WaitGroup
 }
 
 type taskRunRecord struct {
@@ -115,6 +118,16 @@ func NewRunRegistry() *RunRegistry {
 // notifications are best-effort signals only — the channel is buffered and a
 // full channel drops the signal, since the subscriber re-snapshots run state
 // from the registry anyway.
+// WaitForIdle blocks until every task run started through this registry has
+// fully finished — including its OnComplete persistence hook and the derived
+// index rebuild that hook triggers. Tests use it to join the background writer
+// before tearing down the workspace the run writes into. It must not be called
+// concurrently with starting new runs (a WaitGroup cannot be Add-ed while it is
+// being waited on).
+func (registry *RunRegistry) WaitForIdle() {
+	registry.activeRuns.Wait()
+}
+
 func (registry *RunRegistry) Subscribe() <-chan string {
 	channel := make(chan string, 32)
 	registry.mu.Lock()
@@ -173,9 +186,13 @@ func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) 
 	return record, id
 }
 
-func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus, exitCode int, runErr error) {
+// finish transitions a run to its terminal state and then runs the run's
+// OnComplete callback (output persistence). The terminal state is committed to
+// the registry before OnComplete so the callback can observe it, but
+// subscribers are notified only afterwards, so a client that sees a terminal
+// snapshot can rely on the output already having been persisted.
+func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus, exitCode int, runErr error, options TaskRunOptions) {
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
 	now := time.Now()
 	record.run.FinishedAt = now
 	record.run.Duration = now.Sub(record.run.StartedAt)
@@ -187,7 +204,14 @@ func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus,
 	}
 	record.ctx = nil
 	record.cancel = nil
-	registry.notify(record.run.ID)
+	terminal := record.run
+	registry.mu.Unlock()
+
+	if options.OnComplete != nil {
+		options.OnComplete(terminal)
+	}
+
+	registry.notify(terminal.ID)
 }
 
 // Snapshot returns the current state of a run by id.
@@ -474,7 +498,7 @@ func ResolveCommandDocument(root workspace.Root, selector string) (markdown.Comm
 // effectiveCommandTimeout resolves the per-workspace command timeout from
 // the workspace config, falling back to config.DefaultCommandTimeout.
 func effectiveCommandTimeout(root workspace.Root) time.Duration {
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		return config.DefaultCommandTimeout
 	}
@@ -607,10 +631,9 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 	}
 
 	record, runID := registry.start(document.Metadata.ID, strings.TrimSpace(taskName), outputLimit)
-
 	taskfilePath, err := writeTempTaskfile(root, source)
 	if err != nil {
-		registry.finish(record, TaskRunStatusFailed, 1, err)
+		registry.finish(record, TaskRunStatusFailed, 1, err, options)
 		snapshot, _ := registry.Snapshot(runID)
 		return snapshot, err
 	}
@@ -627,7 +650,13 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 
 	executor := taskfileExecutor(root, taskfilePath, stdout, stderr)
 
+	// Count the run goroutine so a caller can join it (and its OnComplete
+	// persistence, which rebuilds the derived index) before removing the
+	// workspace it writes into. Done runs after the temp-taskfile cleanup, so
+	// WaitForIdle also implies no taskfile removal is still in flight.
+	registry.activeRuns.Add(1)
 	go func() {
+		defer registry.activeRuns.Done()
 		defer os.Remove(taskfilePath)
 		registry.mu.Lock()
 		record.run.StartedAt = time.Now()
@@ -640,15 +669,13 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 		}
 
 		if err := executor.Setup(); err != nil {
-			registry.finish(record, TaskRunStatusFailed, 1, fmt.Errorf("parse taskfile: %w", err))
-			registry.complete(options, runID)
+			registry.finish(record, TaskRunStatusFailed, 1, fmt.Errorf("parse taskfile: %w", err), options)
 			return
 		}
 
 		resolvedName, err := findTaskfileTask(executor, taskName)
 		if err != nil {
-			registry.finish(record, TaskRunStatusFailed, 1, err)
-			registry.complete(options, runID)
+			registry.finish(record, TaskRunStatusFailed, 1, err, options)
 			return
 		}
 
@@ -677,23 +704,11 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 				exitCode = exitCodeFromError(runErr)
 			}
 		}
-		registry.finish(record, status, exitCode, runErr)
-		registry.complete(options, runID)
+		registry.finish(record, status, exitCode, runErr, options)
 	}()
 
 	snapshot, _ := registry.Snapshot(runID)
 	return snapshot, nil
-}
-
-func (registry *RunRegistry) complete(options TaskRunOptions, runID string) {
-	if options.OnComplete == nil {
-		return
-	}
-	snapshot, ok := registry.Snapshot(runID)
-	if !ok {
-		return
-	}
-	options.OnComplete(snapshot)
 }
 
 // HasTaskfileBody reports whether the command node body carries Taskfile

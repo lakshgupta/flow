@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-
 )
 
 // NodeView is a self-describing representation of a single graph node, including

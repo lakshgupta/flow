@@ -80,6 +80,8 @@ var subcommandRunners = map[string]subcommandRunner{
 	"graph":     runGraph,
 	"roadmap":   runRoadmap,
 	"sync":      runSync,
+	"import":    runImport,
+	"export":    runExport,
 }
 
 // nodeSubcommandRunners maps `flow node` subcommands to handlers.
@@ -514,6 +516,167 @@ func runWorkspace(global bool, args []string, env commandEnv) error {
 	return nil
 }
 
+// configureOptions holds the values a `flow configure` invocation wants to
+// apply. Zero values mean "not provided", so applying an option never clears a
+// setting by accident; `--graph-color <graph>=` and `--graph-canvas <graph>=off`
+// are the explicit ways to clear one.
+type configureOptions struct {
+	guiPort         int
+	commandTimeout  string
+	appearance      string
+	panelLeftRatio  float64
+	panelRightRatio float64
+	graphColors     keyValueFlag
+	graphCanvas     keyValueFlag
+	jiraHost        string
+	jiraProjects    []string
+}
+
+// hasSettings reports whether any setting flag was provided. It distinguishes a
+// read-only `flow configure` from one that mutates the workspace.
+func (options configureOptions) hasSettings() bool {
+	return options.guiPort != 0 ||
+		strings.TrimSpace(options.commandTimeout) != "" ||
+		strings.TrimSpace(options.appearance) != "" ||
+		options.panelLeftRatio != 0 ||
+		options.panelRightRatio != 0 ||
+		len(options.graphColors) > 0 ||
+		len(options.graphCanvas) > 0 ||
+		strings.TrimSpace(options.jiraHost) != "" ||
+		len(options.jiraProjects) > 0
+}
+
+// applyConfigureOptions returns workspaceConfig with the requested settings
+// applied. Graph-scoped flags require the graph to exist, so a typo fails
+// before anything is written.
+func applyConfigureOptions(root workspace.Root, workspaceConfig config.Workspace, options configureOptions) (config.Workspace, error) {
+	if options.guiPort != 0 {
+		workspaceConfig.GUI.Port = options.guiPort
+	}
+	if strings.TrimSpace(options.commandTimeout) != "" {
+		workspaceConfig.Commands.Timeout = strings.TrimSpace(options.commandTimeout)
+	}
+	if strings.TrimSpace(options.appearance) != "" {
+		workspaceConfig.GUI.Appearance = strings.TrimSpace(options.appearance)
+	}
+	// Ratio problems are rejected here rather than left to the config model,
+	// which silently falls back to defaults for an out-of-range pair. A CLI user
+	// should be told the value is wrong instead of seeing it quietly ignored.
+	if options.panelLeftRatio != 0 || options.panelRightRatio != 0 {
+		if options.panelLeftRatio <= 0 || options.panelLeftRatio >= 1 {
+			return config.Workspace{}, fmt.Errorf("--panel-left-ratio must be between 0 and 1")
+		}
+		if options.panelRightRatio <= 0 || options.panelRightRatio >= 1 {
+			return config.Workspace{}, fmt.Errorf("--panel-right-ratio must be between 0 and 1")
+		}
+
+		left := workspaceConfig.GUI.PanelWidths.LeftRatio
+		if options.panelLeftRatio != 0 {
+			left = options.panelLeftRatio
+		}
+		right := workspaceConfig.GUI.PanelWidths.RightRatio
+		if options.panelRightRatio != 0 {
+			right = options.panelRightRatio
+		}
+		if left+right >= 0.9 {
+			return config.Workspace{}, fmt.Errorf("--panel-left-ratio and --panel-right-ratio must leave space for the middle panel (their sum must stay below 0.9)")
+		}
+
+		if options.panelLeftRatio != 0 {
+			workspaceConfig.GUI.PanelWidths.LeftRatio = options.panelLeftRatio
+		}
+		if options.panelRightRatio != 0 {
+			workspaceConfig.GUI.PanelWidths.RightRatio = options.panelRightRatio
+		}
+	}
+	if strings.TrimSpace(options.jiraHost) != "" || len(options.jiraProjects) > 0 {
+		jiraCfg, _ := workspaceConfig.Integrations.JiraConfigForAlias(config.DefaultServiceAlias)
+		if strings.TrimSpace(options.jiraHost) != "" {
+			jiraCfg.Host = strings.TrimSpace(options.jiraHost)
+		}
+		if len(options.jiraProjects) > 0 {
+			jiraCfg.Projects = append([]string(nil), options.jiraProjects...)
+		}
+		workspaceConfig.Integrations.SetJiraConfig(config.DefaultServiceAlias, jiraCfg)
+	}
+
+	for _, graphPath := range sortedMapKeys(options.graphColors) {
+		if err := requireConfiguredGraph(root, graphPath); err != nil {
+			return config.Workspace{}, err
+		}
+
+		color := strings.TrimSpace(options.graphColors[graphPath])
+		if color == "" {
+			delete(workspaceConfig.GUI.GraphDirectoryColors, graphPath)
+			continue
+		}
+
+		if workspaceConfig.GUI.GraphDirectoryColors == nil {
+			workspaceConfig.GUI.GraphDirectoryColors = map[string]string{}
+		}
+		workspaceConfig.GUI.GraphDirectoryColors[graphPath] = color
+	}
+
+	for _, graphPath := range sortedMapKeys(options.graphCanvas) {
+		if err := requireConfiguredGraph(root, graphPath); err != nil {
+			return config.Workspace{}, err
+		}
+
+		switch strings.ToLower(strings.TrimSpace(options.graphCanvas[graphPath])) {
+		case "on":
+			if workspaceConfig.GUI.GraphCanvasEnabled == nil {
+				workspaceConfig.GUI.GraphCanvasEnabled = map[string]bool{}
+			}
+			workspaceConfig.GUI.GraphCanvasEnabled[graphPath] = true
+		case "off":
+			delete(workspaceConfig.GUI.GraphCanvasEnabled, graphPath)
+		default:
+			return config.Workspace{}, fmt.Errorf("--graph-canvas %s must be on or off", graphPath)
+		}
+	}
+
+	return workspaceConfig, nil
+}
+
+// requireConfiguredGraph rejects a graph-scoped setting for a graph that does
+// not exist, so a typo is caught instead of being stored and pruned later.
+func requireConfiguredGraph(root workspace.Root, graphPath string) error {
+	trimmed := strings.Trim(strings.TrimSpace(graphPath), "/")
+	if trimmed == "" {
+		return fmt.Errorf("graph path must not be empty")
+	}
+	if !workspace.GraphExists(root, trimmed) {
+		return fmt.Errorf("graph %q does not exist", trimmed)
+	}
+
+	return nil
+}
+
+// printWorkspaceConfig writes the effective configuration for a workspace, so
+// `flow configure` with no flags is a read-only inspection.
+func printWorkspaceConfig(w io.Writer, root workspace.Root, workspaceConfig config.Workspace) {
+	fmt.Fprintf(w, "Workspace: %s\n", root.FlowPath)
+	fmt.Fprintf(w, "gui.port: %d\n", workspaceConfig.GUI.Port)
+	fmt.Fprintf(w, "gui.appearance: %s\n", workspaceConfig.GUI.Appearance)
+	fmt.Fprintf(w, "gui.panelWidths: left=%v right=%v\n", workspaceConfig.GUI.PanelWidths.LeftRatio, workspaceConfig.GUI.PanelWidths.RightRatio)
+
+	if timeout := strings.TrimSpace(workspaceConfig.Commands.Timeout); timeout != "" {
+		fmt.Fprintf(w, "commands.timeout: %s\n", timeout)
+	} else {
+		fmt.Fprintf(w, "commands.timeout: (default %s)\n", config.DefaultCommandTimeout)
+	}
+
+	fmt.Fprintln(w, "gui.graphDirectoryColors:")
+	for _, graphPath := range sortedMapKeys(workspaceConfig.GUI.GraphDirectoryColors) {
+		fmt.Fprintf(w, "  %s=%s\n", graphPath, workspaceConfig.GUI.GraphDirectoryColors[graphPath])
+	}
+
+	fmt.Fprintln(w, "gui.graphCanvasEnabled:")
+	for _, graphPath := range sortedMapKeys(workspaceConfig.GUI.GraphCanvasEnabled) {
+		fmt.Fprintf(w, "  %s=on\n", graphPath)
+	}
+}
+
 func runConfigure(global bool, args []string, env commandEnv) error {
 	flagSet := flag.NewFlagSet("configure", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
@@ -521,11 +684,18 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		writeConfigureHelp(env.stdout)
 	}
 
-	guiPort := flagSet.Int("gui-port", 0, "GUI server port")
-	workspacePath := flagSet.String("workspace", "", "global workspace path")
-	commandTimeout := flagSet.String("command-timeout", "", "command node execution timeout (duration, for example 10m or 1h)")
-	jiraHost := flagSet.String("jira-host", "", "Jira base URL (for example https://example.atlassian.net)")
+	var options configureOptions
 	var jiraProjects stringListFlag
+
+	flagSet.IntVar(&options.guiPort, "gui-port", 0, "GUI server port")
+	workspacePath := flagSet.String("workspace", "", "global workspace path")
+	flagSet.StringVar(&options.commandTimeout, "command-timeout", "", "command node execution timeout (duration, for example 10m or 1h)")
+	flagSet.StringVar(&options.appearance, "appearance", "", "GUI appearance (system, light, or dark)")
+	flagSet.Float64Var(&options.panelLeftRatio, "panel-left-ratio", 0, "left panel width ratio (between 0 and 1)")
+	flagSet.Float64Var(&options.panelRightRatio, "panel-right-ratio", 0, "right panel width ratio (between 0 and 1)")
+	flagSet.Var(&options.graphColors, "graph-color", "graph directory color as <graph>=<color> (repeatable; empty color clears)")
+	flagSet.Var(&options.graphCanvas, "graph-canvas", "graph canvas view as <graph>=<on|off> (repeatable; off clears)")
+	flagSet.StringVar(&options.jiraHost, "jira-host", "", "Jira base URL (for example https://example.atlassian.net)")
 	flagSet.Var(&jiraProjects, "jira-project", "Jira project key to mirror (repeatable)")
 
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeConfigureHelp)
@@ -536,55 +706,39 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		return nil
 	}
 
-	configureJira := strings.TrimSpace(*jiraHost) != "" || len(jiraProjects) > 0
-	configureCommands := strings.TrimSpace(*commandTimeout) != ""
+	options.jiraProjects = append([]string(nil), jiraProjects...)
 
 	if !global {
-		if *guiPort == 0 && !configureJira && !configureCommands {
-			return fmt.Errorf("flow configure requires --gui-port, --command-timeout, or Jira integration flags")
-		}
-
 		root, err := resolveRoot(false, env)
 		if err != nil {
 			return err
 		}
 
-		workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+		workspaceConfig, err := workspace.WorkspaceConfig(root)
 		if err != nil {
 			return err
 		}
 
-		if *guiPort != 0 {
-			workspaceConfig.GUI.Port = *guiPort
+		if !options.hasSettings() {
+			printWorkspaceConfig(env.stdout, root, workspaceConfig)
+			return nil
 		}
-		if configureCommands {
-			workspaceConfig.Commands.Timeout = strings.TrimSpace(*commandTimeout)
+
+		updated, err := applyConfigureOptions(root, workspaceConfig, options)
+		if err != nil {
+			return err
 		}
-		if strings.TrimSpace(*jiraHost) != "" || len(jiraProjects) > 0 {
-			jiraCfg, _ := workspaceConfig.Integrations.JiraConfigForAlias(config.DefaultServiceAlias)
-			if strings.TrimSpace(*jiraHost) != "" {
-				jiraCfg.Host = strings.TrimSpace(*jiraHost)
-			}
-			if len(jiraProjects) > 0 {
-				jiraCfg.Projects = append([]string(nil), jiraProjects...)
-			}
-			workspaceConfig.Integrations.SetJiraConfig(config.DefaultServiceAlias, jiraCfg)
-		}
-		if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
+		if err := workspace.SaveWorkspaceConfig(root, updated); err != nil {
 			return err
 		}
 
-		fmt.Fprintf(env.stdout, "Configured local workspace at %s\n", root.ConfigPath)
+		fmt.Fprintf(env.stdout, "Configured local workspace at %s\n", root.FlowPath)
 		return nil
 	}
 
 	locatorPath, err := globalLocatorPath(env)
 	if err != nil {
 		return err
-	}
-
-	if *workspacePath == "" && *guiPort == 0 && !configureCommands {
-		return fmt.Errorf("flow -g configure requires --workspace, --gui-port, --command-timeout, or combinations")
 	}
 
 	if *workspacePath != "" {
@@ -596,11 +750,11 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		if err := workspace.WriteGlobalLocator(locatorPath, workspace.GlobalLocator{WorkspacePath: absoluteWorkspacePath}); err != nil {
 			return err
 		}
-	}
 
-	if *guiPort == 0 && !configureCommands {
-		fmt.Fprintf(env.stdout, "Configured global workspace locator at %s\n", locatorPath)
-		return nil
+		if !options.hasSettings() {
+			fmt.Fprintf(env.stdout, "Configured global workspace locator at %s\n", locatorPath)
+			return nil
+		}
 	}
 
 	root, err := workspace.ResolveGlobal(locatorPath)
@@ -608,26 +762,25 @@ func runConfigure(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		return err
 	}
 
-	if *guiPort != 0 {
-		workspaceConfig.GUI.Port = *guiPort
+	if !options.hasSettings() {
+		printWorkspaceConfig(env.stdout, root, workspaceConfig)
+		return nil
 	}
-	if configureCommands {
-		workspaceConfig.Commands.Timeout = strings.TrimSpace(*commandTimeout)
+
+	updated, err := applyConfigureOptions(root, workspaceConfig, options)
+	if err != nil {
+		return err
 	}
-	if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
+	if err := workspace.SaveWorkspaceConfig(root, updated); err != nil {
 		return err
 	}
 
-	if *guiPort != 0 {
-		fmt.Fprintf(env.stdout, "Configured global workspace GUI port %d at %s\n", *guiPort, root.ConfigPath)
-	} else {
-		fmt.Fprintf(env.stdout, "Configured global workspace command timeout at %s\n", root.ConfigPath)
-	}
+	fmt.Fprintf(env.stdout, "Configured global workspace at %s\n", root.FlowPath)
 	return nil
 }
 
@@ -1297,7 +1450,7 @@ func resolveGUIContext(global bool, env commandEnv) (guiContext, error) {
 		return guiContext{}, err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		return guiContext{}, err
 	}
@@ -1554,7 +1707,7 @@ func runNodeEdges(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	if err := index.EnsureIndexExists(root.IndexPath, root.FlowPath); err != nil {
+	if err := core.EnsureIndexExists(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
 		return err
 	}
 
@@ -2296,7 +2449,23 @@ func runTaskfileCommand(root workspace.Root, document markdown.CommandDocument, 
 	}
 }
 
+// resolveRoot resolves the active workspace and guards it before any command
+// reads or writes, so a version upgrade or pending schema migration always has
+// a rollback snapshot first.
 func resolveRoot(global bool, env commandEnv) (workspace.Root, error) {
+	root, err := resolveRootPath(global, env)
+	if err != nil {
+		return workspace.Root{}, err
+	}
+
+	if err := workspace.GuardUpgrade(root); err != nil {
+		return workspace.Root{}, err
+	}
+
+	return root, nil
+}
+
+func resolveRootPath(global bool, env commandEnv) (workspace.Root, error) {
 	if global {
 		locatorPath, err := globalLocatorPath(env)
 		if err != nil {
@@ -2644,111 +2813,6 @@ func cloneMap(values map[string]string) map[string]string {
 	}
 
 	return cloned
-}
-
-func resolveDocumentFilePath(flowPath string, pathValue string) (string, string, error) {
-	cleaned := filepath.Clean(pathValue)
-	flowPrefix := workspace.DirName + string(os.PathSeparator)
-	if cleaned == workspace.DirName {
-		return "", "", fmt.Errorf("document path must point to a Markdown file inside %s", workspace.DirName)
-	}
-	cleaned = strings.TrimPrefix(cleaned, flowPrefix)
-
-	absolutePath := cleaned
-	if !filepath.IsAbs(absolutePath) {
-		absolutePath = filepath.Join(flowPath, cleaned)
-	}
-
-	absolutePath, err := filepath.Abs(absolutePath)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve document path: %w", err)
-	}
-
-	flowRoot, err := filepath.Abs(flowPath)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve workspace flow path: %w", err)
-	}
-
-	relativePath, err := filepath.Rel(flowRoot, absolutePath)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve relative document path: %w", err)
-	}
-
-	if relativePath == "." || relativePath == ".." || strings.HasPrefix(relativePath, ".."+string(os.PathSeparator)) {
-		return "", "", fmt.Errorf("document path must stay inside %s", workspace.DirName)
-	}
-
-	return absolutePath, filepath.ToSlash(relativePath), nil
-}
-
-func readDocumentFile(path string) (markdown.Document, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read document: %w", err)
-	}
-
-	document, err := markdown.ParseDocument(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse document: %w", err)
-	}
-
-	return document, nil
-}
-
-func writeDocumentFile(path string, document markdown.Document, failIfExists bool) error {
-	if failIfExists {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("document already exists at %s", path)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stat document path: %w", err)
-		}
-	}
-
-	data, err := markdown.SerializeDocument(document)
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create document directory: %w", err)
-	}
-
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("write document: %w", err)
-	}
-
-	return nil
-}
-
-func validateWorkspaceMutation(flowPath string, relativePath string, document markdown.Document, deleting bool) error {
-	workspaceDocuments, err := workspace.LoadDocuments(flowPath)
-	if err != nil {
-		return err
-	}
-
-	targets := make([]markdown.WorkspaceDocument, 0, len(workspaceDocuments)+1)
-	replaced := false
-	for _, item := range workspaceDocuments {
-		if item.Path != relativePath {
-			targets = append(targets, item)
-			continue
-		}
-
-		replaced = true
-		if !deleting {
-			targets = append(targets, markdown.WorkspaceDocument{Path: relativePath, Document: document})
-		}
-	}
-
-	if !deleting && !replaced {
-		targets = append(targets, markdown.WorkspaceDocument{Path: relativePath, Document: document})
-	}
-
-	if err := markdown.ValidateWorkspaceDocuments(targets); err != nil {
-		return fmt.Errorf("validate workspace documents: %w", err)
-	}
-
-	return nil
 }
 
 func globalLocatorPath(env commandEnv) (string, error) {

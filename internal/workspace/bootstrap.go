@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lex/flow/internal/config"
+	"github.com/lex/flow/internal/buildinfo"
 	"github.com/lex/flow/internal/core"
+	"github.com/lex/flow/internal/markdown"
 )
 
 // WorkspaceGitignoreContent is the canonical .flow/.gitignore content required
@@ -33,39 +34,142 @@ func EnsureInitialized(root Root) error {
 		return err
 	}
 
-	workspaceConfig, err := ReadOrDefaultConfig(root.ConfigPath)
+	// Snapshot before any store open so a pending upgrade always has a rollback
+	// point, and a failed snapshot aborts startup without mutating the database.
+	if err := ensurePreUpgradeSnapshot(root); err != nil {
+		return err
+	}
+
+	// Workspace configuration is canonical in the store: a legacy `flow.yaml`
+	// is imported once (and archived) here, and defaults apply when nothing has
+	// been configured yet.
+	if _, err := WorkspaceConfig(root); err != nil {
+		return err
+	}
+
+	if err := ensureHomeDocument(root); err != nil {
+		return err
+	}
+
+	if err := rebuildIndex(root); err != nil {
+		return err
+	}
+
+	// Record the running version only after the workspace is fully usable, so a
+	// failed initialization retries the snapshot rather than skipping it.
+	return recordWorkspaceVersion(root)
+}
+
+// GuardUpgrade writes an automatic rollback snapshot when the running version
+// differs from the recorded one, or when a schema migration is pending. It runs
+// before the store is opened, so a failed snapshot aborts the current operation
+// without mutating the database.
+//
+// Adapters call it as soon as a workspace root is resolved, so every command —
+// not just the ones that initialize or mutate — observes the same durability
+// guarantee.
+func GuardUpgrade(root Root) error {
+	return ensurePreUpgradeSnapshot(root)
+}
+
+// GuardStoreUpgrade writes the same automatic rollback snapshot for a database
+// path handed to a command explicitly (for example `flow export --store <path>`)
+// instead of the workspace's canonical database. Without it, a command that
+// targets another store would migrate that database with no rollback point.
+//
+// The snapshot lands with the workspace's other backups, because the command
+// runs inside a workspace even when the store it targets does not. The
+// canonical database is skipped: resolving the workspace already guarded it.
+func GuardStoreUpgrade(root Root, storePath string) error {
+	trimmed := strings.TrimSpace(storePath)
+	if trimmed == "" || sameFilePath(trimmed, FlowDatabasePath(root.FlowPath)) {
+		return nil
+	}
+
+	_, err := core.RunPreUpgrade(core.PreUpgradeRequest{
+		StorePath:   trimmed,
+		BackupsDir:  filepath.Join(root.ConfigDirPath, BackupsDirName),
+		FromVersion: readWorkspaceVersion(root),
+		ToVersion:   buildinfo.ProjectVersion(),
+	})
+	return err
+}
+
+// sameFilePath reports whether two paths name the same file, comparing absolute
+// cleaned paths so a relative `--store` flag still matches the canonical
+// database.
+func sameFilePath(left string, right string) bool {
+	leftAbs, leftErr := filepath.Abs(left)
+	rightAbs, rightErr := filepath.Abs(right)
+	if leftErr != nil || rightErr != nil {
+		return filepath.Clean(left) == filepath.Clean(right)
+	}
+	return filepath.Clean(leftAbs) == filepath.Clean(rightAbs)
+}
+
+// ensurePreUpgradeSnapshot writes an automatic rollback snapshot when the
+// running version differs from the recorded one, or when a schema migration is
+// pending. It runs before the store is opened, so a failed snapshot aborts
+// startup without mutating the database.
+func ensurePreUpgradeSnapshot(root Root) error {
+	return ensurePreUpgradeSnapshotForFlow(root.FlowPath)
+}
+
+// ensurePreUpgradeSnapshotForFlow is the path-keyed form of
+// ensurePreUpgradeSnapshot, so every store open — not just `flow init` — can
+// guard the database before it is read or migrated.
+func ensurePreUpgradeSnapshotForFlow(flowPath string) error {
+	result, err := core.RunPreUpgrade(core.PreUpgradeRequest{
+		StorePath:   FlowDatabasePath(flowPath),
+		BackupsDir:  filepath.Join(flowPath, ConfigDirName, BackupsDirName),
+		FromVersion: readWorkspaceVersionForFlow(flowPath),
+		ToVersion:   buildinfo.ProjectVersion(),
+	})
 	if err != nil {
 		return err
 	}
-
-	if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
-		return err
+	if result.Performed {
+		// The rollback point now exists on disk, so record the version: a repeated
+		// open in the same workspace state must not snapshot again.
+		return recordWorkspaceVersionForFlow(flowPath)
 	}
-
-	if err := ensureHomeDocument(root.HomePath); err != nil {
-		return err
-	}
-
-	if err := core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath}); err != nil {
-		return err
-	}
-
 	return nil
 }
 
-// ReadOrDefaultConfig reads a persisted workspace config or returns defaults
-// when the file does not yet exist.
-func ReadOrDefaultConfig(path string) (config.Workspace, error) {
-	workspaceConfig, err := config.Read(path)
-	if err == nil {
-		return workspaceConfig, nil
+// readWorkspaceVersion returns the last recorded Flow version, or an empty
+// string for a workspace that has never been recorded.
+func readWorkspaceVersion(root Root) string {
+	return readWorkspaceVersionForFlow(root.FlowPath)
+}
+
+func readWorkspaceVersionForFlow(flowPath string) string {
+	data, err := os.ReadFile(filepath.Join(flowPath, ConfigDirName, VersionFileName))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// recordWorkspaceVersion stores the running Flow version so the next upgrade
+// can detect that the workspace content was written by an older binary.
+func recordWorkspaceVersion(root Root) error {
+	return recordWorkspaceVersionForFlow(root.FlowPath)
+}
+
+func recordWorkspaceVersionForFlow(flowPath string) error {
+	version := strings.TrimSpace(buildinfo.ProjectVersion())
+	if version == "" {
+		return nil
 	}
 
-	if !config.IsNotFound(err) {
-		return config.Workspace{}, err
+	configDirPath := filepath.Join(flowPath, ConfigDirName)
+	if err := os.MkdirAll(configDirPath, 0o755); err != nil {
+		return fmt.Errorf("create workspace config directory: %w", err)
 	}
-
-	return config.DefaultWorkspace(), nil
+	if err := os.WriteFile(filepath.Join(configDirPath, VersionFileName), []byte(version+"\n"), 0o644); err != nil {
+		return fmt.Errorf("write workspace version marker: %w", err)
+	}
+	return nil
 }
 
 func ensureWorkspaceGitignore(root Root) error {
@@ -117,16 +221,24 @@ func ensureWorkspaceGitignore(root Root) error {
 	return nil
 }
 
-func ensureHomeDocument(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat home document: %w", err)
+// ensureHomeDocument seeds the canonical home document in the store when the
+// workspace has none yet. The store is the source of truth, so no markdown file
+// is written.
+func ensureHomeDocument(root Root) error {
+	documents, err := LoadDocuments(root.FlowPath)
+	if err != nil {
+		return err
+	}
+	for _, item := range documents {
+		if item.Document.Kind() == markdown.HomeType {
+			return nil
+		}
 	}
 
-	if err := os.WriteFile(path, []byte("# Home\n"), 0o644); err != nil {
-		return fmt.Errorf("write home document: %w", err)
+	homePath := filepath.ToSlash(filepath.Join(DataDirName, HomeFileName))
+	home := markdown.HomeDocument{
+		Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType},
+		Body:     "# Home\n",
 	}
-
-	return nil
+	return persistDocument(root.FlowPath, homePath, "", home, "", true)
 }

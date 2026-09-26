@@ -45,8 +45,8 @@ func writeSyncHelp(w io.Writer) {
 	fmt.Fprintln(w, "  flow sync --service jira --alias j1 --project PROJ")
 	fmt.Fprintln(w, "  flow sync jira                                          # legacy alias default")
 	fmt.Fprintln(w, "")
-	fmt.Fprintf(w, "Credentials: token from %s / %s_<ALIAS> env, or %s (0600, per-workspace). Never stored in flow.yaml.\n", core.JiraTokenEnvVar, core.JiraTokenEnvVar, ".flow/config/credentials")
-	fmt.Fprintln(w, "Use `flow sync configure` (or `flow -g sync configure` for global workspace) to set host/projects in flow.yaml and token/email in credentials file.")
+	fmt.Fprintf(w, "Credentials: token from %s / %s_<ALIAS> env, or %s (0600, per-workspace). Never stored in the workspace database.\n", core.JiraTokenEnvVar, core.JiraTokenEnvVar, ".flow/config/credentials")
+	fmt.Fprintln(w, "Use `flow sync configure` (or `flow -g sync configure` for global workspace) to set host/projects in the workspace database (flow.db) and token/email in credentials file.")
 	fmt.Fprintln(w, "Global vs local: `flow sync` uses the local workspace; `flow -g sync` uses the global workspace. `flow sync configure` with -g configures global credentials/host.")
 }
 
@@ -123,7 +123,7 @@ func runSync(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		return err
 	}
@@ -250,7 +250,7 @@ func runSyncConfigure(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	workspaceConfig, err := workspace.ReadOrDefaultConfig(root.ConfigPath)
+	workspaceConfig, err := workspace.WorkspaceConfig(root)
 	if err != nil {
 		return err
 	}
@@ -336,7 +336,7 @@ func runSyncConfigure(global bool, args []string, env commandEnv) error {
 		fmt.Fprintln(env.stdout, "Warning: no API token provided; sync will use unauthenticated requests (public projects only).")
 	}
 
-	// Persist host/projects to flow.yaml
+	// Persist host/projects to the workspace database.
 	switch service {
 	case "jira":
 		workspaceConfig.Integrations.SetJiraConfig(alias, config.JiraConfig{Host: host, Projects: projectKeys})
@@ -348,7 +348,7 @@ func runSyncConfigure(global bool, args []string, env commandEnv) error {
 		workspaceConfig.Integrations.Aha[alias] = config.AhaConfig{Host: host, Projects: projectKeys}
 	}
 
-	if err := config.Write(root.ConfigPath, workspaceConfig); err != nil {
+	if err := workspace.SaveWorkspaceConfig(root, workspaceConfig); err != nil {
 		return err
 	}
 

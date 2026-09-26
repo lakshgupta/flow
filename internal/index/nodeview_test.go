@@ -17,8 +17,8 @@ func TestReadNodeViewReturnsNoteDocument(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "arch", "detail.md"),
 		"---\nid: note-2\ntype: note\ngraph: arch\ntitle: Detail\n---\n\nDetail body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	view, err := ReadNodeView(indexPath, "note-1", "")
@@ -69,8 +69,8 @@ func TestReadNodeViewReturnsTaskDocument(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "work", "context.md"),
 		"---\nid: note-1\ntype: note\ngraph: work\ntitle: Context\n---\n\nContext body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	view, err := ReadNodeView(indexPath, "task-1", "")
@@ -104,8 +104,8 @@ func TestReadNodeViewReturnsCommandDocument(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "setup.md"),
 		"---\nid: cmd-0\ntype: command\ngraph: release\ntitle: Setup\nname: setup\nrun: ./setup.sh\n---\n\nSetup body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	view, err := ReadNodeView(indexPath, "cmd-1", "")
@@ -127,7 +127,10 @@ func TestReadNodeViewReturnsCommandDocument(t *testing.T) {
 	}
 }
 
-func TestReadNodeViewOutboundEdgesAlwaysEmpty(t *testing.T) {
+// Declared frontmatter links are projected into the derived edges table, so a
+// node view reports them as outbound edges instead of leaving the surface
+// empty. The links metadata stays populated alongside them.
+func TestReadNodeViewProjectsDeclaredLinksAsOutboundEdges(t *testing.T) {
 	t.Parallel()
 
 	rootDir := t.TempDir()
@@ -139,8 +142,8 @@ func TestReadNodeViewOutboundEdgesAlwaysEmpty(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "arch", "b.md"),
 		"---\nid: note-b\ntype: note\ngraph: arch\ntitle: Node B\n---\n\nB body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	view, err := ReadNodeView(indexPath, "note-a", "arch")
@@ -148,11 +151,24 @@ func TestReadNodeViewOutboundEdgesAlwaysEmpty(t *testing.T) {
 		t.Fatalf("ReadNodeView() error = %v", err)
 	}
 
-	if len(view.OutboundEdges) != 0 {
-		t.Errorf("len(view.OutboundEdges) = %d, want 0 (edges are stored as links)", len(view.OutboundEdges))
+	if len(view.OutboundEdges) != 1 {
+		t.Fatalf("len(view.OutboundEdges) = %d, want 1", len(view.OutboundEdges))
+	}
+	want := EdgeView{ID: "link:note-a:note-b", From: "note-a", To: "note-b", Label: "", Body: "relates to"}
+	if view.OutboundEdges[0] != want {
+		t.Errorf("view.OutboundEdges[0] = %#v, want %#v", view.OutboundEdges[0], want)
 	}
 	if len(view.Links) != 1 || view.Links[0] != "note-b" {
 		t.Errorf("view.Links = %v, want [note-b]", view.Links)
+	}
+
+	// The inbound side of the same edge is visible from the target.
+	targetView, err := ReadNodeView(indexPath, "note-b", "arch")
+	if err != nil {
+		t.Fatalf("ReadNodeView(note-b) error = %v", err)
+	}
+	if len(targetView.InboundEdges) != 1 || targetView.InboundEdges[0].From != "note-a" {
+		t.Errorf("targetView.InboundEdges = %#v, want one edge from note-a", targetView.InboundEdges)
 	}
 }
 
@@ -171,8 +187,8 @@ func TestReadNodeViewLegacyEdgeFileIsSkipped(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "arch", "edge-1.md"),
 		"---\nid: edge-1\ntype: edge\ngraph: arch\nfrom: note-a\nto: note-b\nlabel: uses\n---\n\nEdge body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	// The edge file must not appear as a node.
@@ -192,8 +208,8 @@ func TestReadNodeViewFiltersByGraph(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "alpha", "note.md"),
 		"---\nid: note-x\ntype: note\ngraph: alpha\ntitle: Alpha Note\n---\n\nAlpha body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	_, err := ReadNodeView(indexPath, "note-x", "beta")
@@ -217,8 +233,8 @@ func TestReadNodeViewNotFoundReturnsError(t *testing.T) {
 	flowPath := filepath.Join(rootDir, ".flow")
 	indexPath := filepath.Join(flowPath, "config", "flow.index")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	_, err := ReadNodeView(indexPath, "does-not-exist", "")
@@ -250,8 +266,8 @@ func TestReadAllNodeViewsReturnsAllDocumentsInGraph(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "other", "note.md"),
 		"---\nid: note-2\ntype: note\ngraph: other\ntitle: Other\n---\n\nOther body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	views, err := ReadAllNodeViews(indexPath, "proj")

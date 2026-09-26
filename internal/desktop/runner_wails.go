@@ -39,14 +39,14 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 		// launch-time root after a workspace switch.
 		OnRootChanged: func(root workspace.Root) {
 			app.backend.SetRoot(root)
-		},	// Stop quits the Wails window from within the HTTP API (e.g. when the
-	// user selects a different workspace and the app needs to restart).
-	Stop: func() error {
-		if app.ctx != nil {
-			wailsruntime.Quit(app.ctx)
-		}
-		return nil
-	},
+		}, // Stop quits the Wails window from within the HTTP API (e.g. when the
+		// user selects a different workspace and the app needs to restart).
+		Stop: func() error {
+			if app.ctx != nil {
+				wailsruntime.Quit(app.ctx)
+			}
+			return nil
+		},
 	})
 	if err != nil {
 		return err

@@ -2,13 +2,21 @@ package workspace
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lex/flow/internal/core"
 )
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
 
 func newSyncWorkspaceForTest(t *testing.T) Root {
 	t.Helper()
@@ -40,13 +48,15 @@ func TestSyncJiraCreatesUpdatesAndArchives(t *testing.T) {
 		t.Fatalf("created = %v, want 2 ids", result.Created)
 	}
 
-	mirroredPath := filepath.Join(root.FlowPath, "data", "content", "external", "jira", "PROJ", "PROJ-1.md")
-	data, err := os.ReadFile(mirroredPath)
-	if err != nil {
-		t.Fatalf("read mirrored note: %v", err)
+	mirrored := mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-1.md")
+	if mirrored.ID() != "external/jira/PROJ/proj-1" {
+		t.Fatalf("mirrored note id = %q, want external/jira/PROJ/proj-1", mirrored.ID())
 	}
-	content := string(data)
-	for _, wanted := range []string{"id: external/jira/PROJ/proj-1", "type: note", "synced", "**Status:** Open", "Last synced"} {
+	if !containsString(mirrored.Tags(), "synced") {
+		t.Fatalf("mirrored note tags = %v, want synced", mirrored.Tags())
+	}
+	content := mirrored.BodyContent()
+	for _, wanted := range []string{"**Status:** Open", "Last synced"} {
 		if !strings.Contains(content, wanted) {
 			t.Fatalf("mirrored note missing %q:\n%s", wanted, content)
 		}
@@ -67,16 +77,9 @@ func TestSyncJiraCreatesUpdatesAndArchives(t *testing.T) {
 		t.Fatalf("archived = %v, want proj-2", result.Archived)
 	}
 
-	archivedPath := filepath.Join(root.FlowPath, "data", "content", "external", "jira", "PROJ", "PROJ-2.md")
-	if _, statErr := os.Stat(archivedPath); os.IsNotExist(statErr) {
-		t.Fatal("archived node must not be deleted")
-	}
-	archiveData, readErr := os.ReadFile(archivedPath)
-	if readErr != nil {
-		t.Fatalf("reread archived note: %v", readErr)
-	}
-	if !strings.Contains(string(archiveData), "archived-source") {
-		t.Fatalf("archived note missing archived-source tag:\n%s", archiveData)
+	archived := mustLoadDocument(t, root, "data/content/external/jira/PROJ/PROJ-2.md")
+	if !containsString(archived.Tags(), "archived-source") {
+		t.Fatalf("archived note tags = %v, want archived-source", archived.Tags())
 	}
 
 	// Idempotent: a third identical sync changes nothing.

@@ -158,9 +158,6 @@
   --sidebar-ring: hsl(239 78% 73%);
 
   /* ProseKit / Shiki code block */
-  --prosemirror-highlight-bg: #1e1e1e;
-  --prosemirror-highlight: #d4d4d4;
-
   background: var(--background);
   color: var(--foreground);
 }
@@ -234,8 +231,6 @@
   --sidebar-ring: hsl(239 78% 73%);
 
   /* ProseKit / Shiki code block */
-  --prosemirror-highlight-bg: #18181b;
-  --prosemirror-highlight: #fafafa;
 }
 
 * {
@@ -4538,11 +4533,10 @@ pre {
   position: relative;
 }
 
-/* Tailwind preflight strips list styling from every ul/ol, and the editor's
-   prosekit list markers (.prosemirror-flat-list) are not present in the
-   readonly markdown, so restore native list rendering here. Without this,
-   list items in unselected thread panels render as plain paragraphs with no
-   bullets and no indent. */
+/* Tailwind preflight strips list styling from every ul/ol, and the readonly
+   markdown renderer emits no custom list wrappers, so restore native list
+   rendering here. Without this, list items in unselected thread panels render
+   as plain paragraphs with no bullets and no indent. */
 .thread-panel-rendered-markdown :is(ul, ol) {
   margin: 0.25rem 0 0.75rem;
   padding-left: 1.5rem;
@@ -4560,9 +4554,9 @@ pre {
   margin: 0;
 }
 
-/* markdownToHTML wraps each item body in <p>; the prosekit .ProseMirror p
-   typography adds margins/padding that make items read like separate
-   paragraphs. Flatten them so items sit tightly under their marker. */
+/* markdownToHTML wraps each item body in <p>; default paragraph typography
+   adds margins/padding that make items read like separate paragraphs. Flatten
+   them so items sit tightly under their marker. */
 .thread-panel-rendered-markdown li > p {
   margin: 0;
   padding: 0;
@@ -4573,62 +4567,9 @@ pre {
   margin-bottom: 0;
 }
 
-/* ===== List collapse (bullet / ordered / task) =====
-   The list-collapse extension renders a chevron widget on collapsible
-   non-toggle list items; clicking it flips the node's collapsed attribute.
-   prosekit's child-hiding rule is keyed to toggle lists only, so the
-   broadened rule below hides children for every kind. */
-
-.prosemirror-flat-list[data-list-collapsable][data-list-collapsed] > .list-content > :nth-child(n+2) {
-  display: none;
-}
-
-/* Collapsible items get a double-wide gutter: the marker keeps prosekit's
-   first slot and the inline chevron (pulled back one slot below) occupies
-   the second, so marker and chevron sit side by side instead of stacking.
-   Toggle lists are excluded — their marker IS the disclosure control and
-   they never render a chevron. */
-.prosemirror-flat-list[data-list-collapsable]:not([data-list-kind="toggle"]) > .list-content {
-  margin-inline-start: 3em;
-}
-
-.flow-list-collapse-toggle {
-  /* Sits inside the item's text block. The editor gutter is 1.5em wide and
-     collapsible items indent their content to 3em, so pulling the chevron
-     back 1.5em places it in its own gutter slot right after the marker. */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1em;
-  height: 1em;
-  margin-inline-start: -1.5em;
-  margin-right: 0.15em;
-  vertical-align: -0.1em;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  user-select: none;
-}
-
-.flow-list-collapse-toggle::before {
-  content: "";
-  width: 0.7em;
-  height: 0.7em;
-  background-color: currentColor;
-  mask-position: center;
-  mask-size: contain;
-  mask-repeat: no-repeat;
-  /* Open chevron (down) when expanded. */
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpolygon points='6,9 12,15 18,9' fill='currentColor'/%3E%3C/svg%3E");
-}
-
-.flow-list-collapse-toggle[aria-expanded="false"]::before {
-  /* Closed chevron (right) when collapsed. */
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpolygon points='9,6 15,12 9,18' fill='currentColor'/%3E%3C/svg%3E");
-}
-
-.flow-list-collapse-toggle:hover {
-  color: var(--foreground);
-}
+/* ===== Nested-list toggles (read-only renderers) =====
+   RenderedMarkdown adds a small text-chevron button on items with nested
+   lists; the editor-side collapse controls were removed with ProseKit. */
 
 .flow-nested-list-toggle {
   margin-right: 0.35rem;
@@ -5387,6 +5328,402 @@ pre {
 
 .flow-editor-content {
   padding-inline: clamp(0.65rem, 1.8vw, 1.15rem);
+}
+
+/*
+ * Editor.js injects `.codex-editor__redactor { max-width: 650px; margin: 0 auto }`
+ * which caps writing width well below the pane. Override it so notes use the
+ * full editor width — the holder's own padding-inline provides the margin.
+ */
+.flow-editor-content .codex-editor__redactor {
+  max-width: none;
+  margin: 0;
+  padding-inline: 0;
+}
+
+/* Local block tools ------------------------------------------------------- */
+
+.flow-code-block textarea,
+.flow-raw-markdown-block textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 0.55rem 0.7rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 0.45rem;
+  outline: none;
+}
+
+.flow-raw-markdown-block textarea {
+  border-style: dashed;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+}
+
+.flow-mermaid-block-preview,
+.flow-math-block-preview {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem;
+  border-radius: 0.45rem;
+  overflow-x: auto;
+}
+
+.flow-mermaid-block-preview--error,
+.flow-math-block-preview--error {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.flow-excalidraw-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.flow-excalidraw-block-open {
+  align-self: flex-start;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+.flow-excalidraw-block-summary {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.flow-excalidraw-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, black 55%, transparent);
+}
+
+.flow-excalidraw-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(1100px, calc(100vw - 4rem));
+  height: min(720px, calc(100vh - 4rem));
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--popover);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
+}
+
+.flow-excalidraw-canvas-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.flow-excalidraw-close {
+  align-self: flex-end;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+.flow-nested-checklist .flow-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding-block: 0.12rem;
+}
+
+.flow-nested-checklist .flow-checklist-item-text {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+
+.flow-nested-checklist .flow-checklist-item--checked .flow-checklist-item-text {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.flow-reference-picker {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.45rem;
+  background: var(--popover);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+.flow-reference-picker-option {
+  text-align: left;
+  padding: 0.28rem 0.5rem;
+  font-size: 0.78rem;
+  border: none;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.flow-reference-picker-option:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.flow-reference-picker-manual {
+  padding: 0.28rem 0.5rem;
+  font-size: 0.78rem;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0.3rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Attachment cards, PDF readers, command blocks --------------------------- */
+
+/*
+ * `@editorjs/attaches` injects its own light-theme card with hardcoded
+ * `--color-*` variables. Remap them onto Flow's tokens so the card matches the
+ * rest of the editor in both themes.
+ */
+.flow-editor-content .cdx-attaches {
+  --color-line: color-mix(in srgb, var(--border) 80%, transparent);
+  --color-bg: transparent;
+  --color-bg-secondary: color-mix(in srgb, var(--muted) 60%, transparent);
+  --color-bg-secondary--hover: color-mix(in srgb, var(--accent) 45%, transparent);
+  --color-text-secondary: var(--muted-foreground);
+  --color-text-primary: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.45rem;
+}
+
+.flow-editor-content .cdx-attaches__title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.flow-editor-content .cdx-attaches__size {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.flow-editor-content .cdx-attaches__download-button {
+  color: var(--muted-foreground);
+}
+
+.flow-pdf-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+
+.flow-pdf-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.flow-pdf-block-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.flow-pdf-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.flow-pdf-block-toggle,
+.flow-pdf-block-open {
+  padding: 0.24rem 0.58rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+.flow-pdf-block-toggle:hover,
+.flow-pdf-block-open:hover {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.flow-pdf-block-download,
+.flow-pdf-block-picker {
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+}
+
+/* The lazy reader renders nothing until the block is expanded. */
+.flow-pdf-block-reader:empty {
+  display: none;
+}
+
+.flow-pdf-block-embed {
+  width: 100%;
+  height: 32rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.4rem;
+  background: var(--background);
+}
+
+.flow-command-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+}
+
+.flow-command-block-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.flow-command-block-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.flow-command-block-target {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.flow-command-block-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.flow-command-block-task {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.flow-command-block-task-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  color: var(--foreground);
+}
+
+.flow-command-block-task-desc,
+.flow-command-block-status,
+.flow-command-block-empty,
+.flow-command-block-missing,
+.flow-command-block-no-results {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.flow-command-block-run,
+.flow-command-block-cancel,
+.flow-command-block-remove {
+  margin-left: auto;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+.flow-command-block-run:hover:not(:disabled),
+.flow-command-block-cancel:hover,
+.flow-command-block-remove:hover {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.flow-command-block-run:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.flow-command-block-run--selected {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.flow-command-block-search,
+.flow-command-block-target-picker {
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.78rem;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 0.35rem;
+  background: var(--background);
+}
+
+.flow-command-block-results {
+  margin-top: 0.3rem;
+}
+
+.flow-command-block-output {
+  max-height: 18rem;
+  margin: 0;
+  overflow: auto;
+  padding: 0.5rem 0.6rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+/* Search highlight (DOM pass) */
+
+.flow-search-match {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  border-radius: 0.14rem;
+}
+
+.flow-search-match-current {
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.flow-editor-placeholder {
+  left: clamp(0.65rem, 1.8vw, 1.15rem);
+  top: 1rem;
 }
 
 .flow-editor-asset-toolbar {

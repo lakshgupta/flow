@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"encoding/json"
+
 	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/markdown"
 )
@@ -21,6 +23,7 @@ func CreateDocumentFromCoreRequest(root Root, request core.CreateDocumentRequest
 		CreatedAt:   request.CreatedAt,
 		UpdatedAt:   request.UpdatedAt,
 		Body:        request.Body,
+		Blocks:      string(request.Blocks),
 		Status:      request.Status,
 		Links:       request.Links,
 		Name:        request.Name,
@@ -42,6 +45,17 @@ func UpdateDocumentByPathFromCorePatch(root Root, pathValue string, patch core.U
 	return UpdateDocumentByPath(root, pathValue, documentPatchFromCorePatch(patch))
 }
 
+// rawMessageStringPtr converts an optional Editor.js block JSON payload into
+// the workspace patch's string-pointer shape (nil means "leave the body
+// unchanged").
+func rawMessageStringPtr(raw json.RawMessage) *string {
+	if len(raw) == 0 {
+		return nil
+	}
+	value := string(raw)
+	return &value
+}
+
 func documentPatchFromCorePatch(patch core.UpdateDocumentPatch) DocumentPatch {
 	return DocumentPatch{
 		ID:          patch.ID,
@@ -53,6 +67,7 @@ func documentPatchFromCorePatch(patch core.UpdateDocumentPatch) DocumentPatch {
 		CreatedAt:   patch.CreatedAt,
 		UpdatedAt:   patch.UpdatedAt,
 		Body:        patch.Body,
+		Blocks:      rawMessageStringPtr(patch.Blocks),
 		Status:      patch.Status,
 		Session:     patch.Session,
 		SessionAt:   patch.SessionAt,

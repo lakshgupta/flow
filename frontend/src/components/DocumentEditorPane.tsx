@@ -8,6 +8,7 @@ import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEdit
 
 import { commandBodyFromEditorDraft, commandTaskfileInSection, formatDocumentType, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
 export type DocumentLinkDetail = {
@@ -22,6 +23,8 @@ export type DocumentEditorPaneActions = {
 	exportPdf: () => void;
 	closeDocument: () => void;
 	updateFormField: (field: keyof DocumentFormState, value: string) => void;
+	/** Canonical block-JSON write for the active document. */
+	updateBlocks: (blocks: FlowBlock[]) => void;
 	openInlineReference: (documentId: string, graphPath: string) => void;
 	openDate: (date: string) => void;
 	openThreadAsset: (assetHref: string, assetName: string, kind: "pdf" | "text") => void;
@@ -233,12 +236,14 @@ function DocumentEditorPaneComponent({
 									ariaLabel="Context document editor"
 									documentPath={selectedDocument.path}
 									inlineReferences={selectedDocument.inlineReferences}
-									onChange={(value) => {
+									blocks={formState.blocks}
+									onChange={(value, blocks) => {
 									if (value !== formState.body) {
 										actions.updateFormField("body", value);
 									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
 										actions.updateFormField("body", value);
 									}
+									actions.updateBlocks(blocks);
 									}}
 									onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(documentId, graphPath)}
 									onDateOpen={actions.openDate}

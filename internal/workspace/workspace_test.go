@@ -49,6 +49,26 @@ func TestResolveLocalBuildsCanonicalPaths(t *testing.T) {
 	}
 }
 
+func TestResolveLocalExposesCanonicalDatabasePath(t *testing.T) {
+	t.Parallel()
+
+	// The canonical database must live at .flow/config/flow.db; the workspace
+	// root exposes that path so every adapter resolves it the same way.
+	rootDir := t.TempDir()
+	resolved, err := ResolveLocal(rootDir)
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+
+	want := filepath.Join(rootDir, DirName, ConfigDirName, DatabaseFileName)
+	if resolved.DatabasePath != want {
+		t.Fatalf("resolved.DatabasePath = %q, want %q", resolved.DatabasePath, want)
+	}
+	if filepath.Base(resolved.DatabasePath) != "flow.db" {
+		t.Fatalf("database file name = %q, want %q", filepath.Base(resolved.DatabasePath), "flow.db")
+	}
+}
+
 func TestDefaultGlobalLocatorPathUsesFlowConfigDir(t *testing.T) {
 	t.Parallel()
 

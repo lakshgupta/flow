@@ -13,6 +13,12 @@ var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 type WorkspaceDocument struct {
 	Path     string
 	Document Document
+	// BlocksJSON is the document body as it is stored (Editor.js block JSON).
+	// It is populated only by store-backed readers and kept verbatim so the
+	// editor receives exactly what the store holds instead of a markdown
+	// round-trip. Empty for readers that did not source the document from the
+	// store.
+	BlocksJSON string
 }
 
 // ValidateCommandDocument applies command-specific validation rules that do not require workspace context.

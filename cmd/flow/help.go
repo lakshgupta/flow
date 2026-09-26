@@ -28,6 +28,8 @@ func writeRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  sync           Sync external trackers (jira, aha) — see `flow sync --help`")
 	fmt.Fprintln(w, "  roadmap        Roadmap summary and next-ready task")
 	fmt.Fprintln(w, "  workspace      Workspace management commands")
+	fmt.Fprintln(w, "  import         Import a markdown tree into the canonical database")
+	fmt.Fprintln(w, "  export         Export the canonical database to a markdown tree")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Global option:")
 	fmt.Fprintln(w, "  -g             Use globally configured workspace")
@@ -41,10 +43,23 @@ func writeInitHelp(w io.Writer) {
 }
 
 func writeConfigureHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow configure --gui-port <port> [--command-timeout <duration>] [--jira-host <url>] [--jira-project <key>]...")
-	fmt.Fprintln(w, "       flow -g configure --workspace <absolute-path> [--gui-port <port>] [--command-timeout <duration>] [--jira-host <url>] [--jira-project <key>]...")
+	fmt.Fprintln(w, "Usage: flow configure --gui-port <port> [options]")
+	fmt.Fprintln(w, "       flow -g configure --workspace <absolute-path> [options]")
+	fmt.Fprintln(w, "       flow configure                # print the current configuration")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "--command-timeout bounds command-node task execution (Go duration, for example 10m or 1h; default 10m).")
+	fmt.Fprintln(w, "Settings are stored in the workspace database (flow.db).")
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --gui-port <port>               GUI server port")
+	fmt.Fprintln(w, "  --appearance <system|light|dark> GUI appearance")
+	fmt.Fprintln(w, "  --panel-left-ratio <0..1>       Left panel width ratio")
+	fmt.Fprintln(w, "  --panel-right-ratio <0..1>      Right panel width ratio")
+	fmt.Fprintln(w, "  --command-timeout <duration>    Bounds command-node task execution (Go duration, for example 10m or 1h; default 10m)")
+	fmt.Fprintln(w, "  --graph-color <graph>=<color>   Graph directory color (repeatable; an empty color clears it)")
+	fmt.Fprintln(w, "  --graph-canvas <graph>=<on|off> Show a graph as a canvas (repeatable; off clears it)")
+	fmt.Fprintln(w, "  --jira-host <url>               Jira base URL (for example https://example.atlassian.net)")
+	fmt.Fprintln(w, "  --jira-project <key>            Jira project key to mirror (repeatable)")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Graph colors must be one of: rose, peach, amber, lemon, mint, sage, sky, lilac, blush.")
 	fmt.Fprintln(w, "Jira credentials are read from the FLOW_JIRA_API_TOKEN environment variable at sync time; they are never stored in config.")
 }
 
@@ -204,6 +219,21 @@ func writeNodeConnectHelp(w io.Writer) {
 
 func writeNodeDisconnectHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow node disconnect --from <node-id> --to <node-id> --graph <graph>")
+}
+
+func writeImportHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow [-g] import [--in <dir>] [--store <path>] [--no-backup] [--prune] [--dry-run] [--prefer store|markdown]")
+	fmt.Fprintln(w, "Import every markdown document under --in (default: the workspace .flow/data) into the canonical database.")
+	fmt.Fprintln(w, "A timestamped copy of the source tree is written to .flow/config/backups first unless --no-backup is given.")
+	fmt.Fprintln(w, "--prune verifies every file is stored (backup -> import missing -> read back), then deletes the source .md files and empty directories.")
+	fmt.Fprintln(w, "  --dry-run classifies and reports without writing anything; --prefer picks who wins a conflicting row (store is the default).")
+	fmt.Fprintln(w, "  --prune refuses --no-backup, never deletes non-markdown files, and exits non-zero when a file had to be kept.")
+	fmt.Fprintln(w, "The derived index is refreshed after every import, so imported documents are searchable immediately.")
+}
+
+func writeExportHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow [-g] export --out <dir> [--store <path>]")
+	fmt.Fprintln(w, "Write every stored document to a markdown tree, atomically replacing --out.")
 }
 
 func writeSearchHelp(w io.Writer) {

@@ -161,8 +161,6 @@ export type RightRailViolationsPanelProps = {
   onFixAll: () => void;
   /** Highlights the matching edge on the canvas. */
   onSelectViolation: (violation: EdgeTypeViolation) => void;
-  /** @deprecated Panel is closed by toggling the Edge violations icon again; kept for compatibility. */
-  onClose?: () => void;
 };
 
 function RightRailViolationsPanelComponent({

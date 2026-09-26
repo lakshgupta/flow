@@ -1,0 +1,68 @@
+[
+  {
+    "type": "header",
+    "data": {
+      "level": 1,
+      "text": "Add Editor.js deps and core markdown codec"
+    }
+  },
+  {
+    "type": "paragraph",
+    "data": {
+      "text": "Add \u003ccode\u003e@editorjs/editorjs\u003c/code\u003e + official tools (\u003ccode\u003eheader\u003c/code\u003e, \u003ccode\u003enested-list\u003c/code\u003e, \u003ccode\u003echecklist\u003c/code\u003e, \u003ccode\u003equote\u003c/code\u003e, \u003ccode\u003ecode\u003c/code\u003e, \u003ccode\u003etable\u003c/code\u003e, \u003ccode\u003eimage\u003c/code\u003e, \u003ccode\u003edelimiter\u003c/code\u003e) and \u003ccode\u003eunified\u003c/code\u003e/\u003ccode\u003eremark-parse\u003c/code\u003e (+ gfm) to the frontend. Create \u003ccode\u003efrontend/src/blockEditor/markdownCodec.ts\u003c/code\u003e exporting pure functions \u003ccode\u003emarkdownToBlocks(md: string): BlockData[]\u003c/code\u003e and \u003ccode\u003eblocksToMarkdown(blocks: BlockData[]): string\u003c/code\u003e, mapping through the remark AST: paragraphs, headings H1–H3 (H4+ → raw fallback), bullet/ordered nested lists, quotes, fenced code, tables, images, inline formatting (bold/italic/strike/code/link). Unknown constructs become a \u003ccode\u003erawMarkdown\u003c/code\u003e block whose saved output is the verbatim source slice."
+    }
+  },
+  {
+    "type": "paragraph",
+    "data": {
+      "text": "\u003cb\u003eAcceptance Criteria\u003c/b\u003e"
+    }
+  },
+  {
+    "type": "nested-list",
+    "data": {
+      "items": [
+        {
+          "content": "\u003ccode\u003enpx tsc --noEmit\u003c/code\u003e passes with the new module and deps installed.",
+          "items": [],
+          "ordered": false
+        },
+        {
+          "content": "Round-trip unit tests pass: for each supported construct, \u003ccode\u003eblocksToMarkdown(markdownToBlocks(md))\u003c/code\u003e re-parses to an equivalent AST (normalized); nested lists (3 levels), ordered lists, mixed nested lists included.",
+          "items": [],
+          "ordered": false
+        },
+        {
+          "content": "Raw fallback: a doc containing H4 and an unsupported construct round-trips byte-identical for those slices.",
+          "items": [],
+          "ordered": false
+        },
+        {
+          "content": "Empty string → single empty paragraph block; empty blocks → \u003ccode\u003e\"\"\u003c/code\u003e.",
+          "items": [],
+          "ordered": false
+        }
+      ],
+      "style": "unordered"
+    }
+  },
+  {
+    "type": "paragraph",
+    "data": {
+      "text": "\u003cb\u003eEvidence Strategy\u003c/b\u003e"
+    }
+  },
+  {
+    "type": "nested-list",
+    "data": {
+      "items": [
+        {
+          "content": "\u003ccode\u003ecd frontend \u0026amp;\u0026amp; npx vitest run src/blockEditor/markdownCodec.test.ts\u003c/code\u003e green; \u003ccode\u003enpx tsc --noEmit\u003c/code\u003e clean; outputs recorded in the task body at close.",
+          "items": [],
+          "ordered": false
+        }
+      ],
+      "style": "unordered"
+    }
+  }
+]

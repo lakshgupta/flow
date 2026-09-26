@@ -1,6 +1,12 @@
-import type { Uploader } from 'prosekit/extensions/file'
-
 import type { CreateDocumentPayload, DocumentResponse, HomeResponse, NodeLink } from '../types'
+
+/** Minimal uploader contract for editor image tools:
+ *  receives the selected file plus a progress callback reporting byte counts,
+ *  resolves to the uploaded asset URL. */
+export type FlowUploader = (args: {
+  file: File
+  onProgress: (progress: { loaded: number; total: number }) => void
+}) => Promise<string>
 
 const CHUNK_SIZE = 0x8000 // 32 KB — stays under the call stack limit
 
@@ -395,7 +401,7 @@ function uploadViaXHR(
  */
 export function createFlowImageUploader(
   getDocumentPath: () => string | undefined,
-): Uploader<string> {
+): FlowUploader {
   return ({ file, onProgress }): Promise<string> => {
     const documentPath = getDocumentPath()
     const wailsUpload = getWailsUpload()

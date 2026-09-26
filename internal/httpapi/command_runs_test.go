@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lex/flow/internal/execution"
 	"github.com/lex/flow/internal/markdown"
 	"github.com/lex/flow/internal/workspace"
 )
@@ -28,10 +28,17 @@ func newTaskfileEndpointTestHandler(t *testing.T, documentID string, body string
 		Body: body,
 	})
 
-	handler, err := NewMux(Options{Root: root})
+	registry := execution.NewRunRegistry()
+	handler, err := NewMux(Options{Root: root, RunRegistry: registry})
 	if err != nil {
 		t.Fatalf("NewMux() error = %v", err)
 	}
+	// Join any in-flight run goroutine (and its OnComplete output persistence,
+	// which rebuilds the derived index) before the test's temp workspace is
+	// removed. t.Cleanup runs before t.TempDir's cleanup (LIFO), so the
+	// background writer can no longer create files under .flow/config while the
+	// directory is being removed.
+	t.Cleanup(registry.WaitForIdle)
 	return handler, root
 }
 
@@ -140,15 +147,21 @@ func TestCommandRunStartsAndPersistsOutput(t *testing.T) {
 func waitForPersistedOutput(t *testing.T, root workspace.Root, expected string) string {
 	t.Helper()
 
-	path := filepath.Join(root.FlowPath, "data", "content", "commands", "tf.md")
+	relativePath := "data/content/commands/tf.md"
 	deadline := time.Now().Add(15 * time.Second)
 	var body string
 	for time.Now().Before(deadline) {
-		bodyBytes, err := os.ReadFile(path)
+		documents, err := workspace.LoadDocuments(root.FlowPath)
 		if err != nil {
-			t.Fatalf("ReadFile() error = %v", err)
+			t.Fatalf("LoadDocuments() error = %v", err)
 		}
-		body = string(bodyBytes)
+		body = ""
+		for _, item := range documents {
+			if item.Path == relativePath {
+				body = item.Document.BodyContent()
+				break
+			}
+		}
 		if index := strings.Index(body, "## Output"); index >= 0 && strings.Contains(body[index:], expected) {
 			return body
 		}

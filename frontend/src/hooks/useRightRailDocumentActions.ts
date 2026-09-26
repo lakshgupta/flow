@@ -5,6 +5,7 @@ import {
 } from "react";
 
 import type { DocumentEditorPaneProps } from "../components/DocumentEditorPane";
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { DocumentFormState, DocumentResponse } from "../types";
 import { useLatestRef } from "./useLatestRef";
 
@@ -13,6 +14,7 @@ type UseRightRailDocumentActionsArgs = {
   openDeleteDialogForSelectedDocument: () => void;
   handleCloseContextPanel: () => Promise<void> | void;
   updateFormField: (field: keyof DocumentFormState, value: string) => void;
+  updateBlocks: (blocks: FlowBlock[]) => void;
   handleInlineReferenceOpen: (
     sourceDocumentId: string,
     documentId: string,
@@ -41,6 +43,7 @@ export function useRightRailDocumentActions({
   openDeleteDialogForSelectedDocument,
   handleCloseContextPanel,
   updateFormField,
+  updateBlocks,
   handleInlineReferenceOpen,
   handleDateOpen,
   openAssetInThreadFromSource,
@@ -56,6 +59,7 @@ export function useRightRailDocumentActions({
     openDeleteDialogForSelectedDocument,
     handleCloseContextPanel,
     updateFormField,
+    updateBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
@@ -84,6 +88,10 @@ export function useRightRailDocumentActions({
 
   const handleRightRailDocumentFormFieldChange = useCallback((field: keyof DocumentFormState, value: string) => {
     actionRefs.current.updateFormField(field, value);
+  }, []);
+
+  const handleRightRailDocumentBlocksChange = useCallback((blocks: FlowBlock[]) => {
+    actionRefs.current.updateBlocks(blocks);
   }, []);
 
   const handleRightRailDocumentInlineReferenceOpen = useCallback((_documentId: string, _graphPath: string) => {
@@ -121,6 +129,7 @@ export function useRightRailDocumentActions({
     openDeleteDialog: handleRightRailDocumentOpenDeleteDialog,
     closeDocument: handleRightRailDocumentClose,
     updateFormField: handleRightRailDocumentFormFieldChange,
+    updateBlocks: handleRightRailDocumentBlocksChange,
     openInlineReference: handleRightRailDocumentInlineReferenceOpen,
     openDate: handleRightRailDocumentDateOpen,
     openThreadAsset: handleRightRailDocumentAssetOpen,
@@ -131,6 +140,7 @@ export function useRightRailDocumentActions({
     flushPendingSaves: handleRightRailDocumentFlushPendingSaves,
   }), [
     handleRightRailDocumentAssetOpen,
+    handleRightRailDocumentBlocksChange,
     handleRightRailDocumentClearEditorScrollTarget,
     handleRightRailDocumentExportPdf,
     handleRightRailDocumentClose,

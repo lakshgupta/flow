@@ -132,8 +132,9 @@ The CI workflows (release, installer-validation) do not run Go or frontend tests
 
 ## Architecture Notes
 
-- **Markdown is the source of truth.** The SQLite index at `.flow/config/flow.index` is derived and rebuildable. Never treat index state as canonical.
-- **Mutations write Markdown first, then refresh the index.** Never reverse this order.
+- **The database is the source of truth.** Content lives in `.flow/config/flow.db` as Editor.js block JSON (`documents.body_json`). The SQLite index at `.flow/config/flow.index` is a derived cache rebuilt from `flow.db`; never treat index state as canonical and never rebuild it from Markdown files.
+- **Mutations write the DB first (one transaction, append a revision), then refresh the derived index.** Never reverse this order.
+- **Markdown is export-only.** `.flow/data/*.md` is written by `flow export` (and pre-upgrade rollback snapshots under `.flow/config/backups/`) and read only by `flow import`/`flow export`. The normal read/write path must not touch `.flow/data`.
 - `internal/core/` is the shared orchestration layer (transport-agnostic). `cmd/flow/`, `internal/httpapi/`, and `internal/desktop/` are transport adapters only. Keep business logic in `internal/core/`.
 - The React frontend at `frontend/` uses Vite, React 19, Tailwind CSS 4, and shadcn/ui. Component aliases use `@/` for `frontend/src/`.
 - `skillcontent.go` at repo root embeds the whole `packaging/skills/` tree into the binary via `//go:embed`. The `flow skill list`, `flow skill content`, and `flow skill init` commands read from it.

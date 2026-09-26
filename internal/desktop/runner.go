@@ -73,7 +73,7 @@ func Run(options Options) error {
 		if handlerErr != nil {
 			return fmt.Errorf("prepare desktop fallback handler: %w", handlerErr)
 		}
-		workspaceConfig, cfgErr := workspace.ReadOrDefaultConfig(runtimeContext.Root.ConfigPath)
+		workspaceConfig, cfgErr := workspace.WorkspaceConfig(runtimeContext.Root)
 		if cfgErr != nil {
 			return fmt.Errorf("read workspace config: %w", cfgErr)
 		}
@@ -108,8 +108,8 @@ func guiLogsPath(root workspace.Root) string {
 // RequestShutdown invokes it so callers can stop the app cleanly (running
 // deferred cleanup) instead of killing the process.
 var (
-	desktopShutdownMu     sync.Mutex
-	desktopShutdownFunc   func()
+	desktopShutdownMu   sync.Mutex
+	desktopShutdownFunc func()
 )
 
 // RegisterDesktopShutdown installs the active runtime's shutdown hook.

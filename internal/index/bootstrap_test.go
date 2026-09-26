@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lex/flow/internal/markdown"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -14,8 +16,8 @@ func TestRebuildCreatesSchemaDatabase(t *testing.T) {
 
 	indexPath := filepath.Join(t.TempDir(), ".flow", "config", "flow.index")
 
-	if err := Rebuild(indexPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -33,36 +35,16 @@ func TestRebuildCreatesSchemaDatabase(t *testing.T) {
 		t.Fatalf("documents table count = %d, want 1", count)
 	}
 
-	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'graph_layout_positions'`).Scan(&count); err != nil {
-		t.Fatalf("QueryRow(graph_layout_positions) error = %v", err)
-	}
+	// Configuration and layout are store state, not derived state: the index
+	// projection must not carry user-state tables of its own.
+	for _, table := range []string{"graph_layout_positions", "graph_layout_viewports", "workspace_gui_settings", "workspace_graph_directory_colors"} {
+		if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count); err != nil {
+			t.Fatalf("QueryRow(%s) error = %v", table, err)
+		}
 
-	if count != 1 {
-		t.Fatalf("graph_layout_positions table count = %d, want 1", count)
-	}
-
-	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'graph_layout_viewports'`).Scan(&count); err != nil {
-		t.Fatalf("QueryRow(graph_layout_viewports) error = %v", err)
-	}
-
-	if count != 1 {
-		t.Fatalf("graph_layout_viewports table count = %d, want 1", count)
-	}
-
-	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspace_gui_settings'`).Scan(&count); err != nil {
-		t.Fatalf("QueryRow(workspace_gui_settings) error = %v", err)
-	}
-
-	if count != 1 {
-		t.Fatalf("workspace_gui_settings table count = %d, want 1", count)
-	}
-
-	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspace_graph_directory_colors'`).Scan(&count); err != nil {
-		t.Fatalf("QueryRow(workspace_graph_directory_colors) error = %v", err)
-	}
-
-	if count != 1 {
-		t.Fatalf("workspace_graph_directory_colors table count = %d, want 1", count)
+		if count != 0 {
+			t.Fatalf("%s table count = %d, want 0 (user state lives in the store)", table, count)
+		}
 	}
 }
 
@@ -80,8 +62,8 @@ func TestRebuildIndexesMarkdownDocuments(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "prepare.md"), "---\nid: cmd-0\ntype: command\ngraph: old\ntitle: Prepare\nname: prepare\nrun: ./prepare.sh\n---\n\nPrepare body\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "build.md"), "---\nid: cmd-1\ntype: command\ngraph: release\ntitle: Build\nname: build\nlinks:\n  - note-1\nenv:\n  GOOS: linux\n  GOARCH: amd64\nrun: go build ./cmd/flow\n---\n\nCommand body\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -160,8 +142,8 @@ func TestRebuildIndexesHomeFrontmatterDescription(t *testing.T) {
 
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "home.md"), "---\nid: \ntype: home\ntitle: \ndescription: Workspace overview\n---\n\n# Home\n\nOverview body.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -204,8 +186,8 @@ func TestRebuildBuildsGraphProjectionWithDirectAndTotalCounts(t *testing.T) {
 		t.Fatalf("MkdirAll(empty nested) error = %v", err)
 	}
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	nodes, err := ReadGraphNodes(indexPath)
@@ -247,9 +229,9 @@ func TestRebuildAllowsCrossTypeTaskReference(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "build.md"), "---\nid: cmd-1\ntype: command\ngraph: release\ntitle: Build\nname: build\nrun: go build ./cmd/flow\n---\n\nBuild\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "parser.md"), "---\nid: task-1\ntype: task\ngraph: execution\ntitle: Build parser\nstatus: Ready\nlinks:\n  - cmd-1\n---\n\nTask body\n")
 
-	err := Rebuild(indexPath, flowPath)
+	err := rebuildFromMarkdownFixture(indexPath, flowPath)
 	if err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 }
 
@@ -263,9 +245,9 @@ func TestRebuildRejectsDuplicateCommandShortName(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "release", "build.md"), "---\nid: cmd-1\ntype: command\ngraph: release\ntitle: Build\nname: build\nrun: go build ./cmd/flow\n---\n\nBuild\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "build.md"), "---\nid: cmd-2\ntype: command\ngraph: demo\ntitle: Build again\nname: build\nrun: go test ./...\n---\n\nBuild\n")
 
-	err := Rebuild(indexPath, flowPath)
+	err := rebuildFromMarkdownFixture(indexPath, flowPath)
 	if err == nil {
-		t.Fatal("Rebuild() error = nil, want duplicate command short name validation error")
+		t.Fatal("rebuildFromMarkdownFixture() error = nil, want duplicate command short name validation error")
 	}
 }
 
@@ -280,8 +262,8 @@ func TestRebuildStoresBidirectionalNoteLinksOnce(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "beta.md"), "---\nid: note-2\ntype: note\ngraph: notes\ntitle: Beta\nlinks:\n  - note-1\n---\n\nBeta\n")
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "task.md"), "---\nid: task-1\ntype: task\ngraph: execution\ntitle: Task\nstatus: Ready\n---\n\nTask\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -314,7 +296,11 @@ func TestRebuildStoresBidirectionalNoteLinksOnce(t *testing.T) {
 	}
 }
 
-func TestGraphLayoutPositionsRoundTrip(t *testing.T) {
+// TestRebuildDropsIndexUserState pins the invariant that the derived index
+// holds no user state: a rebuild replaces the file from the store projection and
+// leaves no configuration, color, or layout tables behind (they live in
+// flow.db).
+func TestRebuildDropsIndexUserState(t *testing.T) {
 	t.Parallel()
 
 	rootDir := t.TempDir()
@@ -323,198 +309,57 @@ func TestGraphLayoutPositionsRoundTrip(t *testing.T) {
 
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "alpha.md"), "---\nid: note-1\ntype: note\ngraph: demo\ntitle: Alpha\n---\n\nAlpha\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
-	if err := WriteGraphLayoutPositions(indexPath, []GraphLayoutPosition{{
-		GraphPath:  "demo",
-		DocumentID: "note-1",
-		X:          120.5,
-		Y:          340.25,
-		Width:      ptrFloat64(420),
-		Height:     ptrFloat64(260),
-		ZIndex:     ptrInt(7),
-	}}); err != nil {
-		t.Fatalf("WriteGraphLayoutPositions() error = %v", err)
-	}
-
-	positions, err := ReadGraphLayoutPositions(indexPath, "demo")
+	// Simulate an older index that still carried the user-state tables, then
+	// rebuild and confirm the projection drops them rather than preserving them.
+	database, err := sql.Open("sqlite", indexPath)
 	if err != nil {
-		t.Fatalf("ReadGraphLayoutPositions() error = %v", err)
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	if _, err := database.Exec(`CREATE TABLE workspace_gui_settings (
+		singleton_key INTEGER NOT NULL PRIMARY KEY,
+		appearance TEXT NOT NULL,
+		panel_left_ratio REAL NOT NULL,
+		panel_right_ratio REAL NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+	INSERT INTO workspace_gui_settings VALUES (1, 'dark', 0.3, 0.2, '2026-01-01T00:00:00Z');`); err != nil {
+		_ = database.Close()
+		t.Fatalf("seed legacy GUI table error = %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
 	}
 
-	if len(positions) != 1 {
-		t.Fatalf("len(positions) = %d, want 1", len(positions))
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() after seeding error = %v", err)
 	}
 
-	if positions[0].GraphPath != "demo" || positions[0].DocumentID != "note-1" {
-		t.Fatalf("positions[0] = %#v", positions[0])
-	}
-
-	if positions[0].X != 120.5 || positions[0].Y != 340.25 {
-		t.Fatalf("positions[0] coordinates = (%v, %v), want (120.5, 340.25)", positions[0].X, positions[0].Y)
-	}
-
-	if positions[0].Width == nil || *positions[0].Width != 420 {
-		t.Fatalf("positions[0].Width = %#v, want 420", positions[0].Width)
-	}
-	if positions[0].Height == nil || *positions[0].Height != 260 {
-		t.Fatalf("positions[0].Height = %#v, want 260", positions[0].Height)
-	}
-	if positions[0].ZIndex == nil || *positions[0].ZIndex != 7 {
-		t.Fatalf("positions[0].ZIndex = %#v, want 7", positions[0].ZIndex)
-	}
-
-	if positions[0].UpdatedAt == "" {
-		t.Fatal("positions[0].UpdatedAt = empty, want timestamp")
-	}
-}
-
-func ptrFloat64(value float64) *float64 {
-	return &value
-}
-
-func ptrInt(value int) *int {
-	return &value
-}
-
-func TestGraphLayoutViewportRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	rootDir := t.TempDir()
-	flowPath := filepath.Join(rootDir, ".flow")
-	indexPath := filepath.Join(flowPath, "config", "flow.index")
-
-	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "alpha.md"), "---\nid: note-1\ntype: note\ngraph: demo\ntitle: Alpha\n---\n\nAlpha\n")
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
-	}
-
-	if err := WriteGraphLayoutViewport(indexPath, GraphLayoutViewport{GraphPath: "demo", X: -220.5, Y: 84.25, Zoom: 1.3}); err != nil {
-		t.Fatalf("WriteGraphLayoutViewport() error = %v", err)
-	}
-
-	viewport, found, err := ReadGraphLayoutViewport(indexPath, "demo")
+	projected, err := sql.Open("sqlite", indexPath)
 	if err != nil {
-		t.Fatalf("ReadGraphLayoutViewport() error = %v", err)
+		t.Fatalf("sql.Open() after rebuild error = %v", err)
 	}
-	if !found {
-		t.Fatal("found = false, want true")
-	}
+	defer func() { _ = projected.Close() }()
 
-	if viewport.GraphPath != "demo" {
-		t.Fatalf("viewport.GraphPath = %q, want demo", viewport.GraphPath)
-	}
-
-	if viewport.X != -220.5 || viewport.Y != 84.25 || viewport.Zoom != 1.3 {
-		t.Fatalf("viewport = %#v, want -220.5/84.25/1.3", viewport)
-	}
-
-	if viewport.UpdatedAt == "" {
-		t.Fatal("viewport.UpdatedAt = empty, want timestamp")
-	}
-}
-
-func TestRebuildPreservesGraphLayoutPositionsForSurvivingDocuments(t *testing.T) {
-	t.Parallel()
-
-	rootDir := t.TempDir()
-	flowPath := filepath.Join(rootDir, ".flow")
-	indexPath := filepath.Join(flowPath, "config", "flow.index")
-	alphaPath := filepath.Join(flowPath, "data", "content", "demo", "alpha.md")
-	betaPath := filepath.Join(flowPath, "data", "content", "demo", "beta.md")
-
-	writeMarkdownDocument(t, alphaPath, "---\nid: note-1\ntype: note\ngraph: demo\ntitle: Alpha\n---\n\nAlpha\n")
-	writeMarkdownDocument(t, betaPath, "---\nid: task-1\ntype: task\ngraph: demo\ntitle: Beta\nstatus: Ready\n---\n\nBeta\n")
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() first error = %v", err)
+	var count int
+	for _, table := range []string{"workspace_gui_settings", "workspace_graph_directory_colors", "graph_layout_positions", "graph_layout_viewports"} {
+		if err := projected.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count); err != nil {
+			t.Fatalf("QueryRow(%s) error = %v", table, err)
+		}
+		if count != 0 {
+			t.Fatalf("%s survives a rebuild (count = %d), want dropped", table, count)
+		}
 	}
 
-	if err := WriteGraphLayoutPositions(indexPath, []GraphLayoutPosition{
-		{GraphPath: "demo", DocumentID: "note-1", X: 10, Y: 20, UpdatedAt: "2026-03-18T10:00:00Z"},
-		{GraphPath: "demo", DocumentID: "task-1", X: 30, Y: 40, UpdatedAt: "2026-03-18T10:01:00Z"},
-	}); err != nil {
-		t.Fatalf("WriteGraphLayoutPositions() error = %v", err)
+	// The projection itself is still built.
+	if err := projected.QueryRow(`SELECT COUNT(*) FROM documents`).Scan(&count); err != nil {
+		t.Fatalf("QueryRow(documents) error = %v", err)
 	}
-
-	if err := os.Remove(betaPath); err != nil {
-		t.Fatalf("Remove(betaPath) error = %v", err)
-	}
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() second error = %v", err)
-	}
-
-	positions, err := ReadGraphLayoutPositions(indexPath, "demo")
-	if err != nil {
-		t.Fatalf("ReadGraphLayoutPositions() error = %v", err)
-	}
-
-	if len(positions) != 1 {
-		t.Fatalf("len(positions) = %d, want 1", len(positions))
-	}
-
-	if positions[0].DocumentID != "note-1" || positions[0].X != 10 || positions[0].Y != 20 {
-		t.Fatalf("positions[0] = %#v", positions[0])
-	}
-
-	if positions[0].UpdatedAt != "2026-03-18T10:00:00Z" {
-		t.Fatalf("positions[0].UpdatedAt = %q, want preserved timestamp", positions[0].UpdatedAt)
-	}
-}
-
-func TestRebuildPreservesGraphLayoutViewportForSurvivingGraph(t *testing.T) {
-	t.Parallel()
-
-	rootDir := t.TempDir()
-	flowPath := filepath.Join(rootDir, ".flow")
-	indexPath := filepath.Join(flowPath, "config", "flow.index")
-	demoAlphaPath := filepath.Join(flowPath, "data", "content", "demo", "alpha.md")
-	releaseBetaPath := filepath.Join(flowPath, "data", "content", "release", "beta.md")
-
-	writeMarkdownDocument(t, demoAlphaPath, "---\nid: note-1\ntype: note\ngraph: demo\ntitle: Alpha\n---\n\nAlpha\n")
-	writeMarkdownDocument(t, releaseBetaPath, "---\nid: note-2\ntype: note\ngraph: release\ntitle: Beta\n---\n\nBeta\n")
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() first error = %v", err)
-	}
-
-	if err := WriteGraphLayoutViewport(indexPath, GraphLayoutViewport{GraphPath: "demo", X: -50, Y: 12, Zoom: 1.1, UpdatedAt: "2026-03-18T10:00:00Z"}); err != nil {
-		t.Fatalf("WriteGraphLayoutViewport(demo) error = %v", err)
-	}
-	if err := WriteGraphLayoutViewport(indexPath, GraphLayoutViewport{GraphPath: "release", X: 10, Y: -8, Zoom: 0.9, UpdatedAt: "2026-03-18T10:01:00Z"}); err != nil {
-		t.Fatalf("WriteGraphLayoutViewport(release) error = %v", err)
-	}
-
-	if err := os.Remove(releaseBetaPath); err != nil {
-		t.Fatalf("Remove(releaseBetaPath) error = %v", err)
-	}
-
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() second error = %v", err)
-	}
-
-	demoViewport, found, err := ReadGraphLayoutViewport(indexPath, "demo")
-	if err != nil {
-		t.Fatalf("ReadGraphLayoutViewport(demo) error = %v", err)
-	}
-	if !found {
-		t.Fatal("demo viewport not found after rebuild")
-	}
-	if demoViewport.X != -50 || demoViewport.Y != 12 || demoViewport.Zoom != 1.1 {
-		t.Fatalf("demoViewport = %#v, want preserved -50/12/1.1", demoViewport)
-	}
-	if demoViewport.UpdatedAt != "2026-03-18T10:00:00Z" {
-		t.Fatalf("demoViewport.UpdatedAt = %q, want preserved timestamp", demoViewport.UpdatedAt)
-	}
-
-	if _, found, err := ReadGraphLayoutViewport(indexPath, "release"); err != nil {
-		t.Fatalf("ReadGraphLayoutViewport(release) error = %v", err)
-	} else if found {
-		t.Fatal("release viewport found after release graph removal, want removed")
+	if count == 0 {
+		t.Fatal("documents projection is empty after rebuild, want the indexed document")
 	}
 }
 
@@ -557,8 +402,8 @@ func TestRebuildToleratesEdgeTypeCompatibilityViolations(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "demo", "task.md"),
 		"---\nid: task-a\ntype: task\ngraph: demo\ntitle: Task\nstatus: Ready\n---\n\nTask body\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v, want edge-type violations to be non-fatal", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v, want edge-type violations to be non-fatal", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -585,8 +430,8 @@ func TestRebuildSkipsLegacyEdgeFiles(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "note-a--note-b.md"),
 		"---\nid: edge-1\ntype: edge\ngraph: proj\nfrom: note-a\nto: note-b\nlabel: enables\n---\n\nEdge description.\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -611,6 +456,129 @@ func TestRebuildSkipsLegacyEdgeFiles(t *testing.T) {
 	}
 }
 
+// Declared frontmatter links are projected into the derived edges table: one row
+// per (document, target) with the source graph, the relationship list in
+// `label`, and the link context in `body`. The projection is a pure function of
+// the documents, so a second rebuild must leave identical rows.
+func TestRebuildProjectsDeclaredLinksAsEdges(t *testing.T) {
+	t.Parallel()
+
+	rootDir := t.TempDir()
+	flowPath := filepath.Join(rootDir, ".flow")
+	indexPath := filepath.Join(flowPath, "config", "flow.index")
+
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "task-a.md"),
+		"---\nid: task-a\ntype: task\ngraph: proj\ntitle: Task A\nstatus: Ready\nlinks:\n  - {node: task-b, context: needs the parser, relationships: [depends-on]}\n  - {node: note-c, context: records the decision, relationships: [relates-to, maps-to]}\n---\n\nA body.\n")
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "task-b.md"),
+		"---\nid: task-b\ntype: task\ngraph: proj\ntitle: Task B\nstatus: Ready\n---\n\nB body.\n")
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "note-c.md"),
+		"---\nid: note-c\ntype: note\ngraph: proj\ntitle: Note C\n---\n\nC body.\n")
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "note-d.md"),
+		"---\nid: note-d\ntype: note\ngraph: proj\ntitle: Note D\n---\n\nD body.\n")
+
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
+	}
+
+	edges, err := ReadEdgesByEndpoint(indexPath, "task-a")
+	if err != nil {
+		t.Fatalf("ReadEdgesByEndpoint() error = %v", err)
+	}
+	want := []EdgeRow{
+		{
+			ID:     "link:task-a:note-c",
+			Graph:  "proj",
+			FromID: "task-a",
+			ToID:   "note-c",
+			Label:  "relates-to, maps-to",
+			Body:   "records the decision",
+			Path:   "data/content/proj/task-a.md#note-c",
+		},
+		{
+			ID:     "link:task-a:task-b",
+			Graph:  "proj",
+			FromID: "task-a",
+			ToID:   "task-b",
+			Label:  "depends-on",
+			Body:   "needs the parser",
+			Path:   "data/content/proj/task-a.md#task-b",
+		},
+	}
+	if len(edges) != len(want) {
+		t.Fatalf("len(edges) = %d, want %d (%#v)", len(edges), len(want), edges)
+	}
+	for index, expected := range want {
+		if edges[index] != expected {
+			t.Errorf("edges[%d] = %#v, want %#v", index, edges[index], expected)
+		}
+	}
+
+	// A document that neither declares nor receives links contributes no rows,
+	// so the table stays a projection of declared links rather than of every
+	// document.
+	if none, err := ReadEdgesByEndpoint(indexPath, "note-d"); err != nil {
+		t.Fatalf("ReadEdgesByEndpoint(note-d) error = %v", err)
+	} else if len(none) != 0 {
+		t.Errorf("note-d edges = %#v, want none", none)
+	}
+
+	// Idempotency: rebuilding from the same documents must not duplicate rows.
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("second rebuildFromMarkdownFixture() error = %v", err)
+	}
+	again, err := ReadEdgesByEndpoint(indexPath, "task-a")
+	if err != nil {
+		t.Fatalf("ReadEdgesByEndpoint() after rebuild error = %v", err)
+	}
+	if len(again) != len(want) {
+		t.Fatalf("len(edges) after second rebuild = %d, want %d", len(again), len(want))
+	}
+	for index, expected := range want {
+		if again[index] != expected {
+			t.Errorf("edges[%d] after second rebuild = %#v, want %#v", index, again[index], expected)
+		}
+	}
+}
+
+// A deliberately incompatible relationship must surface in the persisted
+// violation projection, so `flow graph validate` cannot pass vacuously just
+// because no edges exist.
+func TestRebuildReportsEdgeTypeViolationForIncompatibleRelationship(t *testing.T) {
+	t.Parallel()
+
+	rootDir := t.TempDir()
+	flowPath := filepath.Join(rootDir, ".flow")
+	indexPath := filepath.Join(flowPath, "config", "flow.index")
+
+	// A note cannot declare an execution dependency on a task.
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "note-a.md"),
+		"---\nid: note-a\ntype: note\ngraph: proj\ntitle: Note A\nlinks:\n  - {node: task-a, relationships: [depends-on]}\n---\n\nA body.\n")
+	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "task-a.md"),
+		"---\nid: task-a\ntype: task\ngraph: proj\ntitle: Task A\nstatus: Ready\n---\n\nTask body.\n")
+
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
+	}
+
+	violations, err := ReadGraphEdgeViolations(indexPath)
+	if err != nil {
+		t.Fatalf("ReadGraphEdgeViolations() error = %v", err)
+	}
+	if len(violations) != 1 {
+		t.Fatalf("len(violations) = %d, want 1 (%#v)", len(violations), violations)
+	}
+	violation := violations[0]
+	if violation.FromID != "note-a" || violation.ToID != "task-a" {
+		t.Errorf("violation endpoints = %s -> %s, want note-a -> task-a", violation.FromID, violation.ToID)
+	}
+	if violation.Relationship != "depends-on" {
+		t.Errorf("violation.Relationship = %q, want depends-on", violation.Relationship)
+	}
+	if violation.Severity != markdown.EdgeTypeSeverityError {
+		t.Errorf("violation.Severity = %q, want %q", violation.Severity, markdown.EdgeTypeSeverityError)
+	}
+}
+
 func TestRebuildIndexesInlineReferences(t *testing.T) {
 	t.Parallel()
 
@@ -623,8 +591,8 @@ func TestRebuildIndexesInlineReferences(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "note-b.md"),
 		"---\nid: note-b\ntype: note\ngraph: proj\ntitle: Beta\n---\n\nBeta body\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)
@@ -649,8 +617,8 @@ func TestRebuildIndexesMalformedDocumentAsParseFailure(t *testing.T) {
 	writeMarkdownDocument(t, filepath.Join(flowPath, "data", "content", "proj", "broken.md"),
 		"---\nid: task-2\ntype: task\ngraph: proj\ntitle: Broken\nlinks:\n  - node: task-1\n    context: broken: yaml\n---\n\nBroken body\n")
 
-	if err := Rebuild(indexPath, flowPath); err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	if err := rebuildFromMarkdownFixture(indexPath, flowPath); err != nil {
+		t.Fatalf("rebuildFromMarkdownFixture() error = %v", err)
 	}
 
 	database, err := sql.Open("sqlite", indexPath)

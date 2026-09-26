@@ -1,0 +1,349 @@
+import { describe, expect, it } from 'vitest'
+
+import { markdownToBlocks, blocksToMarkdown, parseNormalized, type FlowBlock } from './markdownCodec'
+
+/** md → blocks → md; the result must re-parse to the same normalized AST. */
+function roundTrip(markdown: string): string {
+  const blocks = markdownToBlocks(markdown)
+  const out = blocksToMarkdown(blocks)
+  expect(parseNormalized(out)).toEqual(parseNormalized(markdown))
+  return out
+}
+
+/** md → blocks; assert block type sequence. */
+function blockTypes(markdown: string): string[] {
+  return markdownToBlocks(markdown).map((b) => b.type)
+}
+
+describe('block mapping', () => {
+  it('empty document becomes a single empty paragraph', () => {
+    expect(markdownToBlocks('')).toEqual([{ type: 'paragraph', data: { text: '' } }])
+  })
+
+  it('maps headings to header blocks (H1–H3)', () => {
+    expect(blockTypes('# h1\n\n## h2\n\n### h3')).toEqual(['header', 'header', 'header'])
+    const blocks = markdownToBlocks('## two')
+    expect(blocks[0].data).toEqual({ text: 'two', level: 2 })
+  })
+
+  it('maps paragraphs with inline formatting', () => {
+    const blocks = markdownToBlocks('hello **world**')
+    expect(blocks[0].data.text).toBe('hello <b>world</b>')
+  })
+
+  it('maps lists to nested-list blocks with style', () => {
+    expect(blockTypes('- a\n- b')).toEqual(['nested-list'])
+    const blocks = markdownToBlocks('1. one\n2. two')
+    expect(blocks[0].type).toBe('nested-list')
+    expect(blocks[0].data.style).toBe('ordered')
+  })
+
+  it('maps task lists to checklist blocks', () => {
+    expect(blockTypes('- [x] done\n- [ ] todo')).toEqual(['checklist'])
+    const items = markdownToBlocks('- [x] done\n- [ ] todo')[0].data.items as { text: string; checked: boolean; items: unknown[] }[]
+    expect(items).toEqual([
+      { text: 'done', checked: true, items: [] },
+      { text: 'todo', checked: false, items: [] },
+    ])
+  })
+
+  it('maps blockquote, code, table, thematic break, image', () => {
+    expect(blockTypes('> quote')).toEqual(['quote'])
+    expect(blockTypes('```js\nconst x = 1\n```')).toEqual(['code'])
+    expect(blockTypes('| a | b |\n| --- | --- |\n| 1 | 2 |')).toEqual(['table'])
+    expect(blockTypes('---')).toEqual(['delimiter'])
+    expect(blockTypes('![alt](/img.png)')).toEqual(['image'])
+  })
+
+  it('maps mermaid/excalidraw/math fences to distinct block types', () => {
+    expect(blockTypes('```mermaid\ngraph TD; A-->B;\n```')).toEqual(['mermaid'])
+    expect(blockTypes('```excalidraw\n{"elements":[]}\n```')).toEqual(['excalidraw'])
+    expect(blockTypes('```math\ne = mc^2\n```')).toEqual(['math'])
+    const data = markdownToBlocks('```mermaid\ngraph TD; A-->B;\n```')[0].data
+    expect(data).toEqual({ code: 'graph TD; A-->B;', lang: 'mermaid' })
+  })
+
+  it('raw fallback for unsupported constructs (H4+, raw HTML)', () => {
+    expect(blockTypes('#### deep')).toEqual(['rawMarkdown'])
+    expect(blockTypes('<div>html</div>')).toEqual(['rawMarkdown'])
+    const blocks = markdownToBlocks('#### deep heading')
+    expect(blocks[0].data.source).toBe('#### deep heading')
+  })
+})
+
+describe('round-trips (parse → serialize → parse equality)', () => {
+  it('plain paragraph', () => {
+    roundTrip('hello world')
+  })
+
+  it('inline formatting survives', () => {
+    roundTrip('a **bold** and *italic* and ~~strike~~ and `code` mix')
+  })
+
+  it('headings H1–H3', () => {
+    roundTrip('# Title\n\n## Section\n\n### Sub')
+  })
+
+  it('nested bullet list (3 levels) — the original bug', () => {
+    roundTrip('- top\n  - mid\n    - leaf\n- second top')
+  })
+
+  it('ordered nested list', () => {
+    roundTrip('1. one\n   1. one-one\n   2. one-two\n2. two')
+  })
+
+  it('nested content under ordered markers indents by marker width', () => {
+    const out = roundTrip('1. one\n   1. one-one\n2. two')
+    const lines = out.split('\n')
+    expect(lines[1]).toMatch(/^   \d+\. one-one$/)
+  })
+
+  it('mixed ordered/unordered nesting keeps content, depth, and per-level styles', () => {
+    const blocks = markdownToBlocks('1. one\n   - bullet under ordered\n     1. deep')
+    expect(blocks[0].type).toBe('nested-list')
+    const out = blocksToMarkdown(blocks)
+    const lines = out.split('\n')
+    expect(lines[0]).toBe('1. one')
+    expect(lines[1]).toBe('   - bullet under ordered')
+    expect(lines[2]).toBe('     1. deep')
+  })
+
+  it('task list with checked states', () => {
+    roundTrip('- [x] done\n- [ ] todo')
+  })
+
+  it('nested task list', () => {
+    roundTrip('- [x] parent\n  - [ ] child\n    - [x] grandchild\n- [ ] second')
+  })
+
+  it('quote', () => {
+    roundTrip('> wisdom\n> more wisdom')
+  })
+
+  it('fenced code with language', () => {
+    roundTrip('```js\nconst x = {a: 1}\n```')
+  })
+
+  it('mermaid block round-trips', () => {
+    roundTrip('```mermaid\ngraph TD; A-->B; B-->C;\n```')
+  })
+
+  it('excalidraw block round-trips', () => {
+    roundTrip('```excalidraw\n{"elements":[],"files":{}}\n```')
+  })
+
+  it('math block round-trips', () => {
+    roundTrip('```math\n\\frac{a}{b} + c\n```')
+  })
+
+  it('code containing backticks picks a safe fence', () => {
+    roundTrip('````\ncode with ``` fence inside\n````')
+  })
+
+  it('table', () => {
+    roundTrip('| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |')
+  })
+
+  it('delimiter', () => {
+    roundTrip('---')
+  })
+
+  it('flow reference, date, and asset links pass through', () => {
+    roundTrip('See [Design](#flow-reference?target=doc1&token=abc) and [2026-09-19](#flow-date?date=2026-09-19) and [pdf](/api/files?path=assets%2Fx.pdf)')
+  })
+
+  it('image paragraph', () => {
+    roundTrip('![alt text](/api/files?path=assets%2Fpic.png)')
+    // The image tool renders only from `file.url` and reads the alt text as
+    // `caption`, so the parse direction emits that shape.
+    const data = markdownToBlocks('![alt text](/x.png)')[0].data
+    expect(data).toEqual({ file: { url: '/x.png' }, caption: 'alt text' })
+  })
+
+  it('raw fallback slices survive verbatim', () => {
+    const md = '#### custom heading\n\npara\n\n<div>raw</div>'
+    const blocks = markdownToBlocks(md)
+    const out = blocksToMarkdown(blocks)
+    expect(parseNormalized(out)).toEqual(parseNormalized(md))
+    // And the raw slices are byte-identical
+    expect(out).toContain('#### custom heading')
+    expect(out).toContain('<div>raw</div>')
+  })
+
+  it('full realistic document', () => {
+    roundTrip(
+      [
+        '# Design note',
+        '',
+        'Intro with **bold** and a [link](https://example.com).',
+        '',
+        '## Goals',
+        '',
+        '- first',
+        '  - nested',
+        '    - deeper',
+        '- second',
+        '',
+        '### Steps',
+        '',
+        '1. do this',
+        '2. then that',
+        '',
+        '- [x] shipped',
+        '- [ ] pending',
+        '',
+        '> a quote',
+        '',
+        '```mermaid',
+        'graph TD; A-->B;',
+        '```',
+        '',
+        '| col | val |',
+        '| --- | --- |',
+        '| x | 1 |',
+        '',
+        '---',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('edge cases', () => {
+  it('blocksToMarkdown of empty array yields empty string', () => {
+    expect(blocksToMarkdown([])).toBe('')
+  })
+
+  it('unknown block types are skipped on serialize', () => {
+    const mystery: FlowBlock[] = [{ type: 'futureTool', data: {} }]
+    expect(blocksToMarkdown(mystery)).toBe('')
+  })
+
+  it('image block serializes back', () => {
+    // The tool's own shape, plus the flat shape older blocks carry.
+    expect(blocksToMarkdown([{ type: 'image', data: { file: { url: '/x.png' }, caption: 'shot' } }]))
+      .toBe('![shot](/x.png)')
+    expect(blocksToMarkdown([{ type: 'image', data: { url: '/x.png' } }])).toBe('![image](/x.png)')
+    expect(blocksToMarkdown([{ type: 'image', data: { url: '/x.png', alt: 'legacy' } }])).toBe('![legacy](/x.png)')
+    // An image with no url would export as an empty link, so it is dropped.
+    expect(blocksToMarkdown([{ type: 'image', data: { file: { url: '' } } }])).toBe('')
+  })
+
+  it('delimiter serializes to ---', () => {
+    expect(blocksToMarkdown([{ type: 'delimiter', data: {} }])).toBe('---')
+  })
+
+  it('null/undefined blocks input is safe', () => {
+    expect(blocksToMarkdown(undefined as never)).toBe('')
+  })
+})
+
+describe('embed blocks (attachment, PDF, command)', () => {
+  const assetHref = '/api/files?path=assets%2Freport.pdf'
+
+  it('promotes a paragraph whose only child is an asset link to an attachment block', () => {
+    const blocks = markdownToBlocks('[budget](/api/files?path=assets%2Fbudget.xlsx)')
+    expect(blocks).toEqual([
+      {
+        type: 'attachment',
+        data: { file: { url: '/api/files?path=assets%2Fbudget.xlsx', name: 'budget', extension: 'xlsx' } },
+      },
+    ])
+  })
+
+  it('promotes a .pdf asset link to a PDF reader block', () => {
+    const blocks = markdownToBlocks(`[q3 report](${assetHref})`)
+    expect(blocks).toEqual([
+      { type: 'pdf', data: { url: assetHref, name: 'q3 report' } },
+    ])
+  })
+
+  it('recognises the .pdf extension case-insensitively', () => {
+    expect(blockTypes('[r](/api/files?path=docs%2FR.PDF)')).toEqual(['pdf'])
+  })
+
+  it('leaves an asset link with surrounding text as a paragraph', () => {
+    expect(blockTypes(`see [the report](${assetHref}) for details`)).toEqual(['paragraph'])
+  })
+
+  it('leaves a non-asset link paragraph alone', () => {
+    expect(blockTypes('[docs](https://example.com/docs)')).toEqual(['paragraph'])
+  })
+
+  it('does not promote a link whose label carries inline formatting', () => {
+    expect(blockTypes(`[**bold**](${assetHref})`)).toEqual(['paragraph'])
+  })
+
+  it('does not promote a link whose label contains brackets', () => {
+    expect(blockTypes(`[a]b](${assetHref})`)).toEqual(['paragraph'])
+  })
+
+  it('does not promote an /api/files link with no path', () => {
+    expect(blockTypes('[x](/api/files)')).toEqual(['paragraph'])
+  })
+
+  it('parses a flow-command fence with and without a pinned task', () => {
+    expect(markdownToBlocks('```flow-command\ncmd\n\nbuild\n```')[0]).toEqual({
+      type: 'command',
+      data: { documentId: 'cmd', task: 'build' },
+    })
+    expect(markdownToBlocks('```flow-command\ncmd\n```')[0]).toEqual({
+      type: 'command',
+      data: { documentId: 'cmd' },
+    })
+  })
+
+  it('keeps an empty flow-command fence as a code block', () => {
+    const blocks = markdownToBlocks('```flow-command\n\n```')
+    expect(blocks[0].type).toBe('code')
+  })
+
+  it('keeps an unrelated fence language as a code block', () => {
+    expect(blockTypes('```python\nprint(1)\n```')).toEqual(['code'])
+  })
+
+  it('serializes each embed block to its canonical markdown', () => {
+    expect(
+      blocksToMarkdown([
+        { type: 'attachment', data: { file: { url: '/api/files?path=a%2Fb.zip', name: 'b' } } },
+      ]),
+    ).toBe('[b](/api/files?path=a%2Fb.zip)')
+    expect(blocksToMarkdown([{ type: 'pdf', data: { url: assetHref, name: 'q3 report' } }]))
+      .toBe(`[q3 report](${assetHref})`)
+    expect(blocksToMarkdown([{ type: 'command', data: { documentId: 'cmd', task: 'build' } }]))
+      .toBe('```flow-command\ncmd\nbuild\n```')
+    expect(blocksToMarkdown([{ type: 'command', data: { documentId: 'cmd' } }]))
+      .toBe('```flow-command\ncmd\n```')
+  })
+
+  it('drops an embed block with no target instead of emitting broken markdown', () => {
+    expect(blocksToMarkdown([{ type: 'attachment', data: {} }])).toBe('')
+    expect(blocksToMarkdown([{ type: 'attachment', data: { file: { name: 'b' } } }])).toBe('')
+    expect(blocksToMarkdown([{ type: 'pdf', data: {} }])).toBe('')
+    expect(blocksToMarkdown([{ type: 'command', data: {} }])).toBe('')
+  })
+
+  it('round-trips each embed construct to the same AST', () => {
+    roundTrip('[budget](/api/files?path=assets%2Fbudget.xlsx)')
+    roundTrip(`[q3 report](${assetHref})`)
+    roundTrip('```flow-command\ncmd\n```')
+    roundTrip('```flow-command\ncmd\nbuild\n```')
+  })
+
+  it('round-trips embed blocks through parse → serialize → parse as a fixed point', () => {
+    const markdown = [
+      '[budget](/api/files?path=assets%2Fbudget.xlsx)',
+      '',
+      `[q3 report](${assetHref})`,
+      '',
+      '```flow-command\ncmd\nbuild\n```',
+    ].join('\n')
+    const first = markdownToBlocks(markdown)
+    const serialized = blocksToMarkdown(first)
+    expect(markdownToBlocks(serialized)).toEqual(first)
+    expect(blocksToMarkdown(markdownToBlocks(serialized))).toBe(serialized)
+  })
+
+  it('keeps unknown fence languages lossless through the raw fallback', () => {
+    expect(blockTypes('```mystery\npayload\n```')).toEqual(['code'])
+  })
+})

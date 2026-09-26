@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentEditorPane, type DocumentEditorPaneActions } from "./DocumentEditorPane";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
+// The real Editor.js shell cannot run in jsdom; render markdown to HTML instead.
+vi.mock("./editor/RichTextEditor", () => import("../test/editorMock"));
+
 function makeDocument(overrides?: Partial<DocumentResponse>): DocumentResponse {
   return {
     id: "task-1",
@@ -44,6 +47,7 @@ function makeActions(): DocumentEditorPaneActions {
     exportPdf: vi.fn(),
     closeDocument: vi.fn(),
     updateFormField: vi.fn(),
+    updateBlocks: vi.fn(),
     openInlineReference: vi.fn(),
     openDate: vi.fn(),
     openThreadAsset: vi.fn(),

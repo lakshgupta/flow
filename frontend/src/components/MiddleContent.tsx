@@ -2,6 +2,7 @@ import { memo, useMemo, type RefObject } from "react";
 import type { Edge, EdgeTypes, Node } from "@xyflow/react";
 
 import type { GraphCanvasFlowNodeData, GraphCanvasResponse, GraphCreateType, GraphTreeResponse, HomeFormState, SurfaceState } from "../types";
+import type { RichTextEditorHandle } from "./editor/RichTextEditor";
 import type { GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import type { GraphCanvasSurfaceActions } from "./GraphCanvasSurface";
@@ -19,7 +20,7 @@ type MiddleContentProps = {
   // Home surface props
   homeMutationError: string;
   showFreshStartGuide: boolean;
-  homeDocumentEditorRef: RefObject<{ getMarkdown: () => string } | null>;
+  homeDocumentEditorRef: RefObject<RichTextEditorHandle | null>;
   homeInlineReferences: GraphTreeResponse["home"]["inlineReferences"];
   editorScrollTarget: string | null;
   homeFormState: HomeFormState;

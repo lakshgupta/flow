@@ -3,12 +3,14 @@ import {
   useMemo,
 } from "react";
 
+import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { HomeSurfaceProps } from "../components/HomeSurface";
 import type { HomeFormState } from "../types";
 import { useLatestRef } from "./useLatestRef";
 
 type UseHomeSurfaceActionsArgs = {
   updateHomeFormField: (field: keyof HomeFormState, value: string) => void;
+  updateHomeBlocks: (blocks: FlowBlock[]) => void;
   handleInlineReferenceOpen: (
     sourceDocumentId: string,
     documentId: string,
@@ -29,6 +31,7 @@ type UseHomeSurfaceActionsArgs = {
 
 export function useHomeSurfaceActions({
   updateHomeFormField,
+  updateHomeBlocks,
   handleInlineReferenceOpen,
   handleDateOpen,
   openAssetInThreadFromSource,
@@ -37,6 +40,7 @@ export function useHomeSurfaceActions({
 }: UseHomeSurfaceActionsArgs): HomeSurfaceProps["actions"] {
   const actionRefs = useLatestRef({
     updateHomeFormField,
+    updateHomeBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
@@ -45,6 +49,10 @@ export function useHomeSurfaceActions({
 
   const handleHomeSurfaceFormFieldChange = useCallback((field: keyof HomeFormState, value: string) => {
     actionRefs.current.updateHomeFormField(field, value);
+  }, []);
+
+  const handleHomeSurfaceBlocksChange = useCallback((blocks: FlowBlock[]) => {
+    actionRefs.current.updateHomeBlocks(blocks);
   }, []);
 
   const handleHomeSurfaceInlineReferenceOpen = useCallback((documentId: string, graphPath: string) => {
@@ -65,11 +73,13 @@ export function useHomeSurfaceActions({
 
   return useMemo(() => ({
     updateHomeFormField: handleHomeSurfaceFormFieldChange,
+    updateHomeBlocks: handleHomeSurfaceBlocksChange,
     openInlineReference: handleHomeSurfaceInlineReferenceOpen,
     openDate: handleHomeSurfaceDateOpen,
     openThreadAsset: handleHomeSurfaceThreadAssetOpen,
     clearEditorScrollTarget: handleHomeSurfaceClearEditorScrollTarget,
   }), [
+    handleHomeSurfaceBlocksChange,
     handleHomeSurfaceClearEditorScrollTarget,
     handleHomeSurfaceDateOpen,
     handleHomeSurfaceFormFieldChange,

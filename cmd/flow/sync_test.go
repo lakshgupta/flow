@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -39,16 +37,12 @@ func TestFlowSyncJiraMirrorsIssues(t *testing.T) {
 		t.Fatalf("unexpected sync output %q", stdout)
 	}
 
-	mirrorPath := filepath.Join(rootDir, ".flow", "data", "content", "external", "jira", "PROJ", "PROJ-7.md")
-	data, err := os.ReadFile(mirrorPath)
-	if err != nil {
-		t.Fatalf("read mirrored ticket: %v", err)
+	mirrored := loadStoredDocumentForTest(t, rootDir, "data/content/external/jira/PROJ/PROJ-7.md")
+	if mirrored.ID() != "external/jira/proj/proj-7" && mirrored.ID() != "external/jira/PROJ/proj-7" {
+		t.Fatalf("mirrored note id = %q, want a stable external/jira id", mirrored.ID())
 	}
-	if !strings.Contains(string(data), "id: external/jira/proj/proj-7") && !strings.Contains(string(data), "id: external/jira/PROJ/proj-7") {
-		t.Fatalf("mirrored note missing stable id:\n%s", data)
-	}
-	if !strings.Contains(string(data), "Fix login") {
-		t.Fatalf("mirrored note missing summary:\n%s", data)
+	if !strings.Contains(mirrored.BodyContent(), "Fix login") {
+		t.Fatalf("mirrored note missing summary:\n%s", mirrored.BodyContent())
 	}
 }
 

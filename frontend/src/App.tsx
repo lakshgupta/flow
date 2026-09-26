@@ -11,7 +11,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Rows3, X } from "lucide-react";
-import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
 import { AppSidebar } from "./components/AppSidebar";
 import { DocumentEditorPane } from "./components/DocumentEditorPane";
@@ -95,6 +95,7 @@ import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasUtils";
 const EDGE_TYPES: EdgeTypes = { contextEdge: ContextEdge };
 
 import { RichTextEditor, type RichTextEditorHandle } from "./components/editor/RichTextEditor";
+import type { FlowBlock } from "./blockEditor/markdownCodec";
 import type {
   CalendarDocumentResponse,
   DeleteDocumentResponse,
@@ -179,6 +180,23 @@ const AUTO_SAVE_MAX_GAP_MS = 4000;
 const MUTATION_FEEDBACK_TIMEOUT_MS = 2000;
 // fetch keepalive bodies are limited to 64KB; stay safely under it.
 const KEEPALIVE_MAX_BODY_BYTES = 60_000;
+
+/** Stable comparison key for a form state's canonical block JSON. Undefined
+ *  (no block channel, e.g. command bodies) and an explicit value never compare
+ *  equal. */
+function documentBlocksKey(blocks?: FlowBlock[]): string {
+  return blocks === undefined ? "" : JSON.stringify(blocks);
+}
+
+/** True when both sides carry block JSON and it differs. A side without blocks
+ *  (a legacy/command document, or a document the API did not send blocks for)
+ *  has no canonical block channel, so the markdown body remains the dirty
+ *  signal — comparing it against derived blocks would report every such
+ *  document as perpetually dirty and fire spurious saves. */
+function documentBlocksDiffer(left?: FlowBlock[], right?: FlowBlock[]): boolean {
+  if (left === undefined || right === undefined) return false;
+  return documentBlocksKey(left) !== documentBlocksKey(right);
+}
 
 function clampThreadPanelWidth(width: number): number {
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
@@ -302,9 +320,24 @@ function nodeLinksEqual(left: DocumentResponse["links"] | undefined, right: Docu
 
 function FlowApp() {
   const { theme, setTheme } = useTheme();
-  const rfViewport = useViewport();
   const graphCanvasFlowRef = useRef<ReactFlowInstance<Node<GraphCanvasFlowNodeData>, Edge<GraphCanvasFlowEdgeData>> | null>(null);
-  const rfViewportRef = useRef(rfViewport);
+  // The canvas viewport lives in React Flow's store. Subscribing at the root
+  // via useViewport() re-rendered the whole App on every pan/zoom frame; the
+  // ViewportRefBridge below (mounted inside the ReactFlowProvider subtree)
+  // mirrors it into this ref instead, and consumers read it on demand.
+  const rfViewportRef = useRef({ x: 0, y: 0, zoom: 1 });
+  // Subscribed copy of the canvas viewport. Only the canvas overlay subtree
+  // consumes this (via the controller), so pan/zoom frames re-render the
+  // canvas — not the sidebar, editors, or panels.
+  const [graphCanvasViewport, setGraphCanvasViewport] = useState({ x: 0, y: 0, zoom: 1 });
+  // Stable identity so ViewportRefBridge's effect doesn't re-run per frame.
+  const handleViewportFrame = useCallback((viewport: { x: number; y: number; zoom: number }) => {
+    setGraphCanvasViewport((current) =>
+      current.x === viewport.x && current.y === viewport.y && current.zoom === viewport.zoom
+        ? current
+        : viewport,
+    );
+  }, []);
   const [workspace, setWorkspace] = useState<WorkspaceResponse | null>(null);
   const [graphTree, setGraphTree] = useState<GraphTreeResponse | null>(null);
   const [graphCanvasData, setGraphCanvasData] = useState<GraphCanvasResponse | null>(null);
@@ -451,7 +484,7 @@ function FlowApp() {
   const threadDocumentsByIdRef = useRef<Record<string, DocumentResponse>>({});
   const threadFormStatesRef = useRef<Record<string, DocumentFormState>>({});
   const threadStackRef = useRef<HTMLDivElement | null>(null);
-  const threadPanelEditorsRef = useRef<Map<string, () => string>>(new Map());
+  const threadPanelEditorsRef = useRef<Map<string, { getMarkdown: () => string; getBlocks: () => FlowBlock[] }>>(new Map());
   const selectedDocumentOpenModeRef = useRef<DocumentOpenMode>("right-rail");
   const formStateRef = useRef<DocumentFormState>(emptyDocumentFormState);
   const editableLinkDetailsRef = useRef<Record<string, { context: string; linkType: string }>>({});
@@ -489,10 +522,6 @@ function FlowApp() {
   useEffect(() => {
     graphCanvasLayoutModeRef.current = graphCanvasLayoutMode;
   }, [graphCanvasLayoutMode]);
-
-  useEffect(() => {
-    rfViewportRef.current = rfViewport;
-  }, [rfViewport]);
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab | "document">("search");
   const [localSearchOpen, setLocalSearchOpen] = useState(false);
@@ -1197,37 +1226,106 @@ function FlowApp() {
     setEditableLinkDetails(nextLinkDetails);
   }, []);
 
-  function syncDocumentBodyFromActiveEditor(): boolean {
-    const editorHandle = selectedDocumentOpenMode === "center" ? centerDocumentEditorRef.current : rightRailDocumentEditorRef.current;
-    if (editorHandle === null) {
+  /** Newest editor content, awaiting a live serialization.
+   *
+   * The handle's synchronous getters return the last snapshot, which Editor.js
+   * only refreshes once its own change observer has run. A click can follow a
+   * keystroke before that happens, so a save built from the sync getters would
+   * persist the previous content and silently drop the newest block. Awaiting
+   * `flush()` makes the flush paths durable instead of best-effort. */
+  async function readLiveEditorContent(
+    editorHandle: RichTextEditorHandle,
+  ): Promise<{ markdown: string; blocks: FlowBlock[] | undefined }> {
+    if (typeof editorHandle.flush === "function") {
+      const flushed = await editorHandle.flush();
+      return { markdown: flushed.markdown, blocks: flushed.blocks };
+    }
+
+    return { markdown: editorHandle.getMarkdown(), blocks: editorHandle.getBlocks?.() };
+  }
+
+  /** The last snapshot of an editor, without awaiting a fresh serialization.
+   *  Only for synchronous paths (page hide) that cannot await. */
+  function readEditorSnapshot(
+    editorHandle: RichTextEditorHandle,
+  ): { markdown: string; blocks: FlowBlock[] | undefined } {
+    return { markdown: editorHandle.getMarkdown(), blocks: editorHandle.getBlocks?.() };
+  }
+
+  /** Fold a content snapshot into the document form state; true when it
+   *  differed from what was already there. */
+  function applyDocumentBodySnapshot(nextBody: string, nextBlocks: FlowBlock[] | undefined): boolean {
+    const blocksChanged = nextBlocks !== undefined && documentBlocksKey(nextBlocks) !== documentBlocksKey(formStateRef.current.blocks);
+    if (nextBody === formStateRef.current.body && !blocksChanged) {
       return false;
     }
 
-    const nextBody = editorHandle.getMarkdown();
-    if (nextBody === formStateRef.current.body) {
-      return false;
-    }
-
-    const nextState = { ...formStateRef.current, body: nextBody };
+    const nextState = { ...formStateRef.current, body: nextBody, ...(nextBlocks !== undefined ? { blocks: nextBlocks } : {}) };
     formStateRef.current = nextState;
     setFormState(nextState);
     return true;
   }
 
-  function syncHomeBodyFromEditor(): boolean {
+  function applyHomeBodySnapshot(nextBody: string, nextBlocks: FlowBlock[] | undefined): boolean {
+    const blocksChanged = nextBlocks !== undefined && documentBlocksKey(nextBlocks) !== documentBlocksKey(homeFormStateRef.current.blocks);
+    if (nextBody === homeFormStateRef.current.body && !blocksChanged) {
+      return false;
+    }
+
+    const nextState = { ...homeFormStateRef.current, body: nextBody, ...(nextBlocks !== undefined ? { blocks: nextBlocks } : {}) };
+    homeFormStateRef.current = nextState;
+    setHomeFormState(nextState);
+    return true;
+  }
+
+  function activeDocumentEditorHandle(): RichTextEditorHandle | null {
+    return selectedDocumentOpenMode === "center" ? centerDocumentEditorRef.current : rightRailDocumentEditorRef.current;
+  }
+
+  /** Capture the live document editor into the form state, awaiting a fresh
+   *  serialization so the newest block can never be left behind. */
+  async function syncDocumentBodyFromActiveEditor(): Promise<boolean> {
+    const editorHandle = activeDocumentEditorHandle();
+    if (editorHandle === null) {
+      return false;
+    }
+
+    const live = await readLiveEditorContent(editorHandle);
+    // Command bodies are Taskfile YAML, not rich text: only their derived body
+    // is a content channel, never their block JSON.
+    const nextBlocks = selectedDocumentRef.current?.type === "command" ? undefined : live.blocks;
+    return applyDocumentBodySnapshot(live.markdown, nextBlocks);
+  }
+
+  /** Snapshot-only document capture, for paths that must stay synchronous. */
+  function syncDocumentBodyFromActiveEditorSync(): boolean {
+    const editorHandle = activeDocumentEditorHandle();
+    if (editorHandle === null) {
+      return false;
+    }
+
+    const snapshot = readEditorSnapshot(editorHandle);
+    const nextBlocks = selectedDocumentRef.current?.type === "command" ? undefined : snapshot.blocks;
+    return applyDocumentBodySnapshot(snapshot.markdown, nextBlocks);
+  }
+
+  async function syncHomeBodyFromEditor(): Promise<boolean> {
     if (homeDocumentEditorRef.current === null) {
       return false;
     }
 
-    const nextBody = normalizeHomeBodyForSave(homeDocumentEditorRef.current.getMarkdown());
-    if (nextBody === homeFormStateRef.current.body) {
+    const live = await readLiveEditorContent(homeDocumentEditorRef.current);
+    return applyHomeBodySnapshot(normalizeHomeBodyForSave(live.markdown), live.blocks);
+  }
+
+  /** Snapshot-only Home capture, for paths that must stay synchronous. */
+  function syncHomeBodyFromEditorSync(): boolean {
+    if (homeDocumentEditorRef.current === null) {
       return false;
     }
 
-    const nextState = { ...homeFormStateRef.current, body: nextBody };
-    homeFormStateRef.current = nextState;
-    setHomeFormState(nextState);
-    return true;
+    const snapshot = readEditorSnapshot(homeDocumentEditorRef.current);
+    return applyHomeBodySnapshot(normalizeHomeBodyForSave(snapshot.markdown), snapshot.blocks);
   }
 
   useEffect(() => {
@@ -1274,6 +1372,7 @@ function FlowApp() {
    * fire on every teardown even with no edits. */
   function documentFormStateIsDirty(doc: DocumentResponse, state: DocumentFormState): boolean {
     return state.body !== doc.body
+      || documentBlocksDiffer(state.blocks, doc.blocks)
       || state.title !== doc.title
       || state.description !== doc.description
       || state.tags !== (doc.tags ?? []).join("\n")
@@ -1293,29 +1392,32 @@ function FlowApp() {
     }
 
     // Hiding the rail unmounts the document editor when the document tab is
-    // showing. Capture the live editor content synchronously (the async flush
-    // helpers would read it after unmount) and persist in the background so
-    // collapsing the rail never drops edits. The collapse itself stays
-    // synchronous: the rail must hide within the same click.
+    // showing. The auto-save timers are cancelled synchronously (the rail must
+    // hide within the same click), while the capture itself awaits a live
+    // serialization before persisting — a cancelled timer still represents
+    // unsaved edits, so the save runs in an async continuation.
     if (rightPanelTab === "document") {
-      syncDocumentBodyFromActiveEditor();
-      syncHomeBodyFromEditor();
-      if (documentAutoSaveTimerRef.current !== undefined) {
+      const hadDocumentTimer = documentAutoSaveTimerRef.current !== undefined;
+      const hadHomeTimer = homeAutoSaveTimerRef.current !== undefined;
+      if (hadDocumentTimer) {
         window.clearTimeout(documentAutoSaveTimerRef.current);
         documentAutoSaveTimerRef.current = undefined;
-        if (selectedDocumentRef.current !== null) {
-          void handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
-        }
       }
-      if (homeAutoSaveTimerRef.current !== undefined) {
+      if (hadHomeTimer) {
         window.clearTimeout(homeAutoSaveTimerRef.current);
         homeAutoSaveTimerRef.current = undefined;
-        void handleSaveHomeContent(homeFormStateRef.current);
       }
-      const doc = selectedDocumentRef.current;
-      if (doc !== null && documentFormStateIsDirty(doc, formStateRef.current)) {
-        void handleSaveDocument(doc, formStateRef.current);
-      }
+      void (async () => {
+        await syncDocumentBodyFromActiveEditor();
+        await syncHomeBodyFromEditor();
+        const doc = selectedDocumentRef.current;
+        if (doc !== null && (hadDocumentTimer || documentFormStateIsDirty(doc, formStateRef.current))) {
+          void handleSaveDocument(doc, formStateRef.current);
+        }
+        if (hadHomeTimer) {
+          void handleSaveHomeContent(homeFormStateRef.current);
+        }
+      })();
     }
 
     setRightRailMaximized(false);
@@ -1432,7 +1534,7 @@ function FlowApp() {
 
   async function flushPendingDocumentSave(): Promise<void> {
     await waitForEditorStateToSettle();
-    const hasUnsyncedEditorState = syncDocumentBodyFromActiveEditor();
+    const hasUnsyncedEditorState = await syncDocumentBodyFromActiveEditor();
     const hadPendingTimer = documentAutoSaveTimerRef.current !== undefined;
 
     if (hadPendingTimer) {
@@ -1457,7 +1559,7 @@ function FlowApp() {
 
   async function flushPendingHomeSave(): Promise<void> {
     await waitForEditorStateToSettle();
-    const hasUnsyncedEditorState = syncHomeBodyFromEditor();
+    const hasUnsyncedEditorState = await syncHomeBodyFromEditor();
     const hadPendingTimer = homeAutoSaveTimerRef.current !== undefined;
 
     if (hadPendingTimer) {
@@ -2518,15 +2620,20 @@ function FlowApp() {
 
     const fire = (): void => {
       documentAutoSaveTimerRef.current = undefined;
-      if (selectedDocumentRef.current !== null) {
-        // The editor emits markdown changes on a trailing timer. Read the
-        // editor synchronously before taking the snapshot so rich-text edits
-        // (especially diagram/code-block changes) cannot be replaced by the
-        // previous form ref value.
-        syncDocumentBodyFromActiveEditor();
-        lastDocumentSaveAtRef.current = Date.now();
-        void handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
+      if (selectedDocumentRef.current === null) {
+        return;
       }
+      // The editor emits markdown changes on a trailing timer, so read the
+      // live editor (awaiting its serialization) before snapshotting: a
+      // keystroke can precede this save closely enough that the sync getters
+      // still hold the previous body.
+      void (async () => {
+        await syncDocumentBodyFromActiveEditor();
+        lastDocumentSaveAtRef.current = Date.now();
+        if (selectedDocumentRef.current !== null) {
+          void handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
+        }
+      })();
     };
 
     if (now - lastDocumentSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
@@ -2550,11 +2657,13 @@ function FlowApp() {
     const fire = (): void => {
       homeAutoSaveTimerRef.current = undefined;
       // Rich-text changes are emitted by the editor on a trailing callback.
-      // Read the live editor before snapshotting so Home autosave cannot send
-      // the previous body to the desktop binding.
-      syncHomeBodyFromEditor();
-      lastHomeSaveAtRef.current = Date.now();
-      void handleSaveHomeContent(homeFormStateRef.current);
+      // Read the live editor (awaiting its serialization) before snapshotting
+      // so Home autosave cannot send the previous body.
+      void (async () => {
+        await syncHomeBodyFromEditor();
+        lastHomeSaveAtRef.current = Date.now();
+        void handleSaveHomeContent(homeFormStateRef.current);
+      })();
     };
 
     if (now - lastHomeSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
@@ -2600,16 +2709,64 @@ function FlowApp() {
     scheduleDocumentAutoSave();
   }
 
+  /** Canonical block-JSON write for the active document. Kept apart from
+   *  updateFormField (string fields) because blocks are not a string; mirrors
+   *  into the active thread draft exactly like updateFormField does. */
+  function updateDocumentBlocks(blocks: FlowBlock[]): void {
+    const next = { ...formStateRef.current, blocks };
+    formStateRef.current = next;
+    setFormState(next);
+
+    const activeId = selectedDocumentIdRef.current;
+    if (activeId !== "" && threadFormStatesRef.current[activeId] !== undefined) {
+      const threadNext = { ...threadFormStatesRef.current[activeId], blocks };
+      threadFormStatesRef.current = { ...threadFormStatesRef.current, [activeId]: threadNext };
+      setThreadFormStates(threadFormStatesRef.current);
+    }
+
+    scheduleDocumentAutoSave();
+  }
+
   /** Per-panel field edit: updates that panel's draft only (no autosave here —
    * the panel schedules its own). The active document mirrors into the legacy
    * form state so TOC/properties/header stay live. */
   function updateThreadFormField(documentId: string, field: keyof DocumentFormState, value: string): void {
     const current = threadFormStatesRef.current[documentId];
-    if (current === undefined) return;
+    if (current === undefined) {
+      // The panel rendered from its createDocumentFormState fallback before the
+      // seed effect committed, so the ref has no draft yet. Seeding on demand
+      // keeps the first keystroke: dropping it here would silently revert the
+      // controlled input and lose the edit (observed as a stale-title save).
+      const doc = threadDocumentsByIdRef.current[documentId] ?? selectedDocumentRef.current;
+      if (doc === null || doc.id !== documentId) {
+        return;
+      }
+      const seeded = { ...createDocumentFormState(doc), [field]: value };
+      threadFormStatesRef.current = { ...threadFormStatesRef.current, [documentId]: seeded };
+      setThreadFormStates(threadFormStatesRef.current);
+      if (selectedDocumentIdRef.current === documentId) {
+        formStateRef.current = seeded;
+        setFormState(seeded);
+      }
+      return;
+    }
     const next = { ...current, [field]: value };
     threadFormStatesRef.current = { ...threadFormStatesRef.current, [documentId]: next };
     setThreadFormStates(threadFormStatesRef.current);
 
+    if (selectedDocumentIdRef.current === documentId) {
+      formStateRef.current = next;
+      setFormState(next);
+    }
+  }
+
+  /** Canonical block-JSON write for one thread panel's draft. */
+  function updateThreadFormBlocks(documentId: string, blocks: FlowBlock[]): void {
+    const current = threadFormStatesRef.current[documentId];
+    if (current === undefined) return;
+    const next = { ...current, blocks };
+    threadFormStatesRef.current = { ...threadFormStatesRef.current, [documentId]: next };
+    setThreadFormStates(threadFormStatesRef.current);
     if (selectedDocumentIdRef.current === documentId) {
       formStateRef.current = next;
       setFormState(next);
@@ -2635,8 +2792,8 @@ function FlowApp() {
     }
   }
 
-  function registerThreadPanelEditor(documentId: string, getMarkdown: () => string): void {
-    threadPanelEditorsRef.current.set(documentId, getMarkdown);
+  function registerThreadPanelEditor(documentId: string, getMarkdown: () => string, getBlocks: () => FlowBlock[]): void {
+    threadPanelEditorsRef.current.set(documentId, { getMarkdown, getBlocks });
   }
 
   function unregisterThreadPanelEditor(documentId: string): void {
@@ -2739,6 +2896,14 @@ function FlowApp() {
     scheduleHomeAutoSave();
   }
 
+  /** Canonical block-JSON write for the home document. */
+  function updateHomeBlocks(blocks: FlowBlock[]): void {
+    const next = { ...homeFormStateRef.current, blocks };
+    homeFormStateRef.current = next;
+    setHomeFormState(next);
+    scheduleHomeAutoSave();
+  }
+
   function clearContextPanel(): void {
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
@@ -2786,9 +2951,9 @@ function FlowApp() {
       return;
     }
 
-    // Sync editor state synchronously so the form state is fresh.
-    syncDocumentBodyFromActiveEditor();
-    syncHomeBodyFromEditor();
+    // Capture the live editor content before leaving the surface.
+    await syncDocumentBodyFromActiveEditor();
+    await syncHomeBodyFromEditor();
 
     // Cancel pending auto-save timers so they don't fire after we leave.
     // A cancelled timer still represents unsaved edits: remember it so the
@@ -2834,8 +2999,8 @@ function FlowApp() {
   }
 
   async function handleSelectGraph(graphPath: string): Promise<void> {
-    syncDocumentBodyFromActiveEditor();
-    syncHomeBodyFromEditor();
+    await syncDocumentBodyFromActiveEditor();
+    await syncHomeBodyFromEditor();
 
     // Same pending-save accounting as handleSelectHome: a cancelled timer
     // still means unsaved edits that must be persisted below.
@@ -3239,7 +3404,7 @@ function FlowApp() {
     const flow = graphCanvasFlowRef.current as (ReactFlowInstance<Node<GraphCanvasFlowNodeData>, Edge<GraphCanvasFlowEdgeData>> & {
       setCenter?: (x: number, y: number, options?: { zoom?: number; duration?: number }) => void;
     }) | null;
-    flow?.setCenter?.(centerX, centerY, { zoom: rfViewport.zoom, duration: 220 });
+    flow?.setCenter?.(centerX, centerY, { zoom: rfViewportRef.current.zoom, duration: 220 });
   }
 
   function handleGraphCanvasSearchNext(): void {
@@ -4167,7 +4332,9 @@ function FlowApp() {
 
     const shellBounds = shell.getBoundingClientRect();
     const position = graphCanvasOverlayPosition(node);
-    const { x: vpX, y: vpY, zoom } = rfViewport;
+    // Snapshot viewport once per drag session; handlers below are registered
+    // for the lifetime of the drag, so they must not read live state.
+    const { x: vpX, y: vpY, zoom } = rfViewportRef.current;
     const screenX = position.x * zoom + vpX;
     const screenY = position.y * zoom + vpY;
     graphCanvasDragRef.current = {
@@ -4315,6 +4482,13 @@ function FlowApp() {
         // Always include color so clearing the override (empty string) is persisted.
         payload.color = state.color;
 
+        // Canonical editor save: send block JSON so the store keeps exactly what
+        // the editor produced, with no markdown round-trip. Command bodies are
+        // Taskfile YAML and keep the markdown path.
+        if (doc.type !== "command" && state.blocks !== undefined) {
+          payload.blocks = state.blocks;
+        }
+
         const payloadJSON = JSON.stringify(payload);
         // In the desktop app, autosaves bypass the HTTP layer and call the
         // Wails UpdateDocument binding directly. The unload flush (keepalive)
@@ -4383,6 +4557,7 @@ function FlowApp() {
           title: state.title,
           description: state.description,
           body: normalizeHomeBodyForSave(state.body),
+          ...(state.blocks !== undefined ? { blocks: state.blocks } : {}),
         };
         const payloadJSON = JSON.stringify(homePayload);
         // In the desktop app, home saves bypass the HTTP layer and call the
@@ -4799,12 +4974,14 @@ function FlowApp() {
     toggleRightRailMaximized,
     closeDocumentThreadFrom,
     updateHomeFormField,
+    updateHomeBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
     setEditorScrollTarget,
     updateFormField,
     updateThreadFormField,
+    updateThreadFormBlocks,
     saveThreadDocument,
     flushPendingSaves: flushAllPendingSaves,
     setThreadPanelSavePending,
@@ -4825,6 +5002,7 @@ function FlowApp() {
     openDeleteDialogForSelectedDocument,
     handleCloseContextPanel,
     updateFormField,
+    updateBlocks: updateDocumentBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
@@ -4919,7 +5097,7 @@ function FlowApp() {
       edges: graphCanvasData?.edges ?? [],
       edgeViolations: graphEdgeViolations,
       graphCanvasNodes,
-      rfViewport,
+      rfViewport: graphCanvasViewport,
       intersectingNodeIds: graphCanvasIntersectingNodeIds,
       intersectingSourceNodeId: graphCanvasIntersectionSourceId,
       selectedCanvasNodeId,
@@ -4952,9 +5130,9 @@ function FlowApp() {
     graphCanvasIntersectionSourceId,
     graphCanvasNodes,
     graphCanvasOverlayActions,
+    graphCanvasViewport,
     hoveredEdgeTooltip,
     relationshipTagCatalog,
-    rfViewport,
     selectedCanvasNodeId,
     selectedEdgeId,
     shiftSelectedNodes,
@@ -4962,6 +5140,7 @@ function FlowApp() {
 
   const homeSurfaceActions = useHomeSurfaceActions({
     updateHomeFormField,
+    updateHomeBlocks,
     handleInlineReferenceOpen,
     handleDateOpen,
     openAssetInThreadFromSource,
@@ -5233,12 +5412,15 @@ function FlowApp() {
     // via the debounced onChange (100ms). This catches the case where the user
     // typed and immediately hid/closed the tab before onChange fired.
     const dirtyPanelIds: string[] = [];
-    for (const [panelId, getMarkdown] of threadPanelEditorsRef.current.entries()) {
+    for (const [panelId, editor] of threadPanelEditorsRef.current.entries()) {
       try {
-        const liveBody = getMarkdown();
+        const liveBody = editor.getMarkdown();
+        const liveBlocks = editor.getBlocks?.();
         const state = threadFormStatesRef.current[panelId];
-        if (state !== undefined && typeof liveBody === "string" && liveBody !== state.body) {
-          const next = { ...state, body: liveBody };
+        const bodyChanged = typeof liveBody === "string" && liveBody !== state?.body;
+        const blocksChanged = liveBlocks !== undefined && documentBlocksKey(liveBlocks) !== documentBlocksKey(state?.blocks);
+        if (state !== undefined && (bodyChanged || blocksChanged)) {
+          const next = { ...state, body: liveBody, ...(liveBlocks !== undefined ? { blocks: liveBlocks } : {}) };
           threadFormStatesRef.current = { ...threadFormStatesRef.current, [panelId]: next };
           setThreadFormStates(threadFormStatesRef.current);
           if (selectedDocumentIdRef.current === panelId) {
@@ -5261,9 +5443,10 @@ function FlowApp() {
       window.clearTimeout(homeAutoSaveTimerRef.current);
       homeAutoSaveTimerRef.current = undefined;
     }
-    // Sync latest editor state into the form refs synchronously.
-    syncDocumentBodyFromActiveEditor();
-    syncHomeBodyFromEditor();
+    // Page hide must dispatch synchronously, so the keepalive saves below read
+    // the last snapshot instead of awaiting a fresh serialization.
+    syncDocumentBodyFromActiveEditorSync();
+    syncHomeBodyFromEditorSync();
     // Fire saves with keepalive so the requests survive unload. These skip the
     // save serialization on purpose so the newest content is dispatched first;
     // write ordering against a still-in-flight older save is strictly
@@ -5290,12 +5473,15 @@ function FlowApp() {
   // and Saved only flashes after the file is actually written.
   async function flushAllPendingSaves(): Promise<void> {
     // Sync live bodies from all thread editors first (debounced onChange may not have fired)
-    for (const [panelId, getMarkdown] of threadPanelEditorsRef.current.entries()) {
+    for (const [panelId, editor] of threadPanelEditorsRef.current.entries()) {
       try {
-        const liveBody = getMarkdown();
+        const liveBody = editor.getMarkdown();
+        const liveBlocks = editor.getBlocks?.();
         const state = threadFormStatesRef.current[panelId];
-        if (state !== undefined && typeof liveBody === "string" && liveBody !== state.body) {
-          const next = { ...state, body: liveBody };
+        const bodyChanged = typeof liveBody === "string" && liveBody !== state?.body;
+        const blocksChanged = liveBlocks !== undefined && documentBlocksKey(liveBlocks) !== documentBlocksKey(state?.blocks);
+        if (state !== undefined && (bodyChanged || blocksChanged)) {
+          const next = { ...state, body: liveBody, ...(liveBlocks !== undefined ? { blocks: liveBlocks } : {}) };
           threadFormStatesRef.current = { ...threadFormStatesRef.current, [panelId]: next };
           setThreadFormStates(threadFormStatesRef.current);
           if (selectedDocumentIdRef.current === panelId) {
@@ -5305,8 +5491,8 @@ function FlowApp() {
         }
       } catch {}
     }
-    syncDocumentBodyFromActiveEditor();
-    syncHomeBodyFromEditor();
+    await syncDocumentBodyFromActiveEditor();
+    await syncHomeBodyFromEditor();
 
     const promises: Promise<void>[] = [];
     if (documentAutoSaveTimerRef.current !== undefined) {
@@ -5332,7 +5518,7 @@ function FlowApp() {
     const dirtyExtra: string[] = [];
     for (const [panelId, doc] of Object.entries(threadDocumentsByIdRef.current)) {
       const state = threadFormStatesRef.current[panelId];
-      if (state && doc && state.body !== doc.body && !pendingPanels.includes(panelId)) {
+      if (state && doc && (state.body !== doc.body || documentBlocksDiffer(state.blocks, doc.blocks)) && !pendingPanels.includes(panelId)) {
         dirtyExtra.push(panelId);
       }
       // Also if title/description/tags differ
@@ -5456,6 +5642,9 @@ function FlowApp() {
         "--right-sidebar-width": `${rightSidebarWidth}px`,
       } as React.CSSProperties}
     >
+      {/* The app's only useViewport() subscriber; a viewport frame re-renders
+          just this bridge, not FlowApp (see ViewportRefBridge doc). */}
+      <ViewportRefBridge viewportRef={rfViewportRef} onViewport={handleViewportFrame} />
       {error !== "" ? <p className="status-line status-line-error">{error}</p> : null}
       <AppSidebar
         onResizeMouseDown={handleLeftSidebarMouseDown}
@@ -5675,7 +5864,6 @@ function FlowApp() {
           handleViolationSelect={handleSidebarSelectViolation}
           handleViolationFix={handleSidebarFixViolation}
           handleViolationsFixAll={handleFixAllEdgeViolations}
-          handleCloseViolations={collapseRightRail}
         />
         </div>
       </SidebarInset>
@@ -5695,6 +5883,29 @@ function FlowApp() {
       />
     </SidebarProvider>
   );
+}
+
+/**
+ * ViewportRefBridge is the app's single React Flow viewport subscriber.
+ * It mirrors each viewport frame into FlowApp's ref (for on-demand reads in
+ * drag/zoom math) and FlowApp's subscribed copy (consumed only by the canvas
+ * overlay via the controller). A useViewport() call directly in FlowApp made
+ * every pan/zoom frame re-render the whole app; as a child, the bridge is the
+ * only component that re-renders per frame.
+ */
+function ViewportRefBridge({
+  viewportRef,
+  onViewport,
+}: {
+  viewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
+  onViewport: (viewport: { x: number; y: number; zoom: number }) => void;
+}) {
+  const viewport = useViewport();
+  viewportRef.current = viewport;
+  useEffect(() => {
+    onViewport(viewport);
+  }, [onViewport, viewport]);
+  return null;
 }
 
 export function App() {

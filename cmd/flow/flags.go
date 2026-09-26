@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 )
 
@@ -17,6 +18,46 @@ func (flagValue *stringListFlag) String() string {
 func (flagValue *stringListFlag) Set(value string) error {
 	*flagValue = append(*flagValue, value)
 	return nil
+}
+
+// keyValueFlag parses a repeatable KEY=VALUE flag. Unlike stringMapFlag it
+// keeps an empty VALUE, so a caller can use `--flag key=` to clear a setting.
+type keyValueFlag map[string]string
+
+func (flagValue *keyValueFlag) String() string {
+	parts := make([]string, 0, len(*flagValue))
+	for key, value := range *flagValue {
+		parts = append(parts, key+"="+value)
+	}
+	sort.Strings(parts)
+
+	return strings.Join(parts, ",")
+}
+
+func (flagValue *keyValueFlag) Set(value string) error {
+	parts := strings.SplitN(value, "=", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+		return fmt.Errorf("must use KEY=VALUE format (for example development=rose)")
+	}
+
+	if *flagValue == nil {
+		*flagValue = map[string]string{}
+	}
+
+	(*flagValue)[strings.TrimSpace(parts[0])] = parts[1]
+	return nil
+}
+
+// sortedMapKeys returns a map's keys in a deterministic order, so callers that
+// report or apply map entries do not depend on Go's randomized iteration order.
+func sortedMapKeys[V any](values map[string]V) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	return keys
 }
 
 type stringMapFlag map[string]string

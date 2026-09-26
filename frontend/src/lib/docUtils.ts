@@ -392,6 +392,9 @@ export function createDocumentFormState(document: DocumentResponse | null): Docu
     tags: joinList(document.tags),
     description: document.description,
     body: document.body,
+    // Command bodies are Taskfile YAML, not rich text: the editor keeps using
+    // the markdown path for them.
+    blocks: document.type === "command" ? undefined : document.blocks,
     status: document.status ?? "",
     links: joinList((document.links ?? []).map((link) => link.node)),
     name: document.name ?? "",
@@ -410,6 +413,7 @@ export function createHomeFormState(home: HomeResponse | null): HomeFormState {
     title: home.title,
     description: home.description,
     body: home.body,
+    blocks: home.blocks,
   };
 }
 
