@@ -1,3 +1,4 @@
+import { renderExcalidrawScene } from "./excalidraw-render";
 import { renderMermaidDiagramSource } from "./mermaid";
 
 /**
@@ -8,17 +9,6 @@ import { renderMermaidDiagramSource } from "./mermaid";
 
 const MERMAID_START_DIRECTIVE =
   /^(?:C4(?:Context|Container|Component|Dynamic|Deployment)|graph|flowchart|erDiagram|gitGraph|gantt|info|pie|quadrantChart|xychart(?:-beta)?|requirement(?:Diagram)?|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|journey|timeline|mindmap|kanban|sankey(?:-beta)?|packet(?:-beta)?|radar-beta|block(?:-beta)?|treeView-beta|architecture|ishikawa(?:-beta)?|venn-beta|treemap|wardley-beta)\b/i;
-
-type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
-
-let excalidrawModulePromise: Promise<ExcalidrawModule> | null = null;
-
-function loadExcalidraw(): Promise<ExcalidrawModule> {
-  if (excalidrawModulePromise === null) {
-    excalidrawModulePromise = import("@excalidraw/excalidraw");
-  }
-  return excalidrawModulePromise;
-}
 
 function escapeHtml(value: string): string {
   return value
@@ -53,25 +43,13 @@ async function renderMermaidBlock(source: string, index: number): Promise<string
 
 async function renderExcalidrawBlock(sceneText: string): Promise<string | null> {
   try {
-    const data = JSON.parse(sceneText) as Record<string, unknown>;
-    if (!Array.isArray(data.elements) || data.elements.length === 0) return null;
-    const mod = await loadExcalidraw();
-    const appState =
-      typeof data.appState === "object" && data.appState !== null
-        ? (data.appState as Record<string, unknown>)
-        : {};
-    const svg = await mod.exportToSvg({
-      elements: data.elements as never,
-      appState: {
-        ...appState,
-        exportBackground: true,
-        viewBackgroundColor: "#ffffff",
-      } as never,
-      files: typeof data.files === "object" && data.files !== null ? (data.files as never) : {},
-    });
-    const title = typeof data.flowTitle === "string" ? data.flowTitle.trim() : "";
-    const caption = title !== "" ? `<figcaption class="print-diagram-caption">${escapeHtml(title)}</figcaption>` : "";
-    return `<figure class="print-diagram print-diagram-excalidraw">${svg.outerHTML}${caption}</figure>`;
+    const rendered = await renderExcalidrawScene(sceneText);
+    if (rendered === null) return null;
+    const caption =
+      rendered.title !== ""
+        ? `<figcaption class="print-diagram-caption">${escapeHtml(rendered.title)}</figcaption>`
+        : "";
+    return `<figure class="print-diagram print-diagram-excalidraw">${rendered.svg}${caption}</figure>`;
   } catch {
     return null;
   }

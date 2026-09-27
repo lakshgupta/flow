@@ -5401,6 +5401,104 @@ pre {
   color: var(--muted-foreground);
 }
 
+/* Inline SVG thumbnail; clicking it opens the zoom/pan dialog. */
+.flow-excalidraw-block-preview {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
+  border-radius: 0.9rem;
+  background: #fff;
+  overflow-x: auto;
+  cursor: zoom-in;
+}
+
+.flow-excalidraw-block-preview:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent);
+  outline-offset: 2px;
+}
+
+/* No elements or a corrupt scene: keep the summary text, not an empty frame. */
+.flow-excalidraw-block-preview:empty {
+  display: none;
+}
+
+.flow-excalidraw-block-preview svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.flow-excalidraw-block-preview--error {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+/* Enlarged drawing dialog. Zoom and pan live on the stage, so they can never
+   affect the document or any other block. */
+.flow-excalidraw-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, black 60%, transparent);
+}
+
+.flow-excalidraw-lightbox-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(1200px, calc(100vw - 4rem));
+  height: min(820px, calc(100vh - 4rem));
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--popover);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
+}
+
+.flow-excalidraw-lightbox-toolbar {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+
+.flow-excalidraw-lightbox-button {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+.flow-excalidraw-lightbox-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
+  border-radius: 0.5rem;
+  background: #fff;
+  cursor: grab;
+  touch-action: none;
+}
+
+.flow-excalidraw-lightbox-viewport--panning {
+  cursor: grabbing;
+}
+
+.flow-excalidraw-lightbox-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
 .flow-excalidraw-overlay {
   position: fixed;
   inset: 0;
