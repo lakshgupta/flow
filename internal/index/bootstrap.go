@@ -229,6 +229,11 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 		return fmt.Errorf("create index directory: %w", err)
 	}
 
+	// Reclaim temp databases orphaned by an earlier rebuild that was killed
+	// before it could rename its file into place, so they cannot accumulate in
+	// the config directory forever.
+	sweepStaleIndexTemps(indexPath)
+
 	// Write the new index to a temporary file first, then rename it into place.
 	// This makes the swap atomic: concurrent readers always see either the old
 	// complete database or the new one, never a partially-constructed file. The
@@ -243,7 +248,7 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 		if swapped {
 			return
 		}
-		for _, stale := range []string{tmpPath, tmpPath + "-wal", tmpPath + "-shm"} {
+		for _, stale := range []string{tmpPath, tmpPath + "-journal", tmpPath + "-wal", tmpPath + "-shm"} {
 			_ = os.Remove(stale)
 		}
 	}()

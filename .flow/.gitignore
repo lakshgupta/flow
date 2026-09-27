@@ -4,6 +4,6 @@ logs/
 tmp/
 
 
-config/flow.index.tmp
+config/flow.index.tmp*
 
 config/credentials
