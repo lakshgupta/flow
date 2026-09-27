@@ -117,9 +117,9 @@ test.describe('Excalidraw block with a real backend', () => {
       // Clicking the thumbnail enlarges it into a dialog whose zoom and pan are
       // scoped to that dialog.
       await preview.click()
-      const dialog = page.locator('.flow-excalidraw-lightbox').first()
+      const dialog = page.locator('.flow-diagram-lightbox').first()
       await expect(dialog).toBeVisible({ timeout: 10_000 })
-      const viewport = dialog.locator('.flow-excalidraw-lightbox-viewport')
+      const viewport = dialog.locator('.flow-diagram-lightbox-viewport')
       await expect(viewport.locator('svg')).toBeVisible()
 
       // Prove the zoom/pan actually apply: the idle dialog is pixel-stable (the
@@ -127,7 +127,7 @@ test.describe('Excalidraw block with a real backend', () => {
       await page.waitForTimeout(400)
       const idle = await viewport.screenshot()
       expect(Buffer.compare(idle, await viewport.screenshot())).toBe(0)
-      await dialog.locator('.flow-excalidraw-lightbox-button', { hasText: 'Zoom in' }).click()
+      await dialog.locator('.flow-diagram-lightbox-button', { hasText: 'Zoom in' }).click()
       await page.waitForTimeout(300)
       const zoomed = await viewport.screenshot()
       expect(Buffer.compare(idle, zoomed)).not.toBe(0)
@@ -141,7 +141,7 @@ test.describe('Excalidraw block with a real backend', () => {
         await page.waitForTimeout(300)
         expect(Buffer.compare(zoomed, await viewport.screenshot())).not.toBe(0)
       }
-      await dialog.locator('.flow-excalidraw-lightbox-button', { hasText: 'Close' }).click()
+      await dialog.locator('.flow-diagram-lightbox-button', { hasText: 'Close' }).click()
       await expect(dialog).toHaveCount(0)
 
       await block.locator('.flow-excalidraw-block-open').click()

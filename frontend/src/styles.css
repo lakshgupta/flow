@@ -5363,7 +5363,6 @@ pre {
   color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
 }
 
-.flow-mermaid-block-preview,
 .flow-math-block-preview {
   display: flex;
   justify-content: center;
@@ -5372,19 +5371,56 @@ pre {
   overflow-x: auto;
 }
 
+/* Mermaid preview: capped and centred so a wide diagram cannot span the whole
+   editor column, with the drawing itself centred inside the cap. */
+.flow-mermaid-block-preview {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
+  border-radius: 0.9rem;
+  background: #fff;
+  overflow-x: auto;
+  cursor: zoom-in;
+}
+
+.flow-mermaid-block-preview:empty {
+  display: none;
+}
+
+.flow-mermaid-block-preview:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent);
+  outline-offset: 2px;
+}
+
+.flow-mermaid-block-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.flow-mermaid-block-preview--error {
+  cursor: default;
+}
+
 .flow-mermaid-block-preview--error,
 .flow-math-block-preview--error {
   font-size: 0.78rem;
   color: var(--muted-foreground);
 }
 
-.flow-excalidraw-block {
+.flow-excalidraw-block,
+.flow-mermaid-block {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
 }
 
-.flow-excalidraw-block-open {
+.flow-excalidraw-block-open,
+.flow-mermaid-block-open {
   align-self: flex-start;
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
@@ -5434,9 +5470,84 @@ pre {
   cursor: default;
 }
 
-/* Enlarged drawing dialog. Zoom and pan live on the stage, so they can never
-   affect the document or any other block. */
-.flow-excalidraw-lightbox {
+/* Mermaid source editor overlay; the block itself only shows the diagram. */
+.flow-mermaid-editor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, black 55%, transparent);
+}
+
+.flow-mermaid-editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(1000px, calc(100vw - 4rem));
+  height: min(760px, calc(100vh - 4rem));
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--popover);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
+}
+
+.flow-mermaid-editor-source {
+  flex: 0 0 auto;
+  min-height: 12rem;
+  resize: vertical;
+  padding: 0.55rem 0.7rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 0.45rem;
+  outline: none;
+}
+
+.flow-mermaid-editor-preview {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  padding: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
+  border-radius: 0.9rem;
+  background: #fff;
+  overflow: auto;
+}
+
+.flow-mermaid-editor-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.flow-mermaid-editor-preview--error {
+  align-items: center;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.flow-mermaid-editor-close {
+  align-self: flex-end;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  cursor: pointer;
+}
+
+/* Enlarged diagram dialog, shared by the Excalidraw and Mermaid blocks. Zoom
+   and pan live on the stage, so they can never affect the document or any
+   other block. */
+.flow-diagram-lightbox {
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -5446,7 +5557,7 @@ pre {
   background: color-mix(in srgb, black 60%, transparent);
 }
 
-.flow-excalidraw-lightbox-panel {
+.flow-diagram-lightbox-panel {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -5458,13 +5569,13 @@ pre {
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
 }
 
-.flow-excalidraw-lightbox-toolbar {
+.flow-diagram-lightbox-toolbar {
   display: flex;
   gap: 0.4rem;
   justify-content: flex-end;
 }
 
-.flow-excalidraw-lightbox-button {
+.flow-diagram-lightbox-button {
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
   font-weight: 600;
@@ -5475,7 +5586,7 @@ pre {
   cursor: pointer;
 }
 
-.flow-excalidraw-lightbox-viewport {
+.flow-diagram-lightbox-viewport {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -5487,11 +5598,11 @@ pre {
   touch-action: none;
 }
 
-.flow-excalidraw-lightbox-viewport--panning {
+.flow-diagram-lightbox-viewport--panning {
   cursor: grabbing;
 }
 
-.flow-excalidraw-lightbox-stage {
+.flow-diagram-lightbox-stage {
   position: absolute;
   top: 0;
   left: 0;

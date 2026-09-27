@@ -1,4 +1,4 @@
-import { addRightPaddingToMermaidSVG } from "./mermaid-pad";
+import { addHorizontalPaddingToMermaidSVG } from "./mermaid-pad";
 
 type MermaidModule = typeof import("mermaid").default;
 
@@ -29,5 +29,5 @@ export async function renderMermaidDiagramSource(
 ): Promise<RenderedMermaidDiagram> {
   const mermaid = await loadMermaidModule();
   const rendered = await mermaid.render(id, source.trim());
-  return { svg: addRightPaddingToMermaidSVG(rendered.svg) };
+  return { svg: addHorizontalPaddingToMermaidSVG(rendered.svg) };
 }
