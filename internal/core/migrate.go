@@ -22,7 +22,7 @@ import (
 
 // ImportRequest describes a markdown → store import.
 type ImportRequest struct {
-	// StorePath is the canonical database path (`.flow/config/flow.db`).
+	// StorePath is the canonical database path (`.flow/flow.db`).
 	StorePath string
 	// DataPath is the markdown tree root (` `.flow/data`).
 	DataPath string

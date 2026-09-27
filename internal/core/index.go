@@ -102,7 +102,7 @@ func EnsureIndexExists(request RebuildIndexRequest) error {
 // directory. It mirrors workspace.Root.DatabasePath so core can open the store
 // without importing the workspace package.
 func StorePathForFlowPath(flowPath string) string {
-	return filepath.Join(flowPath, "config", "flow.db")
+	return filepath.Join(flowPath, "flow.db")
 }
 
 // indexPathForStoreRecord returns the `.flow`-relative document path the index

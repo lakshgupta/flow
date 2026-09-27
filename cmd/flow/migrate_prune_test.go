@@ -163,7 +163,7 @@ func TestImportPruneDeletesMarkdownAndInlinesAssets(t *testing.T) {
 	}
 
 	// The asset's bytes are in the store under their `.flow`-relative path.
-	database, err := store.Open(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, "flow.db"))
+	database, err := store.Open(filepath.Join(rootDir, ".flow", "flow.db"))
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
 	}

@@ -23,7 +23,16 @@ var (
 )
 
 // FlowDatabasePath returns the canonical database path for a `.flow` directory.
+// The store lives at the workspace root so its name reflects its role: it holds
+// content, configuration, and state, not only configuration.
 func FlowDatabasePath(flowPath string) string {
+	return filepath.Join(flowPath, DatabaseFileName)
+}
+
+// LegacyDatabasePath returns the pre-relocation database path
+// (`.flow/config/flow.db`). It is used only to detect a workspace that still
+// keeps its database there so it can be migrated to the canonical location.
+func LegacyDatabasePath(flowPath string) string {
 	return filepath.Join(flowPath, ConfigDirName, DatabaseFileName)
 }
 
@@ -32,7 +41,11 @@ func FlowDatabasePath(flowPath string) string {
 // working; markdown files are only read by that one-time import and are never
 // modified afterwards.
 func openFlowStore(flowPath string) (*store.Store, error) {
-	databasePath := FlowDatabasePath(flowPath)
+	if err := RelocateLegacyDatabase(flowPath); err != nil {
+		return nil, err
+	}
+
+	databasePath := databasePathFor(flowPath)
 
 	bootstrapMutex.Lock()
 	_, bootstrapped := bootstrappedDatabase[databasePath]
@@ -64,7 +77,7 @@ func prepareFlowStore(flowPath string) error {
 // is a no-op when the store already holds documents, and tolerates malformed
 // files so one bad document cannot block a workspace from opening.
 func bootstrapFlowStore(flowPath string) error {
-	databasePath := FlowDatabasePath(flowPath)
+	databasePath := databasePathFor(flowPath)
 	database, err := store.Open(databasePath)
 	if err != nil {
 		return err

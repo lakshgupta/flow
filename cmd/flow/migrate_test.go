@@ -48,7 +48,7 @@ func TestImportExportCLIRoundTripsWorkspace(t *testing.T) {
 	}
 
 	// The canonical database and a timestamped source backup must exist.
-	if _, err := os.Stat(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, "flow.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(rootDir, ".flow", "flow.db")); err != nil {
 		t.Fatalf("database missing after import: %v", err)
 	}
 	backups, err := os.ReadDir(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, "backups"))

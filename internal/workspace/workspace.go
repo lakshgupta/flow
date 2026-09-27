@@ -286,7 +286,7 @@ func newRoot(scope Scope, workspacePath string) (Root, error) {
 		ConfigDirPath: configDirPath,
 		ConfigPath:    filepath.Join(configDirPath, ConfigFileName),
 		IndexPath:     filepath.Join(configDirPath, IndexFileName),
-		DatabasePath:  filepath.Join(configDirPath, DatabaseFileName),
+		DatabasePath:  filepath.Join(flowPath, DatabaseFileName),
 		DataPath:      dataPath,
 		GraphsPath:    filepath.Join(dataPath, GraphsDirName),
 		HomePath:      filepath.Join(dataPath, HomeFileName),

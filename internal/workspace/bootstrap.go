@@ -15,12 +15,16 @@ import (
 
 // WorkspaceGitignoreContent is the canonical .flow/.gitignore content required
 // for derived artifacts, runtime logs, and per-workspace credentials.
-const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/credentials\nlogs/\n"
+const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/credentials\nlogs/\nflow.db-wal\nflow.db-shm\n"
 
 // EnsureInitialized prepares the canonical workspace directories, config, home
 // document, and derived index so all transports observe consistent baseline
 // state before serving mutations.
 func EnsureInitialized(root Root) error {
+	if err := RelocateLegacyDatabase(root.FlowPath); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(root.FlowPath, 0o755); err != nil {
 		return fmt.Errorf("create workspace metadata directory: %w", err)
 	}
@@ -70,6 +74,9 @@ func EnsureInitialized(root Root) error {
 // not just the ones that initialize or mutate — observes the same durability
 // guarantee.
 func GuardUpgrade(root Root) error {
+	if err := RelocateLegacyDatabase(root.FlowPath); err != nil {
+		return err
+	}
 	return ensurePreUpgradeSnapshot(root)
 }
 
@@ -82,8 +89,12 @@ func GuardUpgrade(root Root) error {
 // runs inside a workspace even when the store it targets does not. The
 // canonical database is skipped: resolving the workspace already guarded it.
 func GuardStoreUpgrade(root Root, storePath string) error {
+	if err := RelocateLegacyDatabase(root.FlowPath); err != nil {
+		return err
+	}
+
 	trimmed := strings.TrimSpace(storePath)
-	if trimmed == "" || sameFilePath(trimmed, FlowDatabasePath(root.FlowPath)) {
+	if trimmed == "" || sameFilePath(trimmed, databasePathFor(root.FlowPath)) {
 		return nil
 	}
 
@@ -130,7 +141,7 @@ func ensurePreUpgradeSnapshotForFlow(flowPath string) error {
 		return err
 	}
 	result, err := core.RunPreUpgrade(core.PreUpgradeRequest{
-		StorePath:   FlowDatabasePath(flowPath),
+		StorePath:   databasePathFor(flowPath),
 		BackupsDir:  filepath.Join(flowPath, ConfigDirName, BackupsDirName),
 		FromVersion: fromVersion,
 		ToVersion:   buildinfo.ProjectVersion(),
@@ -164,7 +175,7 @@ func readWorkspaceVersion(root Root) (string, error) {
 // non-migrating inspection, so a pending upgrade is detected before the store is
 // opened and migrated.
 func readWorkspaceVersionForFlow(flowPath string) (string, error) {
-	version, err := store.WorkspaceVersionAt(FlowDatabasePath(flowPath))
+	version, err := store.WorkspaceVersionAt(databasePathFor(flowPath))
 	if err != nil {
 		return "", err
 	}
@@ -195,7 +206,7 @@ func recordWorkspaceVersionForFlow(flowPath string) error {
 		return nil
 	}
 
-	database, err := store.Open(FlowDatabasePath(flowPath))
+	database, err := store.Open(databasePathFor(flowPath))
 	if err != nil {
 		return fmt.Errorf("open workspace store to record version: %w", err)
 	}

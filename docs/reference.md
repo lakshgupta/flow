@@ -12,7 +12,7 @@ This document keeps the detailed workspace, storage, and development reference m
 - `.flow/data/home.md` — workspace home document
 - `.flow/data/content/<graph>/` — graph-backed documents; canonical roots are `design/` and `development/`
 - `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal
-- `.flow/config/flow.db` — canonical workspace configuration, including the GUI port/panel widths/appearance, graph directory colors and canvas flags, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
+- `.flow/flow.db` — canonical workspace configuration, including the GUI port/panel widths/appearance, graph directory colors and canvas flags, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
 
 `flow init` creates this baseline workspace structure:
 
@@ -58,7 +58,7 @@ Layout rules:
 - Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so on-disk graph and node changes are reflected.
 - While a workspace switch is in flight, the bottom of the left sidebar shows `Loading workspace...` until the refreshed workspace snapshot is applied.
 - The right panel opens as the contextual editor for the selected document.
-- The left and right split bars are draggable, and their width ratios persist in `.flow/config/flow.db`.
+- The left and right split bars are draggable, and their width ratios persist in `.flow/flow.db`.
 - The settings dialog includes an export action to download the entire current workspace data as a zip archive.
 - The settings dialog includes a dedicated `Workspaces` section for viewing and de-registering tracked local workspaces.
 - The settings dialog includes an `About` section that shows Flow version, license, and copyright information.

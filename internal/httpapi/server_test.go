@@ -1040,8 +1040,8 @@ func TestNewMuxDownloadsWorkspaceAsZip(t *testing.T) {
 	if !slices.Contains(entryNames, ".flow/data/home.md") {
 		t.Fatalf("zip entries = %#v, want .flow/data/home.md", entryNames)
 	}
-	if !slices.Contains(entryNames, ".flow/config/flow.db") {
-		t.Fatalf("zip entries = %#v, want .flow/config/flow.db", entryNames)
+	if !slices.Contains(entryNames, ".flow/flow.db") {
+		t.Fatalf("zip entries = %#v, want .flow/flow.db", entryNames)
 	}
 }
 

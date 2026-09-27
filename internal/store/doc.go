@@ -1,4 +1,4 @@
-// Package store owns the canonical workspace database `.flow/config/flow.db`.
+// Package store owns the canonical workspace database `.flow/flow.db`.
 //
 // Unlike the legacy internal/index projection — which is derived from Markdown
 // files and rebuildable — this database is the single source of truth for

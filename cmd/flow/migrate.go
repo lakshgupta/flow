@@ -19,7 +19,7 @@ func runImport(global bool, args []string, env commandEnv) error {
 	flagSet := flag.NewFlagSet("import", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
 	dataPath := flagSet.String("in", "", "markdown tree to import (default: workspace .flow/data)")
-	storePath := flagSet.String("store", "", "canonical database path (default: workspace .flow/config/flow.db)")
+	storePath := flagSet.String("store", "", "canonical database path (default: workspace .flow/flow.db)")
 	noBackup := flagSet.Bool("no-backup", false, "skip the timestamped backup of the source tree")
 	prune := flagSet.Bool("prune", false, "verify every file is stored, then delete the source markdown")
 	dryRun := flagSet.Bool("dry-run", false, "with --prune: classify and report without writing anything")
@@ -234,7 +234,7 @@ func runExport(global bool, args []string, env commandEnv) error {
 	flagSet := flag.NewFlagSet("export", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
 	outPath := flagSet.String("out", "", "directory to write the markdown tree to (required)")
-	storePath := flagSet.String("store", "", "canonical database path (default: workspace .flow/config/flow.db)")
+	storePath := flagSet.String("store", "", "canonical database path (default: workspace .flow/flow.db)")
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeExportHelp)
 	if err != nil {
 		return err

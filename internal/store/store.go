@@ -185,3 +185,32 @@ func (s *Store) Checkpoint() error {
 	}
 	return nil
 }
+
+// CheckpointFile flushes the write-ahead log of the database at path into the
+// main database file, so the single file carries every committed row. It is
+// used before relocating a database (for example when a legacy
+// `.flow/config/flow.db` moves to `.flow/flow.db`), where moving the main file
+// without its `-wal` companion would silently drop the newest transactions.
+//
+// Unlike Open it never applies a schema migration, so an up-to-date reader is
+// not required to inspect the file safely.
+func CheckpointFile(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("store: database path must not be empty")
+	}
+
+	db, err := openHandle(path)
+	if err != nil {
+		return err
+	}
+
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		_ = db.Close()
+		return fmt.Errorf("store: checkpoint database file: %w", err)
+	}
+
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("store: close after checkpoint: %w", err)
+	}
+	return nil
+}

@@ -1,6 +1,6 @@
 # Architecture
 
-> **One sentence:** Flow is a local-first workspace whose content lives in a canonical SQLite database (`.flow/config/flow.db`), stored as Editor.js block JSON with Markdown as an export-only artifact, and CLI, web service, and desktop all share the same backend.
+> **One sentence:** Flow is a local-first workspace whose content lives in a canonical SQLite database (`.flow/flow.db`), stored as Editor.js block JSON with Markdown as an export-only artifact, and CLI, web service, and desktop all share the same backend.
 
 This doc is the **current, code-accurate** overview. For how to build/release, see `build.md` / `release.md`; for UI styling, see `DESIGN.md`.
 
@@ -21,7 +21,7 @@ This doc is the **current, code-accurate** overview. For how to build/release, s
 
 | Principle | What it means in code |
 |---|---|
-| **The database is canonical** | Every note/task/command lives in `.flow/config/flow.db` as Editor.js block JSON (`documents.body_json`). Markdown is a derived view. |
+| **The database is canonical** | Every note/task/command lives in `.flow/flow.db` as Editor.js block JSON (`documents.body_json`). Markdown is a derived view. |
 | **Configuration lives in the database** | Workspace settings (GUI port, appearance, panel widths, directory colors, canvas flags, command timeout, integration hosts/projects) live in `flow.db`. There is no `flow.yaml`; a legacy one is imported once and archived. |
 | **Markdown is export-only** | `.flow/data/*.md` is written by `flow export` (and pre-upgrade snapshots) and read only by `flow import`/`flow export`. The normal path never reads it, and `flow import --prune` can empty `data/` of content entirely. |
 | **Index is a derived cache** | `.flow/config/flow.index` is a projection of `flow.db`; it is never built from Markdown files and holds no user state of its own. |
@@ -35,7 +35,7 @@ This doc is the **current, code-accurate** overview. For how to build/release, s
 
 ```text
   CLI (cmd/flow) ──┐
-                    ├─► Backend (store ↔ derived index) ──► .flow/config/flow.db
+                    ├─► Backend (store ↔ derived index) ──► .flow/flow.db
   Service (browser) ┤          ▲                              + .flow/config/flow.index (cache)
                     │          │  JSON API (internal/httpapi)  + .flow/data/*.md (export only; assets are inlined in flow.db)
   Desktop (Wails) ──┘          └──► React frontend (frontend/src)
@@ -86,8 +86,8 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 
 ```text
 .flow/
+  flow.db            # CANONICAL store: documents (block JSON) + revisions + attachments + workspace configuration + workspace state (the version marker) + UI state
   config/
-    flow.db          # CANONICAL store: documents (block JSON) + revisions + attachments + workspace configuration + workspace state (the version marker) + UI state
     flow.index       # derived SQLite projection of flow.db (never built from Markdown)
     gui-server.json  # GUI runtime state
     backups/         # pre-upgrade rollback snapshots: <from-version>-<ts>/{flow.db,snapshot.json,markdown/ (only when the export succeeded)}
@@ -101,6 +101,7 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
       external/jira/<PROJECT>/*.md  # read-only mirrors from `flow sync`
 ```
 
+* **Store location:** the canonical database lives at `.flow/flow.db`, at the workspace root, so the directory name matches the artifact's role rather than singling out configuration. The derived cache and the non-canonical runtime files stay under `config/`. The first open of a workspace that still keeps the legacy `.flow/config/flow.db` checkpoints the legacy WAL and renames the database into place before the store is opened, so existing workspaces migrate silently; if a database exists at both paths, the new path wins and the legacy file is left untouched with a warning (nothing is deleted automatically).
 * `.flow/data` is produced by `flow export` and pre-upgrade snapshots; `flow import` loads it (a first open of a legacy workspace imports it once, then treats the DB as canonical). `flow import --prune` goes further: it classifies every source file, backs the tree up, imports what is missing, and only then deletes the verified Markdown and inlines the non-Markdown assets — after which `data/` holds no content at all.
 * Attachments (images, PDFs) live **in the store**: every upload writes the bytes to the `attachments` row (`path`, `document_id`, `mime`, `created_at`, `content`, `size`) through the single `workspace.SaveAsset` helper and creates no file on disk. `GET /api/files?path=…` serves the row's bytes, falling back to disk only for a legacy row with no inlined content or an untracked file, so a purged workspace still renders its images. **Deleting a document removes its rows** (a missing file is tolerated; unassociated uploads and files owned by another document are never touched), and a rename or graph move repaths its rows, carrying the bytes with them. `flow import --prune` backfills existing on-disk assets into rows, verifies each by read-back, and only then deletes the file.
 
@@ -130,7 +131,7 @@ All bodies are Editor.js block JSON in `documents.body_json`; `content_format` r
 
 ## Store & Derived Projections
 
-`internal/store` owns the canonical database (`.flow/config/flow.db`, WAL + `synchronous=FULL`). It holds `documents` (metadata + `body_json` block JSON + `content_format`), `document_revisions` (append-on-save snapshots, capped per document by `DefaultRevisionRetention` and by `PruneRevisions`), `attachments` (one row per asset: `.flow`-relative path, owning document, mime, created time, and — since schema v6 — the inlined `content` bytes and `size`, so the asset itself is canonical; written on upload, repathed when the asset moves, and removed with its document), and **workspace configuration, state, and UI state** — the singleton `workspace_config` row (port, appearance, panel ratios, command timeout, canvas flags, integration hosts/projects), the singleton `workspace_state` row (the Flow version that last opened the workspace, schema v7), `workspace_graph_directory_colors`, and graph layout (canvas positions and viewports). Configuration and state are read and written here, one transaction per mutation, and are never stored in separate files.
+`internal/store` owns the canonical database (`.flow/flow.db`, WAL + `synchronous=FULL`). It holds `documents` (metadata + `body_json` block JSON + `content_format`), `document_revisions` (append-on-save snapshots, capped per document by `DefaultRevisionRetention` and by `PruneRevisions`), `attachments` (one row per asset: `.flow`-relative path, owning document, mime, created time, and — since schema v6 — the inlined `content` bytes and `size`, so the asset itself is canonical; written on upload, repathed when the asset moves, and removed with its document), and **workspace configuration, state, and UI state** — the singleton `workspace_config` row (port, appearance, panel ratios, command timeout, canvas flags, integration hosts/projects), the singleton `workspace_state` row (the Flow version that last opened the workspace, schema v7), `workspace_graph_directory_colors`, and graph layout (canvas positions and viewports). Configuration and state are read and written here, one transaction per mutation, and are never stored in separate files.
 
 `internal/blockjson` is the Go markdown ↔ block-JSON codec (mirrors the frontend codec, lossless raw-block fallback); `internal/core` uses it for import/export and to derive a body for validation while the verbatim block JSON is what gets stored.
 
@@ -284,7 +285,7 @@ Loading thread panels show a pulsing **skeleton** (header + body lines) to avoid
 
 > Must always hold — break one, break Flow.
 
-* ✅ `.flow/config/flow.db` is **always** canonical; nothing else holds durable content.
+* ✅ `.flow/flow.db` is **always** canonical; nothing else holds durable content. A legacy `.flow/config/flow.db` is relocated to that path on first open, never treated as a second source of truth.
 * ✅ The normal path never reads `.flow/data`; Markdown is written only by `flow export` / pre-upgrade snapshots and read only by `flow import`.
 * ✅ `flow.index` is a derived cache projected from `flow.db`; it is always reproducible from the DB, is never built from Markdown files, and holds no user state (configuration and layout live in the store).
 * ✅ `internal/index` production code cannot read documents from disk: the Markdown-scanning rebuild was removed, and a guard test fails if any production file in the package parses Markdown or opens a file.

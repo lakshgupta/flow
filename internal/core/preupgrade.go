@@ -22,7 +22,7 @@ const (
 // PreUpgradeRequest describes the automatic rollback snapshot taken before a
 // version upgrade or a risky schema migration.
 type PreUpgradeRequest struct {
-	// StorePath is the canonical database path (`.flow/config/flow.db`).
+	// StorePath is the canonical database path (`.flow/flow.db`).
 	StorePath string
 	// BackupsDir receives the snapshot directory. Each snapshot is named
 	// `<from-version>-<timestamp>` so a rollback point is self-describing.
