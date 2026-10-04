@@ -27,6 +27,18 @@ if (packageJson.version !== version) {
 }
 
 let packageLock = fs.readFileSync(packageLockPath, 'utf8');
+try {
+  JSON.parse(packageLock);
+} catch (error) {
+  // A truncated/corrupt lockfile otherwise sails through this script's regex
+  // rewrite and surfaces later as npm ci's opaque "can only install with an
+  // existing package-lock.json" EUSAGE error, which names no file and no cause.
+  throw new Error(
+    `${packageLockPath} is not valid JSON (${error.message}). ` +
+    'The lockfile looks truncated — restore it from git or regenerate it with ' +
+    '`npm install --package-lock-only` before releasing.',
+  );
+}
 const replacements = [
   {
     pattern: /^(\{\s*"name":\s*"flow-frontend",\s*"version":\s*)"[^"]+"/,
