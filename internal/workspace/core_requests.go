@@ -66,15 +66,18 @@ func documentPatchFromCorePatch(patch core.UpdateDocumentPatch) DocumentPatch {
 		Tags:        patch.Tags,
 		CreatedAt:   patch.CreatedAt,
 		UpdatedAt:   patch.UpdatedAt,
-		Body:        patch.Body,
-		Blocks:      rawMessageStringPtr(patch.Blocks),
-		Status:      patch.Status,
-		Session:     patch.Session,
-		SessionAt:   patch.SessionAt,
-		Links:       patch.Links,
-		Name:        patch.Name,
-		Env:         patch.Env,
-		Run:         patch.Run,
-		Color:       patch.Color,
+		// BaseUpdatedAt survives the mapping so a stale save is rejected by the
+		// store rather than reverting a newer commit.
+		BaseUpdatedAt: patch.BaseUpdatedAt,
+		Body:          patch.Body,
+		Blocks:        rawMessageStringPtr(patch.Blocks),
+		Status:        patch.Status,
+		Session:       patch.Session,
+		SessionAt:     patch.SessionAt,
+		Links:         patch.Links,
+		Name:          patch.Name,
+		Env:           patch.Env,
+		Run:           patch.Run,
+		Color:         patch.Color,
 	}
 }

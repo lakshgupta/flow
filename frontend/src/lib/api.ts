@@ -32,11 +32,52 @@ export async function requestJSON<T>(path: string, init?: RequestInit): Promise<
     } catch {
       // Ignore non-JSON error bodies.
     }
-    throw new Error(message);
+    throw responseError(response.status, message);
   }
 
   return (await response.json()) as T;
 }
+
+/**
+ * An error from a failed request that keeps the HTTP status alongside the
+ * message, so callers can react to a specific failure — a 409 conflict, for
+ * example — instead of matching on message text.
+ */
+export type ResponseError = Error & { status?: number };
+
+function responseError(status: number, message: string): ResponseError {
+  const error = new Error(message) as ResponseError;
+  error.status = status;
+  return error;
+}
+
+/**
+ * isDocumentConflict reports whether a save was rejected because the copy it was
+ * based on has already been superseded by another writer's commit (the store's
+ * stale-base guard).
+ *
+ * It recognizes both transports: an HTTP 409 from the web UI, and the store's
+ * conflict message when the failure came back through the desktop app's Wails
+ * bindings, which drop the status and only carry the Go error string.
+ */
+export function isDocumentConflict(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  if ((error as ResponseError).status === 409) {
+    return true;
+  }
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" && message.includes(CONFLICT_MESSAGE_FRAGMENT);
+}
+
+/**
+ * CONFLICT_MESSAGE_FRAGMENT is the stable part of the store's stale-base
+ * conflict text (internal/store.StaleDocumentError). The desktop Wails bindings
+ * reject with that string, so matching it is the only way to detect the
+ * conflict there; HTTP responses also carry 409, which is checked first.
+ */
+const CONFLICT_MESSAGE_FRAGMENT = "document conflict";
 
 export async function loadWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
   const [workspaceData, graphTreeData] = await Promise.all([

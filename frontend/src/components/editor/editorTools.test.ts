@@ -106,6 +106,24 @@ describe('createFlowEditorTools', () => {
     }
   })
 
+  it('gives every block the global inline toolbar instead of a list of its own', () => {
+    // An explicit `inlineToolbar` array does two things, both unwanted: it
+    // *replaces* the global list for that block (which is how `[[doc]]`
+    // references once went missing in headings only), and Editor.js prepends
+    // its internal `convertTo` item to any per-block array — the second
+    // block-style control the selection toolbar used to show next to
+    // `textStyle` (see `assignInlineToolsToBlockTool`). Blocks either take the
+    // global list (`true`) or have no inline toolbar at all (`false`).
+    const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
+    const withOwnList = Object.entries(tools).filter(([, config]) =>
+      Array.isArray((config as { inlineToolbar?: unknown }).inlineToolbar),
+    )
+    expect(withOwnList).toEqual([])
+
+    const header = tools['header'] as { inlineToolbar?: unknown }
+    expect(header.inlineToolbar).toBe(true)
+  })
+
   it('uses the exact stored block type for list blocks', () => {
     const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
     expect(Object.keys(tools)).toContain('nested-list')

@@ -17,6 +17,7 @@ import {
   waitForServer,
   type StartedProcess,
 } from './real-harness'
+import { TITLE_PLACEHOLDER } from '../src/components/editor/blocktools/titleField'
 
 /**
  * Real-browser Excalidraw block suite.
@@ -26,6 +27,10 @@ import {
  * working canvas from an overlay that opens onto an empty host: the mount
  * failure this covers was silent (the dynamic import chain caught and dropped
  * the error) and only visible as a blank `.flow-excalidraw-canvas-host`.
+ *
+ * The title assertions here also need a real canvas: the title lives inside the
+ * scene envelope, and only the canvas's own `onChange` can prove it survives
+ * the envelope being rewritten.
  */
 
 /** A minimal, valid Excalidraw scene holding one rectangle. */
@@ -108,11 +113,39 @@ test.describe('Excalidraw block with a real backend', () => {
 
       const block = page.locator(`${documentBodySelector} .flow-excalidraw-block`).first()
       await expect(block).toBeVisible({ timeout: 20_000 })
-      await expect(block.locator('.flow-excalidraw-block-summary')).toHaveText('Drawing: My sketch (1 element)')
+      // The title has its own field now, so the summary carries only the count.
+      await expect(block.locator('.flow-excalidraw-block-summary')).toHaveText('1 element')
+      const titleField = block.locator('.flow-diagram-title')
+      await expect(titleField).toHaveValue('My sketch')
+      await expect(titleField).toHaveAttribute('placeholder', TITLE_PLACEHOLDER)
 
       // The drawing shows inline as an SVG thumbnail, without opening anything.
+      // This has to come before any geometry is read: while the thumbnail is
+      // still ``:empty`` the preview is `display: none` and measures as 0.
       const preview = block.locator('.flow-excalidraw-block-preview')
       await expect(preview.locator('svg')).toBeVisible({ timeout: 30_000 })
+
+      // The button and the title share one row above the drawing.
+      const row = await block.evaluate((blockEl) => {
+        const rect = (selector: string) => {
+          const el = blockEl.querySelector(selector)
+          if (el === null) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, right: r.right, top: r.top, centerY: r.top + r.height / 2 }
+        }
+        return {
+          button: rect('.flow-excalidraw-block-open'),
+          title: rect('.flow-diagram-title'),
+          preview: rect('.flow-excalidraw-block-preview'),
+        }
+      })
+      expect(row.button).not.toBeNull()
+      expect(row.title).not.toBeNull()
+      if (row.button && row.title && row.preview) {
+        expect(Math.abs(row.button.centerY - row.title.centerY)).toBeLessThanOrEqual(2)
+        expect(row.title.left).toBeGreaterThanOrEqual(row.button.right)
+        expect(row.preview.top).toBeGreaterThan(row.button.centerY)
+      }
 
       // Clicking the thumbnail enlarges it into a dialog whose zoom and pan are
       // scoped to that dialog.
@@ -163,12 +196,42 @@ test.describe('Excalidraw block with a real backend', () => {
       // Closing re-renders the inline thumbnail from the edited scene.
       await expect(block.locator('.flow-excalidraw-block-preview svg')).toBeVisible({ timeout: 30_000 })
 
+      // A title set here lives in the envelope, so it must survive the canvas
+      // rewriting that envelope — the block used to drop flowTitle on change.
+      await titleField.fill('Renamed sketch')
+      await titleField.press('Enter')
+      await expect(titleField).toHaveValue('Renamed sketch')
+
       // Re-opening after a close must mount a fresh root.
       await block.locator('.flow-excalidraw-block-open').click()
       const reopened = page.locator('.flow-excalidraw-overlay').first()
-      await expect(reopened.locator('.flow-excalidraw-canvas-host .excalidraw').first()).toBeVisible({ timeout: 60_000 })
+      const canvasHost = reopened.locator('.flow-excalidraw-canvas-host')
+      await expect(canvasHost.locator('.excalidraw').first()).toBeVisible({ timeout: 60_000 })
+
+      // Draw a rectangle: without a real scene change the canvas would never
+      // rebuild the envelope, and the survival assertion would pass trivially.
+      // The tool is picked by shortcut (the toolbar's tool inputs are
+      // `pointer-events: none` radios) and the drag avoids the floating toolbar
+      // that sits over the left of the host.
+      const canvasBox = await canvasHost.boundingBox()
+      expect(canvasBox).not.toBeNull()
+      if (canvasBox) {
+        await page.mouse.click(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+        await page.keyboard.press('r')
+        await page.mouse.move(canvasBox.x + 520, canvasBox.y + 300)
+        await page.mouse.down()
+        await page.mouse.move(canvasBox.x + 660, canvasBox.y + 400, { steps: 10 })
+        await page.mouse.up()
+        await page.waitForTimeout(800)
+      }
+
       await reopened.locator('.flow-excalidraw-close').click()
       await expect(reopened).toHaveCount(0, { timeout: 15_000 })
+
+      // The field is re-mounted on close, so both the surviving title and the
+      // new element count come from the envelope the canvas wrote.
+      await expect(block.locator('.flow-diagram-title')).toHaveValue('Renamed sketch')
+      await expect(block.locator('.flow-excalidraw-block-summary')).toHaveText('2 elements')
     } finally {
       await server?.stop()
       await rm(workspacePath, { recursive: true, force: true })

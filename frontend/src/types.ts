@@ -29,6 +29,9 @@ export type HomeResponse = {
   description: string;
   path: string;
   body: string;
+  /** Last-updated timestamp, echoed back as `baseUpdatedAt` when saving so a
+   * stale home copy cannot silently revert a newer commit. */
+  updatedAt?: string;
   /** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
   blocks?: FlowBlock[];
   inlineReferences?: InlineReference[];

@@ -124,6 +124,10 @@ type HomeResponse struct {
 	Description string `json:"description"`
 	Path        string `json:"path"`
 	Body        string `json:"body"`
+	// UpdatedAt is the home document's last-updated timestamp. Clients echo it
+	// back as `baseUpdatedAt` on save so an editor left open across another
+	// writer's commit is rejected instead of reverting that commit.
+	UpdatedAt string `json:"updatedAt,omitempty"`
 	// Blocks is the home body as stored Editor.js block JSON. The editor loads
 	// it directly instead of parsing Body.
 	Blocks           json.RawMessage           `json:"blocks,omitempty"`
@@ -278,21 +282,25 @@ type createDocumentRequest struct {
 }
 
 type updateDocumentRequest struct {
-	ID          *string                  `json:"id"`
-	Graph       *string                  `json:"graph"`
-	FileName    *string                  `json:"fileName"`
-	Title       *string                  `json:"title"`
-	Description *string                  `json:"description"`
-	Tags        *[]string                `json:"tags"`
-	CreatedAt   *string                  `json:"createdAt"`
-	UpdatedAt   *string                  `json:"updatedAt"`
-	Body        *string                  `json:"body"`
-	Blocks      json.RawMessage          `json:"blocks"`
-	Status      *string                  `json:"status"`
-	Links       *[]nodeReferenceResponse `json:"links"`
-	Name        *string                  `json:"name"`
-	Env         *map[string]string       `json:"env"`
-	Run         *string                  `json:"run"`
+	ID          *string   `json:"id"`
+	Graph       *string   `json:"graph"`
+	FileName    *string   `json:"fileName"`
+	Title       *string   `json:"title"`
+	Description *string   `json:"description"`
+	Tags        *[]string `json:"tags"`
+	CreatedAt   *string   `json:"createdAt"`
+	UpdatedAt   *string   `json:"updatedAt"`
+	// BaseUpdatedAt is the updatedAt the client read before this change. When set
+	// the save is rejected with 409 if another writer has updated the document
+	// since, so a client holding a stale copy cannot revert a newer commit.
+	BaseUpdatedAt *string                  `json:"baseUpdatedAt"`
+	Body          *string                  `json:"body"`
+	Blocks        json.RawMessage          `json:"blocks"`
+	Status        *string                  `json:"status"`
+	Links         *[]nodeReferenceResponse `json:"links"`
+	Name          *string                  `json:"name"`
+	Env           *map[string]string       `json:"env"`
+	Run           *string                  `json:"run"`
 	// Color is a pointer so that a missing JSON field leaves the color unchanged,
 	// while an explicit null or empty string clears the per-node color override.
 	Color *string `json:"color"`
@@ -303,6 +311,10 @@ type HomeUpdateRequest struct {
 	Description *string         `json:"description"`
 	Body        *string         `json:"body"`
 	Blocks      json.RawMessage `json:"blocks"`
+	// BaseUpdatedAt is the home document's updatedAt at the time the client read
+	// it. The save is rejected with 409 when another writer has updated home
+	// since, so an editor left open cannot silently revert a newer commit.
+	BaseUpdatedAt *string `json:"baseUpdatedAt"`
 }
 
 type updateWorkspaceRequest struct {
@@ -854,7 +866,9 @@ func (handler *apiHandler) handleUpdateHome(writer http.ResponseWriter, request 
 	}
 
 	if err := WriteHomeDocument(handler.resolvedRoot(), payload); err != nil {
-		writeError(writer, http.StatusInternalServerError, err.Error())
+		// writeMutationError so a stale-base save is a 409 conflict the client
+		// can reload-and-retry, not a 500 it would retry blindly.
+		writeMutationError(writer, err)
 		return
 	}
 
@@ -1934,14 +1948,17 @@ func updateDocumentPatchFromPayload(payload updateDocumentRequest) core.UpdateDo
 		Tags:        payload.Tags,
 		CreatedAt:   payload.CreatedAt,
 		UpdatedAt:   payload.UpdatedAt,
-		Body:        payload.Body,
-		Blocks:      payload.Blocks,
-		Status:      payload.Status,
-		Links:       nodeLinksPatchFromPayload(payload.Links),
-		Name:        payload.Name,
-		Env:         payload.Env,
-		Run:         payload.Run,
-		Color:       payload.Color,
+		// The declared base is carried through unchanged so the store can reject a
+		// stale whole-document save instead of reverting a newer commit.
+		BaseUpdatedAt: payload.BaseUpdatedAt,
+		Body:          payload.Body,
+		Blocks:        payload.Blocks,
+		Status:        payload.Status,
+		Links:         nodeLinksPatchFromPayload(payload.Links),
+		Name:          payload.Name,
+		Env:           payload.Env,
+		Run:           payload.Run,
+		Color:         payload.Color,
 	}
 }
 
@@ -2843,6 +2860,13 @@ func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteG
 	}
 
 	d := item.Document
+	// The store row's timestamp wins over the document's frontmatter one: it is
+	// always present for store-backed documents and is the value the store's
+	// stale-base guard compares against, so a client can echo it back verbatim.
+	updatedAt := d.UpdatedAt()
+	if item.StoreUpdatedAt != "" {
+		updatedAt = item.StoreUpdatedAt
+	}
 	base := DocumentResponse{
 		ID:               d.ID(),
 		Type:             string(d.Kind()),
@@ -2853,7 +2877,7 @@ func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteG
 		Path:             item.Path,
 		Tags:             slices.Clone(d.Tags()),
 		CreatedAt:        d.CreatedAt(),
-		UpdatedAt:        d.UpdatedAt(),
+		UpdatedAt:        updatedAt,
 		Body:             d.BodyContent(),
 		Blocks:           rawBlockJSON(item.BlocksJSON),
 		Links:            convertLinks(d.Links()),
@@ -3036,6 +3060,11 @@ func writeMutationError(writer http.ResponseWriter, err error) {
 		writeError(writer, http.StatusBadRequest, err.Error())
 	case errors.As(err, &documentNotFound):
 		writeError(writer, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrStaleDocument):
+		// Optimistic-concurrency conflict: the caller's copy is behind a newer
+		// commit, so the write was rejected instead of reverting it. 409 so the
+		// client reloads and retries rather than treating it as a server fault.
+		writeError(writer, http.StatusConflict, err.Error())
 	default:
 		writeError(writer, http.StatusInternalServerError, err.Error())
 	}
@@ -3209,6 +3238,10 @@ func LoadHomeResponse(root workspace.Root) (HomeResponse, error) {
 		title = markdown.DeriveHomeTitle(homeDocument.Body)
 	}
 
+	updatedAt := homeDocument.Metadata.UpdatedAt
+	if homeItem.StoreUpdatedAt != "" {
+		updatedAt = homeItem.StoreUpdatedAt
+	}
 	home := HomeResponse{
 		ID:          id,
 		Type:        string(markdown.HomeType),
@@ -3216,6 +3249,7 @@ func LoadHomeResponse(root workspace.Root) (HomeResponse, error) {
 		Description: homeDocument.Metadata.Description,
 		Path:        relativePath,
 		Body:        markdown.NormalizeMarkdownText(homeDocument.Body),
+		UpdatedAt:   updatedAt,
 		Blocks:      rawBlockJSON(homeItem.BlocksJSON),
 	}
 
@@ -3249,11 +3283,17 @@ func WriteHomeDocument(root workspace.Root, payload HomeUpdateRequest) error {
 		blocks = string(payload.Blocks)
 	}
 
+	baseUpdatedAt := ""
+	if payload.BaseUpdatedAt != nil {
+		baseUpdatedAt = *payload.BaseUpdatedAt
+	}
+
 	if _, err := workspace.SaveHomeDocument(root, workspace.HomeUpdateInput{
-		Title:       title,
-		Description: description,
-		Body:        body,
-		Blocks:      blocks,
+		Title:         title,
+		Description:   description,
+		Body:          body,
+		Blocks:        blocks,
+		BaseUpdatedAt: baseUpdatedAt,
 	}); err != nil {
 		return fmt.Errorf("save home document: %w", err)
 	}

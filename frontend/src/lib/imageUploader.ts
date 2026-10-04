@@ -118,6 +118,12 @@ export type WailsUpdateDocumentPatch = {
   tags?: string[]
   createdAt?: string
   updatedAt?: string
+  /**
+   * The updatedAt this save is based on. When set, the save is rejected if
+   * another writer has updated the document since, so a stale in-memory copy
+   * cannot silently revert a newer commit.
+   */
+  baseUpdatedAt?: string
   body?: string
   status?: string
   links?: NodeLink[]
@@ -182,6 +188,11 @@ export interface WailsUpdateHomeRequest {
   title: string
   description: string
   body: string
+  /**
+   * The home document's updatedAt at the time this save was based on. When set,
+   * the save is rejected if another writer has updated home since.
+   */
+  baseUpdatedAt?: string
 }
 
 /**

@@ -177,6 +177,7 @@ At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending s
 |---|---|
 | Shell & layout | `App.tsx`, `MiddleContent.tsx`, `GraphCanvasSurface.tsx`, `ThreadPanels.tsx` |
 | Editor & properties | `components/editor/RichTextEditor.tsx`, `DocumentEditorPane.tsx` |
+| Editor inline tools | `components/editor/blocktools/{StrikeInline,ReferenceInline,TextStyleInline,HighlightInline,TextColorInline}.ts`, `lib/editorInkPalette.ts`, `blockEditor/inlineMarkdown.ts` (frontend half of the inline codec) |
 | Graph visuals | `GraphTree.tsx`, `GraphCanvasOverlay*`, `HomeSurface.tsx` |
 | Presentation | `lib/presentationNavigation.ts` (pure reducer + `buildOrderedPresentationGraph`), `hooks/usePresentationMode.ts`, `components/PresentationOverlay.tsx` |
 | Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
@@ -278,6 +279,49 @@ Left sidebar doubles as TOC: default is **Content** tree; opening a doc or selec
 ### Thread loading
 
 Loading thread panels show a pulsing **skeleton** (header + body lines) to avoid CLS.
+
+### Writing surface typography and margins
+
+The writing surface is the Editor.js holder `.flow-editor-content` (`RichTextEditor.tsx`). Every editor typography rule is scoped to that class, so the read-only surfaces (`markdown-body`, `rich-editor-content`) keep their own scales and nothing depends on a surface-specific class.
+
+| Level | Size | Margins (top / bottom) |
+|---|---|---|
+| `h1` | 1.75rem | 2rem / 0.75rem |
+| `h2` | 1.375rem | 1.75rem / 0.5rem |
+| `h3` | 1.125rem | 1.5rem / 0.5rem |
+| `h4` / `h5` / `h6` | 1rem / 0.9375rem / 0.875rem | 1.25rem / 0.375rem |
+
+Headings inherit the body family at weight 600 with `line-height: 1.2` and `letter-spacing: -0.02em`; the selectors match both `.ce-header` and bare `h1…h6` so a block still sizes correctly when the tool class is absent. Without these rules the holder inherited Tailwind Preflight's `font-size/weight: inherit`, which made every heading level look like a paragraph.
+
+* **Gutters:** `padding-inline: clamp(4rem, 8%, 4.5rem) clamp(1rem, 3vw, 2.5rem)`. The left gutter reserves room for Editor.js's block controls (`+`, drag handle); the right one balances the column. Below Editor.js's own 650px breakpoint those controls move into the text column, so both gutters collapse to `clamp(0.65rem, 1.8vw, 1.15rem)`.
+* The right-side actions (`.ce-toolbar__actions`) sit outside `.ce-block__content`, so the right gutter stays narrower than the left. `editor-width-real.spec.ts` asserts the computed padding at desktop, minimum-panel, and mobile widths.
+* Both markdown codecs cap ATX headings at level 3 (`internal/blockjson`: `MaxHeadingLevel`, frontend `MAX_HEADING_LEVEL`), so h1-h3 are the levels the editor produces and the ones a test can pin; a `#### …` line imports as a verbatim block. The h4-h6 rules exist so block JSON that already carries a deeper level — hand-authored or legacy — still renders at its own size.
+
+### Inline formatting (selection toolbar)
+
+The global inline toolbar is `bold, italic, strike, inlineCode, link, reference, textStyle, highlight, textColor`. `nested-list` inherits all of them through `inlineToolbar: true` (where `textStyle` disables itself, see below); `header` lists its own subset and repeats the new keys; `checklist` deliberately stays `false`.
+
+* **`textStyle` ("Turn into")** shows the current block's style (¶ / H1 / H2 / H3) and converts between `paragraph` and heading levels 1–3 through `api.blocks.convert(blockId, type, overrides)`. The block id is read from `api.blocks.getCurrentBlockIndex()` → `getBlockByIndex()` when the menu opens, before the selection collapses; the style itself is read from the rendered tag, which the header tool swaps on a level change. Only paragraph↔header conversions are offered, and `checkState` disables the button for every other block tool (list, quote, code, embed…), so unsupported conversions are unreachable rather than merely rejected.
+* The conversion passes the block's own saved `text` as a data override. Editor.js converts by sanitizing the exported *string* under the target tool's `sanitizeConfig`, and for `paragraph`/`header` that config is keyed by data field (`{ text: {…} }`) rather than by tag name — so without the override every inline tag the sanitizer finds no rule for is unwrapped and the selection's marks are silently lost. Overrides are applied *after* that pass, so passing `text` through unchanged is what carries `<mark>` and colour spans across a block swap.
+* **`highlight`** toggles `<mark>` around the selection; a second activation unwraps it. The holder paints the mark with `--flow-highlight-bg` (a per-theme token from the same palette module) because the browser default renders black-on-yellow in both themes.
+* **`textColor`** wraps the selection in `<span style="color: var(--flow-ink-<tone>)">`. Picking another tone replaces the previous one (the existing colour span is unwrapped rather than nested) and `Default` removes it. The tones (`red, amber, green, teal, violet, slate`) and their CSS variable names live in one module (`lib/editorInkPalette.ts`) shared by the picker and `styles.css`, so the stored value and the rendered colour cannot drift.
+* **Sanitizer contract:** each inline tool declares `static get sanitize()` (`{ mark: true }`, `{ span: { style: true } }`). Editor.js merges its inline tools' configs into every block tool's `baseSanitizeConfig`, which is what keeps the styling from being stripped on save.
+* **Codec contract:** `<mark>…</mark>` and colour `<span>` are the *only* raw inline HTML the markdown codecs emit or accept. `frontend/src/blockEditor/inlineMarkdown.ts` passes an mdast `html` node through and leaves MARK / colour-SPAN untouched; `internal/blockjson/inline.go` mirrors it, and `internal/blockjson/parse.go` stops escaping exactly those two raw-HTML forms (`ast.KindRawHTML` allowlist). Every other tag or attribute keeps the established behaviour — unwrapped when serializing, escaped when parsing — and a `style` declaration other than `color` is dropped at the boundary. An attribute on `<mark>` is dropped rather than making the run literal text (highlight is a boolean mark), and a closing tag passes through only when its opening tag did, so an orphan `</span>` stays visible text instead of becoming a tag the browser would silently drop.
+* Previews, PDF export, and presentation already render markdown-it with `html: true` and read the same `--flow-ink-*` tokens, so the editor and the read-only surfaces agree. The PDF export is a standalone document and cannot inherit them, so `buildPrintHtml` embeds the light-theme declarations generated from the palette module.
+
+### Multi-item list selection
+
+`nested-list` renders **one `contenteditable` per item** (`.cdx-nested-list__item-content` inside `.cdx-nested-list`), so a drag that starts inside one item's text cannot extend into a sibling editing host: the browser clamps the selection to the item it started in. Measured in Chromium, a drag from item 1 into item 3 selected `" item"` — anchor and focus both inside `alpha item` — and WebKitGTK behaves no better. The built-in inline tools wrap through `document.execCommand`, which is limited to a single editing host as well, so a spanned selection alone would not make bold/italic apply across a run of bullets.
+
+Selecting a run of items is therefore handled at the **list** level instead of inside the tool: `frontend/src/lib/listSelection.ts` owns the drag (extending the range itself while the pointer is down inside a list) and applies a formatting mark **per item**, so the result does not depend on `execCommand` or on the engine spanning hosts. The list stays a single block, so a spanned selection remains inside Editor.js's block model and the existing emit/autosave path is unchanged.
+
+The measurements above hold for the shipped design in a specific way, and the implementation depends on knowing which is which:
+
+* A programmatically set range that spans hosts **is** accepted (`rangeCount: 1`, `intersectsNode` true for every item) and each item paints as selected — so the run is a real selection, not just a CSS effect.
+* `Selection.toString()` still reports only the *anchor* host's text for that range, and a second `addRange` is dropped (Blink keeps one range). No implementation that keeps one editing host per item can make `toString()` span the run, so tests assert the run through the items (`intersectsNode` for every item, plus the `data-flow-list-selected` attribute the shell sets) rather than through `toString()`.
+* `Range.extractContents()` *does* span hosts. That is why a single-pass `insertNode()` is not merely imprecise but destructive: it lifts the covered `<li>`s into the wrapper and the list tool's `save()` then finds no items at all. Marks are applied **per host**, and `applyPerItem` moves the live selection onto each part so a tool's existing `api.selection.findParentTag` / `expandToTag` helpers keep working unchanged.
+* `document.execCommand` **is** clamped to the anchor host (a cross-host `bold` bolds only the first item; invoked once per host it bolds all). Editor.js's own `bold`/`italic` cannot be reimplemented without forking them, so while a run covers the current selection the command is fanned out one item at a time and the run re-selected. The patch is inert in every other case and is reference-counted, so copy/delete/insertHTML and the link tool's fake-caret state machine are untouched (`createLink` is deliberately not fanned out).
+* The explicit affordance the paragraph above describes as the fallback **also** ships, as `Shift`+click from the last anchor, so a user on an engine whose drag cannot span hosts still has a way to select a run.
 
 ---
 

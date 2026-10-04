@@ -1,6 +1,74 @@
 package blockjson
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// inkColorPattern matches the colour value the inline text-colour tool stores:
+// a flow ink palette token, never a resolved hex value (see
+// docs/architecture.md, "Inline formatting (selection toolbar)"). The codec
+// accepts any `--flow-ink-*` name rather than a list of tones, so retiring or
+// renaming a tone cannot turn existing documents into literal text.
+var inkColorPattern = regexp.MustCompile(`^var\(\s*--flow-ink-[a-z0-9-]+\s*\)$`)
+
+// soleStyleAttributePattern matches an attributes string that is exactly one
+// quoted `style` declaration.
+var soleStyleAttributePattern = regexp.MustCompile(`^style\s*=\s*("([^"]*)"|'([^']*)')$`)
+
+// colorFromStyle returns the first `color` declaration of a style attribute and
+// reports whether one was found. Other declarations are ignored: the codec
+// stores a colour span with nothing but its colour, so the rest is dropped at
+// the boundary.
+func colorFromStyle(style string) (string, bool) {
+	for _, declaration := range strings.Split(style, ";") {
+		name, value, found := strings.Cut(declaration, ":")
+		if !found || !strings.EqualFold(strings.TrimSpace(name), "color") {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return "", false
+		}
+		return value, true
+	}
+	return "", false
+}
+
+// inkColorFromAttributes returns the flow ink colour of an attributes string
+// that is exactly one `style` attribute painting a palette token.
+func inkColorFromAttributes(attributes string) (string, bool) {
+	match := soleStyleAttributePattern.FindStringSubmatch(strings.TrimSpace(attributes))
+	if match == nil {
+		return "", false
+	}
+	style := match[2]
+	if match[3] != "" {
+		style = match[3]
+	}
+	color, ok := colorFromStyle(style)
+	if !ok || !inkColorPattern.MatchString(color) {
+		return "", false
+	}
+	return color, true
+}
+
+// inkColorFromNode returns the flow ink colour of a parsed span element that
+// carries a style attribute and no other attribute.
+func inkColorFromNode(node *htmlNode) (string, bool) {
+	if len(node.attrs) != 1 {
+		return "", false
+	}
+	style, ok := node.attrs["style"]
+	if !ok {
+		return "", false
+	}
+	color, ok := colorFromStyle(style)
+	if !ok || !inkColorPattern.MatchString(color) {
+		return "", false
+	}
+	return color, true
+}
 
 // escapeHTML escapes text for safe use as an HTML fragment, matching the
 // frontend converter (ampersand first).
@@ -103,21 +171,77 @@ func parseHTMLFragment(input string) []*htmlNode {
 	return root.children
 }
 
+// parseTag splits a tag's raw inner text into its name and attributes.
+//
+// The scan tracks the active quote instead of splitting on whitespace, because
+// an attribute value may contain spaces — a colour span's
+// `style="color: var(--flow-ink-red)"` would otherwise be cut in half and the
+// colour lost on export. Valueless attributes are skipped, as before.
 func parseTag(raw string) (string, map[string]string) {
-	fields := strings.Fields(strings.TrimSpace(raw))
-	if len(fields) == 0 {
-		return "", map[string]string{}
+	raw = strings.TrimSpace(raw)
+	nameEnd := strings.IndexAny(raw, " \t\r\n")
+	name := raw
+	attributes := ""
+	if nameEnd >= 0 {
+		name = raw[:nameEnd]
+		attributes = raw[nameEnd+1:]
 	}
-	name := strings.ToLower(fields[0])
+
 	attrs := map[string]string{}
-	for _, field := range fields[1:] {
-		key, value, found := strings.Cut(field, "=")
-		if !found {
+	index := 0
+	for index < len(attributes) {
+		for index < len(attributes) && isHTMLSpace(attributes[index]) {
+			index++
+		}
+		keyStart := index
+		for index < len(attributes) && attributes[index] != '=' && !isHTMLSpace(attributes[index]) {
+			index++
+		}
+		key := attributes[keyStart:index]
+		for index < len(attributes) && isHTMLSpace(attributes[index]) {
+			index++
+		}
+		if index >= len(attributes) || attributes[index] != '=' {
 			continue
 		}
-		attrs[strings.ToLower(key)] = strings.Trim(value, `"'`)
+		index++
+		for index < len(attributes) && isHTMLSpace(attributes[index]) {
+			index++
+		}
+
+		value := ""
+		if index < len(attributes) && (attributes[index] == '"' || attributes[index] == '\'') {
+			quote := attributes[index]
+			index++
+			valueStart := index
+			for index < len(attributes) && attributes[index] != quote {
+				index++
+			}
+			value = attributes[valueStart:index]
+			if index < len(attributes) {
+				index++
+			}
+		} else {
+			valueStart := index
+			for index < len(attributes) && !isHTMLSpace(attributes[index]) {
+				index++
+			}
+			value = attributes[valueStart:index]
+		}
+
+		if key != "" {
+			attrs[strings.ToLower(key)] = value
+		}
 	}
-	return name, attrs
+
+	if name == "" {
+		return "", attrs
+	}
+	return strings.ToLower(name), attrs
+}
+
+func isHTMLSpace(char byte) bool {
+	return char == ' ' || char == '\t' || char == '\r' || char == '\n' || char == '\f'
 }
 
 func appendText(parent *htmlNode, raw string) {
@@ -155,6 +279,17 @@ func convertHTMLNode(node *htmlNode) string {
 			return ""
 		}
 		return codeSpan(inner)
+	case "mark":
+		// Highlight travels as raw inline HTML: markdown has no mark of its own.
+		return "<mark>" + convertHTMLNodes(node.children) + "</mark>"
+	case "span":
+		// A colour span is kept only when it paints a flow ink token; any other
+		// span is unwrapped like before, and every declaration but the colour is
+		// dropped.
+		if color, ok := inkColorFromNode(node); ok {
+			return `<span style="color: ` + color + `">` + convertHTMLNodes(node.children) + `</span>`
+		}
+		return convertHTMLNodes(node.children)
 	case "a":
 		label := convertHTMLNodes(node.children)
 		return "[" + label + "](" + node.attrs["href"] + ")"

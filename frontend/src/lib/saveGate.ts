@@ -1,0 +1,131 @@
+import type { FlowBlock } from "../blockEditor/markdownCodec";
+import type {
+  DocumentFormState,
+  DocumentResponse,
+  HomeFormState,
+  HomeResponse,
+  NodeLink,
+} from "../types";
+import { normalizeHomeBodyForSave, parseEnv, splitList } from "./docUtils";
+
+/**
+ * Save gate: decide whether a save would actually change anything on the
+ * server.
+ *
+ * Both layers of the save-only-on-change design meet here: the frontend skips
+ * a dispatch only when the whole payload equals the last server-acknowledged
+ * state (exact comparison — never a trimmed or heuristic approximation), and
+ * the store independently skips writes whose columns match the row. Anything
+ * uncomparable fails open to saving, so a user change can never be dropped by
+ * a false "clean" verdict.
+ */
+
+/** Editable per-link context/relationship details keyed by node id — the same
+ *  map the save payload reads when it builds outgoing links. */
+export type LinkEditDetails = Record<string, { context: string; linkType: string }>;
+
+/** Canonical key for block-JSON comparison. */
+export function documentBlocksKey(blocks?: FlowBlock[]): string {
+  return blocks === undefined ? "" : JSON.stringify(blocks);
+}
+
+/** True when both sides carry block JSON and it differs. A side without blocks
+ *  (a legacy/command document, or a document the API did not send blocks for)
+ *  has no canonical block channel, so the markdown body remains the dirty
+ *  signal — comparing it against derived blocks would report every such
+ *  document as perpetually dirty and fire spurious saves. */
+export function documentBlocksDiffer(left?: FlowBlock[], right?: FlowBlock[]): boolean {
+  if (left === undefined || right === undefined) return false;
+  return documentBlocksKey(left) !== documentBlocksKey(right);
+}
+
+/** Build the outgoing links exactly as the save payload does: ids from the
+ *  form state, per-link context/relationships from the editable details with
+ *  fallback to the stored link. Comparing this against the acknowledged links
+ *  is what makes an unchanged links panel read as clean. */
+export function buildPayloadLinks(
+  doc: DocumentResponse,
+  stateLinks: string,
+  details: LinkEditDetails,
+): NodeLink[] {
+  const existingByNode = new Map((doc.links ?? []).map((link) => [link.node, link]));
+  return splitList(stateLinks).map((id) => {
+    const existing = existingByNode.get(id);
+    const edit = details[id];
+    const linkType = edit?.linkType ?? (existing?.relationships ?? []).join(",");
+    return {
+      node: id,
+      context: edit?.context ?? existing?.context ?? "",
+      relationships: splitList(linkType),
+    };
+  });
+}
+
+/** True when the document save payload built from `state` differs from the
+ *  document the server last acknowledged. Covers every field the payload
+ *  patches: title, description, graph, tags, status, color, body, blocks,
+ *  outgoing links (ids + context + relationships), and — for command
+ *  documents — name/run/env. Any uncomparable input returns true (save). */
+export function documentPayloadDiffers(
+  doc: DocumentResponse,
+  state: DocumentFormState,
+  linkDetails: LinkEditDetails,
+): boolean {
+  if (state.body !== doc.body) return true;
+  if (documentBlocksDiffer(state.blocks, doc.blocks)) return true;
+  if (state.title !== doc.title) return true;
+  if (state.description !== doc.description) return true;
+  if (state.tags !== (doc.tags ?? []).join("\n")) return true;
+  if (state.status !== (doc.status ?? "")) return true;
+  if (state.graph !== doc.graph) return true;
+  if (state.color !== (doc.color ?? "")) return true;
+
+  const payloadLinks = buildPayloadLinks(doc, state.links, linkDetails);
+  const storedLinks = doc.links ?? [];
+  if (payloadLinks.length !== storedLinks.length) return true;
+  for (let index = 0; index < payloadLinks.length; index += 1) {
+    const sent = payloadLinks[index];
+    const stored = storedLinks[index];
+    if (sent.node !== stored.node) return true;
+    if ((sent.context ?? "") !== (stored.context ?? "")) return true;
+    if ((sent.relationships ?? []).join("\n") !== (stored.relationships ?? []).join("\n")) return true;
+  }
+
+  // The payload carries command fields only for command documents.
+  if (doc.type === "command") {
+    if (state.name !== (doc.name ?? "")) return true;
+    if (state.run !== (doc.run ?? "")) return true;
+    let expectedEnv: Record<string, string>;
+    try {
+      expectedEnv = parseEnv(state.env);
+    } catch {
+      // Malformed env cannot be compared to the payload that would be sent;
+      // save anyway so the existing validation error surfaces as before.
+      return true;
+    }
+    const storedEnv = doc.env ?? {};
+    const expectedKeys = Object.keys(expectedEnv);
+    const storedKeys = Object.keys(storedEnv);
+    if (expectedKeys.length !== storedKeys.length) return true;
+    for (const key of expectedKeys) {
+      if (expectedEnv[key] !== storedEnv[key]) return true;
+    }
+  }
+
+  return false;
+}
+
+/** True when the home save payload built from `state` differs from the home
+ *  document the server last acknowledged. The body is compared in the exact
+ *  normalized form the payload sends; a missing baseline fails open. */
+export function homePayloadDiffers(
+  acknowledged: HomeResponse | undefined,
+  state: HomeFormState,
+): boolean {
+  if (acknowledged === undefined) return true;
+  if (state.title !== acknowledged.title) return true;
+  if (state.description !== acknowledged.description) return true;
+  if (normalizeHomeBodyForSave(state.body) !== acknowledged.body) return true;
+  if (documentBlocksDiffer(state.blocks, acknowledged.blocks)) return true;
+  return false;
+}

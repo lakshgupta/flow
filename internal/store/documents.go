@@ -12,6 +12,59 @@ import (
 // ErrNotFound is returned when a requested document does not exist.
 var ErrNotFound = errors.New("store: document not found")
 
+// ErrStaleDocument reports that an update was rejected because the snapshot it
+// was based on has already been replaced by a newer commit. Callers detect it
+// with errors.Is(err, ErrStaleDocument) and reload before retrying.
+//
+// The guard exists because every save writes a whole document body: without a
+// precondition, a client holding an in-memory copy from before another writer's
+// commit silently reverts that commit and is handed a success. The store cannot
+// infer a writer's base on its own, so callers opt in by declaring the
+// timestamp they read (Document.BaseUpdatedAt).
+var ErrStaleDocument = errors.New("store: stale document snapshot")
+
+// StaleDocumentError is the concrete ErrStaleDocument returned when a declared
+// base snapshot is older than the document's live updated_at.
+//
+// The timestamps it carries are the values actually compared, so a caller can
+// show the user how far behind their copy is.
+//
+// Detecting the conflict only needs the sentinel: errors.Is(err,
+// ErrStaleDocument) is true for this error.
+//
+// Timestamps are compared at second granularity, because that is the precision
+// documents expose to clients: a timestamp a client read back from the API must
+// never be mistaken for a stale base.
+//
+//	// The declared base deliberately replaces no other check — a zero base (the
+//
+// default) writes unconditionally, which is what creates, imports,
+// migrations, and repairs need.
+type StaleDocumentError struct {
+	// ID is the document the update targeted.
+	ID string
+	// Base is the snapshot the caller declared it was writing against.
+	Base time.Time
+	// Live is the document's updated_at at the moment the write was rejected.
+	Live time.Time
+}
+
+// Error renders the conflict. It names the document and both timestamps so a
+// failed save is diagnosable from logs alone, and it opens with the stable
+// "document conflict" phrase that transports carry verbatim to their clients:
+// the desktop app's bindings reject with this string only, so the frontend
+// detects the conflict by matching that phrase (HTTP callers use the 409 that
+// accompanies it).
+func (e StaleDocumentError) Error() string {
+	return fmt.Sprintf(
+		"document conflict: %s was updated at %s after your %s snapshot; reload and retry",
+		e.ID, formatTime(e.Live), formatTime(e.Base),
+	)
+}
+
+// Is reports the ErrStaleDocument sentinel so errors.Is works on wrapped errors.
+func (e StaleDocumentError) Is(target error) bool { return target == ErrStaleDocument }
+
 // DefaultContentFormat is the content encoding used when a document does not
 // carry one. Document bodies are Editor.js block JSON.
 const DefaultContentFormat = "editorjs"
@@ -29,6 +82,14 @@ type Document struct {
 	Tags          []string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// BaseUpdatedAt, when non-zero, is the updated_at of the snapshot the caller
+	// read and based this write on. The store rejects the write with
+	// StaleDocumentError when the live row is newer, so a writer holding a stale
+	// copy cannot silently revert another writer's commit. Zero means the call
+	// declares no precondition (a create, an import, a migration, or a repair)
+	// and the write always wins. The stored updated_at is always now(); this
+	// field is an input, never an output, and is not persisted.
+	BaseUpdatedAt time.Time
 	TaskStatus    string
 	CommandName   string
 	CommandRun    string
@@ -170,7 +231,9 @@ func (s *Store) GetDocumentByPath(path string) (Document, error) {
 
 // UpdateDocument replaces a document's fields and appends a revision only when
 // the body actually changed. The original CreatedAt is preserved and UpdatedAt
-// is bumped. The whole update runs in one transaction.
+// is bumped — unless every persisted column already equals the stored row, in
+// which case nothing is written and the stored UpdatedAt is returned unchanged.
+// The whole update runs in one transaction.
 //
 // Writers are serialized per database path inside this process and retried on
 // transient SQLite lock contention, so an overlapping save waits instead of
@@ -204,6 +267,17 @@ func (s *Store) updateDocument(doc Document) (Document, error) {
 
 // updateDocumentTx replaces a document's fields inside an existing transaction,
 // appending a revision only when the body changed. The caller commits.
+//
+// When doc.BaseUpdatedAt is set and older than the row's live updated_at the
+// write is rejected with StaleDocumentError and nothing is written, so the newer
+// commit survives.
+//
+// When every persisted column already equals the stored row the update is a
+// true no-op: the row is not rewritten, updated_at does not move, and no
+// revision is appended. The database is only written when there is a real
+// update or addition — a redundant save must not look like a commit or
+// invalidate another writer's base snapshot. The comparison is exact string
+// equality over normalized values, so anything unequal still writes.
 func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 	if strings.TrimSpace(doc.ID) == "" {
 		return Document{}, fmt.Errorf("store: document id must not be empty")
@@ -211,11 +285,20 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 
 	doc = normalizeDocument(doc)
 
-	var existingBody, existingFormat, existingCreated string
+	var existingType, existingFeatureSlug, existingGraph, existingTitle, existingDescription string
+	var existingBody, existingFormat, existingTagsJSON, existingCreated, existingUpdated string
+	var existingStatus, existingCommandName, existingCommandRun, existingPath, existingFrontmatter string
 	err := transaction.QueryRow(
-		`SELECT body_json, content_format, created_at FROM documents WHERE id = ?`,
+		`SELECT type, feature_slug, graph, title, description_text, body_json,
+		       content_format, tags_json, created_at, updated_at, task_status,
+		       command_name, command_run, path, frontmatter_json
+		FROM documents WHERE id = ?`,
 		doc.ID,
-	).Scan(&existingBody, &existingFormat, &existingCreated)
+	).Scan(
+		&existingType, &existingFeatureSlug, &existingGraph, &existingTitle, &existingDescription,
+		&existingBody, &existingFormat, &existingTagsJSON, &existingCreated, &existingUpdated,
+		&existingStatus, &existingCommandName, &existingCommandRun, &existingPath, &existingFrontmatter,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
@@ -223,14 +306,39 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 		return Document{}, fmt.Errorf("store: read document %s: %w", doc.ID, err)
 	}
 
-	doc.CreatedAt = parseTime(existingCreated)
-	doc.UpdatedAt = time.Now().UTC()
-	bodyChanged := doc.BodyJSON != existingBody || doc.ContentFormat != existingFormat
+	if err := checkBaseSnapshot(doc.ID, doc.BaseUpdatedAt, existingUpdated); err != nil {
+		return Document{}, err
+	}
 
 	tagsJSON, err := encodeTags(doc.Tags)
 	if err != nil {
 		return Document{}, err
 	}
+
+	doc.CreatedAt = parseTime(existingCreated)
+
+	unchanged := doc.Type == existingType &&
+		doc.FeatureSlug == existingFeatureSlug &&
+		doc.Graph == existingGraph &&
+		doc.Title == existingTitle &&
+		doc.Description == existingDescription &&
+		doc.BodyJSON == existingBody &&
+		doc.ContentFormat == existingFormat &&
+		tagsJSON == existingTagsJSON &&
+		doc.TaskStatus == existingStatus &&
+		doc.CommandName == existingCommandName &&
+		doc.CommandRun == existingCommandRun &&
+		doc.Path == existingPath &&
+		doc.FrontmatterJSON == existingFrontmatter
+	if unchanged {
+		// Nothing differs from the stored row: leave it untouched. The base
+		// snapshot check above already ran, so conflict semantics are unchanged.
+		doc.UpdatedAt = parseTime(existingUpdated)
+		return doc, nil
+	}
+
+	doc.UpdatedAt = time.Now().UTC()
+	bodyChanged := doc.BodyJSON != existingBody || doc.ContentFormat != existingFormat
 
 	result, err := transaction.Exec(
 		`UPDATE documents SET
@@ -300,16 +408,20 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 	}
 	defer func() { _ = transaction.Rollback() }()
 
-	var existingBody, existingFormat, existingCreated string
+	var existingBody, existingFormat, existingCreated, existingUpdated string
 	err = transaction.QueryRow(
-		`SELECT body_json, content_format, created_at FROM documents WHERE id = ?`,
+		`SELECT body_json, content_format, created_at, updated_at FROM documents WHERE id = ?`,
 		previousID,
-	).Scan(&existingBody, &existingFormat, &existingCreated)
+	).Scan(&existingBody, &existingFormat, &existingCreated, &existingUpdated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
 	if err != nil {
 		return Document{}, fmt.Errorf("store: read document %s: %w", previousID, err)
+	}
+
+	if err := checkBaseSnapshot(previousID, doc.BaseUpdatedAt, existingUpdated); err != nil {
+		return Document{}, err
 	}
 
 	doc.CreatedAt = parseTime(existingCreated)
@@ -712,4 +824,31 @@ func parseTime(value string) time.Time {
 		return time.Time{}
 	}
 	return parsed
+}
+
+// checkBaseSnapshot enforces the optimistic-concurrency precondition of a write
+// whose caller declared the snapshot it read.
+//
+// It returns a StaleDocumentError when base is older than the row's live
+// updated_at, and nil when the caller declared no base (base is zero), when the
+// stored timestamp is unreadable, or when the base is current or newer. A
+// caller that mints its own timestamps must never be blocked by clock skew, so
+// only a strictly older base is a conflict.
+//
+// The comparison is done at second granularity: documents expose their
+// updated_at to clients with second precision (internal/core formats frontmatter
+// timestamps as RFC3339), so a base echoed back from a read is at most a
+// fraction of a second below the live value and must not read as stale.
+func checkBaseSnapshot(id string, base time.Time, liveUpdated string) error {
+	if base.IsZero() {
+		return nil
+	}
+	live := parseTime(liveUpdated)
+	if live.IsZero() {
+		return nil
+	}
+	if !base.Truncate(time.Second).Before(live.Truncate(time.Second)) {
+		return nil
+	}
+	return StaleDocumentError{ID: id, Base: base, Live: live}
 }

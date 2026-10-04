@@ -97,6 +97,54 @@
           }
         }
       ]
+    },
+    {
+      "name": "highlight",
+      "markdown": "<mark>callout</mark>",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "data": {
+            "text": "<mark>callout</mark>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "highlight around inline markdown",
+      "markdown": "<mark>**callout**</mark>",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "data": {
+            "text": "<mark><b>callout</b></mark>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "text colour",
+      "markdown": "<span style=\"color: var(--flow-ink-red)\">urgent</span>",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "data": {
+            "text": "<span style=\"color: var(--flow-ink-red)\">urgent</span>"
+          }
+        }
+      ]
+    },
+    {
+      "name": "highlight inside a colour span",
+      "markdown": "<span style=\"color: var(--flow-ink-teal)\">see <mark>this</mark></span> now",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "data": {
+            "text": "<span style=\"color: var(--flow-ink-teal)\">see <mark>this</mark></span> now"
+          }
+        }
+      ]
     }
   ]
 }

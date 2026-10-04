@@ -1,14 +1,12 @@
 import { renderExcalidrawScene } from "./excalidraw-render";
 import { renderMermaidDiagramSource } from "./mermaid";
+import { splitMermaidTitle } from "./mermaid-title";
 
 /**
  * Renders diagram code blocks (mermaid, excalidraw) into print-ready inline
  * SVG for PDF export. Each rendered diagram replaces its source fence at the
  * exact position it occupied in the document.
  */
-
-const MERMAID_START_DIRECTIVE =
-  /^(?:C4(?:Context|Container|Component|Dynamic|Deployment)|graph|flowchart|erDiagram|gitGraph|gantt|info|pie|quadrantChart|xychart(?:-beta)?|requirement(?:Diagram)?|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|journey|timeline|mindmap|kanban|sankey(?:-beta)?|packet(?:-beta)?|radar-beta|block(?:-beta)?|treeView-beta|architecture|ishikawa(?:-beta)?|venn-beta|treemap|wardley-beta)\b/i;
 
 function escapeHtml(value: string): string {
   return value
@@ -18,20 +16,11 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-/** Strip a committed title line so mermaid receives pure source syntax. */
-function stripMermaidTitleLine(text: string): string {
-  const newlineIndex = text.indexOf("\n");
-  if (newlineIndex === -1) return text;
-  const firstLine = text.slice(0, newlineIndex).trim();
-  if (firstLine === "" || MERMAID_START_DIRECTIVE.test(firstLine)) {
-    return text;
-  }
-  return text.slice(newlineIndex + 1);
-}
-
 async function renderMermaidBlock(source: string, index: number): Promise<string | null> {
   try {
-    const trimmed = stripMermaidTitleLine(source).trim();
+    // A committed title line must not reach mermaid, which only accepts pure
+    // source syntax; the same rule runs in the editor block.
+    const trimmed = splitMermaidTitle(source).source.trim();
     if (trimmed === "") return null;
     const { svg } = await renderMermaidDiagramSource(trimmed, `flow-print-mermaid-${index}`);
     return `<div class="print-diagram print-diagram-mermaid"><div class="flow-mermaid-diagram flow-mermaid-diagram-ready">${svg}</div></div>`;

@@ -55,7 +55,13 @@ type UpdateDocumentPatch struct {
 	Tags        *[]string `json:"tags"`
 	CreatedAt   *string   `json:"createdAt"`
 	UpdatedAt   *string   `json:"updatedAt"`
-	Body        *string   `json:"body"`
+	// BaseUpdatedAt is the updatedAt the client read before making this change.
+	// When set, the save is rejected as a conflict if another writer has updated
+	// the document since, so a client holding a stale copy cannot silently revert
+	// a newer commit. Nil means the client declares no precondition and the write
+	// always wins — what creates, imports, migrations, and repairs need.
+	BaseUpdatedAt *string `json:"baseUpdatedAt"`
+	Body          *string `json:"body"`
 	// Blocks, when set, is Editor.js block JSON saved verbatim as the document
 	// body instead of round-tripping through markdown.
 	Blocks json.RawMessage `json:"blocks"`

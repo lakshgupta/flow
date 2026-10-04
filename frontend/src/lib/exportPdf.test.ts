@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { inkTokenDeclarations } from "./editorInkPalette";
 import { buildPrintHtml, sanitizeFilename } from "./exportPdf";
 
 describe("sanitizeFilename", () => {
@@ -29,6 +30,17 @@ describe("buildPrintHtml", () => {
     expect(html).toContain("go test ./...");
     expect(html).toContain("<h1");
     expect(html).toContain("My export");
+  });
+
+  // A coloured run stores `var(--flow-ink-*)`, so the print stylesheet has to
+  // carry the palette or the colour silently disappears from the PDF.
+  it("embeds the inline mark tokens so colours and highlights print", () => {
+    const html = buildPrintHtml([{ id: "n1", title: "n", type: "note", body: "<mark>hot</mark>" }], "x");
+
+    for (const declaration of inkTokenDeclarations("light").split("; ")) {
+      expect(html, declaration).toContain(declaration);
+    }
+    expect(html).toContain(".export-body mark{");
   });
 
   it("escapes title characters in the shell", () => {

@@ -69,7 +69,14 @@ type DocumentPatch struct {
 	Tags        *[]string
 	CreatedAt   *string
 	UpdatedAt   *string
-	Body        *string
+	// BaseUpdatedAt is the updatedAt the caller read before making this change.
+	// When set, the save is rejected with store.ErrStaleDocument if another
+	// writer has updated the document since, so a client holding a stale copy
+	// cannot silently revert a newer commit. Nil (or empty) declares no
+	// precondition and the write always wins, which creates, imports, migrations,
+	// and repairs rely on.
+	BaseUpdatedAt *string
+	Body          *string
 	// Blocks, when set, is Editor.js block JSON stored verbatim as the body
 	// instead of round-tripping through markdown.
 	Blocks *string
@@ -480,6 +487,11 @@ type HomeUpdateInput struct {
 	// Blocks, when non-empty, is Editor.js block JSON stored verbatim as the
 	// home body; Body is then derived from it for validation only.
 	Blocks string
+	// BaseUpdatedAt is the updatedAt the caller read before making this change,
+	// so a stale home copy (an editor left open across another writer's commit)
+	// is rejected instead of silently reverting it. Empty declares no
+	// precondition.
+	BaseUpdatedAt string
 }
 
 // SaveHomeDocument upserts the canonical home document in the store and
@@ -504,7 +516,11 @@ func SaveHomeDocument(root Root, input HomeUpdateInput) (markdown.WorkspaceDocum
 		Body: input.Body,
 	}
 
-	if err := persistDocument(root.FlowPath, relativePath, "home", home, input.Blocks, false); err != nil {
+	baseUpdatedAt, err := parseDeclaredBase(input.BaseUpdatedAt)
+	if err != nil {
+		return markdown.WorkspaceDocument{}, err
+	}
+	if err := persistDocumentWithBase(root.FlowPath, relativePath, "home", home, input.Blocks, false, baseUpdatedAt); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 	if err := rebuildIndex(root); err != nil {
@@ -526,6 +542,15 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 		return markdown.WorkspaceDocument{}, err
 	}
 	previousID := document.ID()
+
+	// A caller that declares the snapshot it edited gets its write rejected if
+	// another writer has committed since, instead of reverting that commit. The
+	// declaration is resolved before any work so a malformed timestamp fails
+	// fast and nothing is written.
+	baseUpdatedAt, err := declaredBaseUpdatedAt(patch.BaseUpdatedAt)
+	if err != nil {
+		return markdown.WorkspaceDocument{}, err
+	}
 
 	// An editor save sends block JSON; derive the markdown body from it so
 	// validation and reference rewrites still apply, then persist the blocks
@@ -590,7 +615,7 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	}
 
 	failIfExists := targetRelativePath != relativePath
-	if err := persistDocument(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists); err != nil {
+	if err := persistDocumentWithBase(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists, baseUpdatedAt); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 	if err := repathDocumentAttachments(root.FlowPath, assetMoves); err != nil {

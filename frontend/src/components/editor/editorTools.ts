@@ -23,6 +23,9 @@ import { MermaidBlock } from './blocktools/MermaidBlock'
 import { ExcalidrawBlock } from './blocktools/ExcalidrawBlock'
 import { MathBlock } from './blocktools/MathBlock'
 import { StrikeInline } from './blocktools/StrikeInline'
+import { HighlightInline } from './blocktools/HighlightInline'
+import { TextColorInline } from './blocktools/TextColorInline'
+import { TextStyleInline } from './blocktools/TextStyleInline'
 import { ReferenceInline, type ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
 import { FlowAttachment } from './blocktools/FlowAttachment'
 import { FlowPDF } from './blocktools/FlowPDF'
@@ -53,7 +56,14 @@ export const FLOW_BLOCK_TOOL_KEYS = [
 ] as const
 
 /** Inline tools registered globally (built-ins are added by Editor.js). */
-export const FLOW_INLINE_TOOL_KEYS = ['inlineCode', 'strike', 'reference'] as const
+export const FLOW_INLINE_TOOL_KEYS = [
+  'inlineCode',
+  'strike',
+  'reference',
+  'textStyle',
+  'highlight',
+  'textColor',
+] as const
 
 export interface FlowEditorToolOptions {
   /** Returns the document path used to place uploaded images. */
@@ -78,7 +88,16 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
   return {
     header: {
       class: Header,
-      inlineToolbar: ['bold', 'italic', 'strike', 'inlineCode', 'link'] as never,
+      // `true` (the same as the list and quote tools below) hands the block the
+      // *global* inline toolbar list from the editor config. An explicit array
+      // here does two things, both unwanted: it replaces the global list
+      // (which is how `[[doc]]` references once went missing in headings only),
+      // and Editor.js prepends its internal `convertTo` item to any *per-block*
+      // array — see `assignInlineToolsToBlockTool`, which prepends `convertTo`
+      // in the array branch and not in the `true` branch. That dropdown was the
+      // second block-style control in the selection toolbar; `textStyle`
+      // covers what it offered, so headings no longer get it.
+      inlineToolbar: true,
       shortcut: 'CMD+SHIFT+H',
     },
     // The key must equal the stored block type (see FLOW_BLOCK_TOOL_KEYS).
@@ -115,6 +134,9 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     delimiter: { class: Delimiter, shortcut: 'CMD+SHIFT+D' },
     inlineCode: { class: InlineCode, shortcut: 'CMD+E' },
     strike: { class: StrikeInline },
+    highlight: { class: HighlightInline },
+    textColor: { class: TextColorInline },
+    textStyle: { class: TextStyleInline },
     mermaid: { class: MermaidBlock, shortcut: 'CMD+SHIFT+M' },
     excalidraw: { class: ExcalidrawBlock },
     math: { class: MathBlock, shortcut: 'CMD+SHIFT+I' },

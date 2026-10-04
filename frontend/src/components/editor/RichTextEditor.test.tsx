@@ -23,32 +23,68 @@ vi.mock('@/components/ui/dialog', () => ({
  *
  * vi.hoisted keeps the fake available to the hoisted vi.mock factory.
  */
-const { FakeEditorJS, fakeEditorInstances } = vi.hoisted(() => {
+const { FakeEditorJS, fakeEditorInstances, fakeEditorBehavior } = vi.hoisted(() => {
   type FakeSavedBlock = { type: string; data: Record<string, unknown> }
   const fakeEditorInstances: InstanceType<typeof FakeEditorJSImpl>[] = []
+  /** Test switch: while true the fake withholds its `blocks` API and holds
+   *  `isReady` open until the test calls `start()`. A real Editor.js instance
+   *  looks exactly like that between construction and initialization, which is
+   *  the window a remounting host opens. */
+  const fakeEditorBehavior = { deferStart: false }
   class FakeEditorJSImpl {
     onChange: (() => void) | null = null
-    blocks: FakeSavedBlock[] = []
+    /** The editor's content: what save() serializes. */
+    savedBlocks: FakeSavedBlock[] = []
+    /** The blocks API. Editor.js attaches it only once initialization finishes,
+     *  so a freshly constructed instance has none — mirrors the real thing. */
+    blocks: { insert: (type: string, data: Record<string, unknown>) => void } | undefined
     destroyed = false
     // editorjs-undo reads editor.configuration.holder (real EditorJS API shape).
     configuration: { holder: unknown }
+    private exposeBlocks: (() => void) | null = null
 
     constructor(config: { onChange?: () => void; placeholder?: string; holder?: unknown }) {
       this.onChange = config.onChange ?? null
       this.configuration = { holder: config.holder ?? {} }
       fakeEditorInstances.push(this as unknown as InstanceType<typeof FakeEditorJSImpl>)
+
+      const blocksApi = {
+        // The real API inserts through the BlockManager; recording the saved
+        // shape is enough here, since the shell only reads it back via save().
+        insert: (type: string, data: Record<string, unknown>): void => {
+          this.savedBlocks.push({ type, data })
+        },
+      }
+      if (fakeEditorBehavior.deferStart) {
+        this.isReady = new Promise<void>((resolve) => {
+          this.exposeBlocks = () => {
+            this.blocks = blocksApi
+            resolve()
+          }
+        })
+      } else {
+        this.blocks = blocksApi
+        this.isReady = Promise.resolve()
+      }
     }
 
-    isReady = Promise.resolve()
+    isReady: Promise<void>
+
+    /** Test helper: finish initialization of a deferred fake. */
+    start(): void {
+      const expose = this.exposeBlocks
+      this.exposeBlocks = null
+      expose?.()
+    }
 
     async render(output: { blocks: FakeSavedBlock[] }): Promise<void> {
-      this.blocks = output.blocks
+      this.savedBlocks = output.blocks
       // Editor.js render() does not invoke onChange; matches real behavior so
       // pushes don't self-trigger emits.
     }
 
     async save(): Promise<{ blocks: FakeSavedBlock[] }> {
-      return { blocks: this.blocks.map((b) => ({ ...b, data: { ...b.data } })) }
+      return { blocks: this.savedBlocks.map((b) => ({ ...b, data: { ...b.data } })) }
     }
 
     destroy(): Promise<void> {
@@ -58,11 +94,11 @@ const { FakeEditorJS, fakeEditorInstances } = vi.hoisted(() => {
 
     /** Test helper: simulate a user edit by replacing blocks and firing onChange. */
     simulateUserEdit(blocks: FakeSavedBlock[]): void {
-      this.blocks = blocks
+      this.savedBlocks = blocks
       this.onChange?.()
     }
   }
-  return { FakeEditorJS: FakeEditorJSImpl, fakeEditorInstances }
+  return { FakeEditorJS: FakeEditorJSImpl, fakeEditorInstances, fakeEditorBehavior }
 })
 
 type FakeSavedBlock = { type: string; data: Record<string, unknown> }
@@ -90,6 +126,37 @@ vi.mock('editorjs-undo', () => ({
   },
 }))
 
+/**
+ * Simulate the Linux desktop drop: WebKitGTK hands dropped files over as a
+ * `text/uri-list` and leaves `dataTransfer.files` empty.
+ */
+function dropFileURI(container: HTMLElement, uriList: string): void {
+  // The drop listener is registered on the editor wrapper (capture phase), the
+  // same host the real drag lands on.
+  const wrapper = container.querySelector('.codex-editor-wrapper')
+  if (wrapper === null) {
+    throw new Error('editor wrapper not found')
+  }
+
+  const event = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', {
+    value: {
+      getData: (type: string) => (type === 'text/uri-list' ? uriList : ''),
+      types: ['text/uri-list'],
+      files: [],
+    },
+  })
+  // The drop handler reports through React state (the diagnostic banner).
+  act(() => {
+    wrapper.dispatchEvent(event)
+  })
+}
+
+/** Install the Wails binding the URI-drop path uploads through. */
+function stubWailsURIUpload(upload: (uri: string, documentPath: string) => Promise<string>): void {
+  ;(window as unknown as { go: unknown }).go = { desktop: { App: { UploadFileFromLocalPath: upload } } }
+}
+
 function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {}) {
   const onChange = vi.fn()
   const ref = { current: null as RichTextEditorHandle | null }
@@ -110,10 +177,12 @@ function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {})
 
 beforeEach(() => {
   fakeEditorInstances.length = 0
+  fakeEditorBehavior.deferStart = false
   vi.useFakeTimers()
 })
 
 afterEach(() => {
+  delete (window as unknown as { go?: unknown }).go
   vi.runOnlyPendingTimers()
   vi.useRealTimers()
 })
@@ -130,7 +199,7 @@ describe('RichTextEditor (Editor.js shell)', () => {
     renderEditor({ value: '# Title\n\n- a\n- b' })
     await makeReady()
     expect(fakeEditorInstances).toHaveLength(1)
-    expect(fakeEditorInstances[0].blocks).toEqual([
+    expect(fakeEditorInstances[0].savedBlocks).toEqual([
       { type: 'header', data: { text: 'Title', level: 1 } },
       { type: 'nested-list', data: { style: 'unordered', items: [
         { content: 'a', items: [], ordered: false },
@@ -149,7 +218,7 @@ describe('RichTextEditor (Editor.js shell)', () => {
       <RichTextEditor ref={{ current: null }} value="# Not a header" blocks={blocks} onChange={onChange} />,
     )
     await makeReady()
-    expect(fakeEditorInstances[0].blocks).toEqual(blocks)
+    expect(fakeEditorInstances[0].savedBlocks).toEqual(blocks)
     // Mounting is programmatic: no self-emit.
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -242,7 +311,7 @@ describe('RichTextEditor (Editor.js shell)', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
+    expect(instance.savedBlocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
@@ -270,7 +339,7 @@ describe('RichTextEditor (Editor.js shell)', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
+    expect(instance.savedBlocks).toEqual([{ type: 'paragraph', data: { text: 'edited' } }])
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
@@ -290,7 +359,7 @@ describe('RichTextEditor (Editor.js shell)', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(instance.blocks).toEqual([{ type: 'paragraph', data: { text: 'second doc' } }])
+    expect(instance.savedBlocks).toEqual([{ type: 'paragraph', data: { text: 'second doc' } }])
     // No self-emit: an external push does not trigger onChange.
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -306,6 +375,72 @@ describe('RichTextEditor (Editor.js shell)', () => {
       await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
     })
     expect(view.container.querySelector('.flow-editor-placeholder')).toBeNull()
+  })
+
+  it('inserts a Wails URI drop as an image block and emits it', async () => {
+    stubWailsURIUpload((uri, documentPath) => {
+      expect(uri).toBe('file:///tmp/dropped.png')
+      expect(documentPath).toBe('data/content/execution/gallery.md')
+      return Promise.resolve('/api/files?path=dropped.png')
+    })
+    const { onChange, view } = renderEditor({
+      value: 'Gallery body',
+      documentPath: 'data/content/execution/gallery.md',
+    })
+    await makeReady()
+
+    dropFileURI(view.container, 'file:///tmp/dropped.png')
+    await makeReady()
+
+    expect(fakeEditorInstances[0].savedBlocks).toEqual([
+      { type: 'paragraph', data: { text: 'Gallery body' } },
+      { type: 'image', data: { file: { url: '/api/files?path=dropped.png' } } },
+    ])
+    expect(onChange).toHaveBeenCalledWith(
+      'Gallery body\n\n![image](/api/files?path=dropped.png)\n',
+      [
+        { type: 'paragraph', data: { text: 'Gallery body' } },
+        { type: 'image', data: { file: { url: '/api/files?path=dropped.png' } } },
+      ],
+    )
+  })
+
+  it('keeps a Wails URI drop that arrives before the editor is initialized', async () => {
+    // A remounting host (a document pane switching between the center and the
+    // rail, say) constructs a new Editor.js instance, and the instance exposes
+    // no blocks API until it finishes initializing. A drop landing in that
+    // window must still produce its image block: it used to be silently lost.
+    fakeEditorBehavior.deferStart = true
+    stubWailsURIUpload(() => Promise.resolve('/api/files?path=dropped.png'))
+    const { onChange, view } = renderEditor({ value: 'Gallery body' })
+
+    const instance = fakeEditorInstances[0]
+    expect(instance.blocks).toBeUndefined()
+
+    dropFileURI(view.container, 'file:///tmp/dropped.png')
+    await makeReady()
+
+    // Nothing can be inserted yet — but nothing may be dropped either.
+    expect(instance.savedBlocks).toEqual([])
+    expect(onChange).not.toHaveBeenCalled()
+
+    // Initialization finishes: the queued block and its emit are applied.
+    await act(async () => {
+      instance.start()
+    })
+    await makeReady()
+
+    expect(instance.savedBlocks).toEqual([
+      { type: 'paragraph', data: { text: 'Gallery body' } },
+      { type: 'image', data: { file: { url: '/api/files?path=dropped.png' } } },
+    ])
+    expect(onChange).toHaveBeenCalledWith(
+      'Gallery body\n\n![image](/api/files?path=dropped.png)\n',
+      [
+        { type: 'paragraph', data: { text: 'Gallery body' } },
+        { type: 'image', data: { file: { url: '/api/files?path=dropped.png' } } },
+      ],
+    )
   })
 
   it('exposes DOC_CHANGE_EMIT_DELAY_MS for callers that await the emit window', () => {

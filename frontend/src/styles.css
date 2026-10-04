@@ -112,6 +112,20 @@
   --chart-3: #f291b2;
   --chart-4: #f2c14e;
   --chart-5: #7ab8f5;
+
+  /*
+   * Ink palette for the inline text-colour tool. The tone list, the variable
+   * names and these values live in src/lib/editorInkPalette.ts; this block is
+   * its mirror (editorInkPalette.test.ts asserts they match), and the same
+   * declarations are embedded in the PDF export.
+   */
+  --flow-ink-red: #c0392b;
+  --flow-ink-amber: #a16207;
+  --flow-ink-green: #15803d;
+  --flow-ink-teal: #0f766e;
+  --flow-ink-violet: #6d28d9;
+  --flow-ink-slate: #475569;
+  --flow-highlight-bg: color-mix(in srgb, #f2c14e 55%, transparent);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-deep: 0 4px 16px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
 
@@ -190,6 +204,15 @@
   --chart-3: #f291b2;
   --chart-4: #f2c14e;
   --chart-5: #7ab8f5;
+
+  /* Dark-theme ink palette (see the :root block above). */
+  --flow-ink-red: #f87171;
+  --flow-ink-amber: #fbbf24;
+  --flow-ink-green: #4ade80;
+  --flow-ink-teal: #2dd4bf;
+  --flow-ink-violet: #c4b5fd;
+  --flow-ink-slate: #94a3b8;
+  --flow-highlight-bg: color-mix(in srgb, #f2c14e 28%, transparent);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
   --shadow-deep: 0 8px 24px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
   --bg-paper: #141417;
@@ -3824,32 +3847,6 @@ pre {
   margin-top: 0;
 }
 
-.home-editor-content :is(h1, h2, h3) {
-  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: var(--foreground);
-}
-
-.home-editor-content h1 {
-  font-size: 1.75rem;
-  margin-top: 2rem;
-  margin-bottom: 0.75rem;
-}
-
-.home-editor-content h2 {
-  font-size: 1.375rem;
-  margin-top: 1.75rem;
-  margin-bottom: 0.5rem;
-}
-
-.home-editor-content h3 {
-  font-size: 1.125rem;
-  margin-top: 1.5rem;
-  margin-bottom: 0.5rem;
-}
-
 .home-editor-content p {
   margin-bottom: 0.75rem;
 }
@@ -5326,19 +5323,266 @@ pre {
   height: 0;
 }
 
+/*
+ * The writing column uses the pane, minus one left gutter for the block
+ * controls and a light right margin. `.ce-toolbar__actions` (the + and settings
+ * buttons, 58px) is positioned at `right: 100%` of the toolbar content, so the
+ * left gutter is what keeps those controls off the sidebar; the right one is a
+ * proportional margin so the column reads as centred instead of hugging the
+ * right edge, and stays smaller because the actions sit outside
+ * `.ce-block__content`.
+ *
+ * The left gutter is `clamp(4rem, 8%, 4.5rem)`: the 4rem floor is what the
+ * controls need (plus a few px of clearance), and the percentage lets it settle
+ * back to that floor as the pane narrows instead of staying a fixed share. At
+ * the narrowest thread panel (420px, pane ~396px) a flat 4.5rem would be 24% of
+ * the column; the clamp keeps it at 64px.
+ */
 .flow-editor-content {
-  padding-inline: clamp(0.65rem, 1.8vw, 1.15rem);
+  padding-inline: clamp(4rem, 8%, 4.5rem) clamp(1rem, 3vw, 2.5rem);
+}
+
+/*
+ * Below Editor.js's own 650px breakpoint it moves the block controls inside the
+ * text column (`.ce-toolbar__actions { right: auto }`), so reserving a gutter no
+ * longer keeps them off the text — measured at 375px, the controls start at the
+ * text's own left edge either way, while the gutter cost the column 30% of its
+ * width. Match Editor.js's breakpoint and give that space back to the text on
+ * both sides.
+ */
+@media (max-width: 650px) {
+  .flow-editor-content {
+    padding-inline: clamp(0.65rem, 1.8vw, 1.15rem);
+  }
+}
+
+/*
+ * The writing surface's own heading scale. Editor.js renders headings as
+ * `<h1 class="ce-header">`… and Tailwind Preflight resets h1-h6 to
+ * `font-size/weight: inherit`, so without these rules every level was the size
+ * of a paragraph (the equivalent rules used to live on `.home-editor-content`,
+ * a class no surface references any more).
+ *
+ * Sizes and rhythm come from that retired scale, extended down to h6 so every
+ * level the slash menu can create is distinguishable.
+ */
+.flow-editor-content :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+
+.flow-editor-content h1 {
+  font-size: 1.75rem;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+}
+
+.flow-editor-content h2 {
+  font-size: 1.375rem;
+  margin-top: 1.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.flow-editor-content h3 {
+  font-size: 1.125rem;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.flow-editor-content h4 {
+  font-size: 1rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.375rem;
+}
+
+.flow-editor-content h5 {
+  font-size: 0.9375rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.375rem;
+}
+
+.flow-editor-content h6 {
+  font-size: 0.875rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.375rem;
 }
 
 /*
  * Editor.js injects `.codex-editor__redactor { max-width: 650px; margin: 0 auto }`
- * which caps writing width well below the pane. Override it so notes use the
- * full editor width — the holder's own padding-inline provides the margin.
+ * and the same 650px cap on `.ce-block__content` and `.ce-toolbar__content`,
+ * which leaves a ~148px gutter on each side of the text in a wide pane (measured
+ * at a 982px pane). Lift all three caps so the pane is the only limit; the
+ * toolbar content stays aligned with the text because both drop their auto
+ * margins and both sit inside the same holder padding.
  */
 .flow-editor-content .codex-editor__redactor {
   max-width: none;
   margin: 0;
   padding-inline: 0;
+}
+
+.flow-editor-content .ce-block__content,
+.flow-editor-content .ce-toolbar__content {
+  max-width: none;
+  margin: 0;
+}
+
+/*
+ * Inline marks. A coloured run stores `var(--flow-ink-<tone>)`, so it reads the
+ * token above and follows the theme instead of baking in a colour; highlight is
+ * a token too, because the browser default (black text on yellow in both
+ * themes) is unreadable on the dark background.
+ */
+.flow-editor-content mark {
+  padding: 0 0.15rem;
+  border-radius: 0.2rem;
+  background: var(--flow-highlight-bg);
+  color: inherit;
+}
+
+/*
+ * A whole-run list selection (`lib/listSelection`). The browser paints the text
+ * of the range it was given, but a run is item-granular, so mark the items
+ * themselves — the run then reads as one unit instead of as a few stray lines
+ * of highlighted text.
+ */
+.flow-editor-content .cdx-nested-list__item[data-flow-list-selected] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+/* The palette button keeps a hint of the feature's tone. */
+.flow-ink-tool-button {
+  font-weight: 600;
+  border-bottom: 2px solid var(--flow-ink-slate);
+  padding-bottom: 1px;
+}
+
+/*
+ * The text-style button shows the style the caret is in plus a caret, so it
+ * reads as a menu rather than as a second block-conversion control (Editor.js's
+ * own "Convert to" item sits at the other end of the same toolbar; see
+ * docs/architecture.md). Blocks the control cannot convert hide the item
+ * entirely, so there is no dead button to explain.
+ */
+.flow-text-style-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  width: auto;
+  padding-inline: 0.25rem;
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: -0.01em;
+}
+
+.flow-text-style-caret {
+  font-size: 0.55rem;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+/*
+ * The marker glyph needs no colour of its own: it is drawn in the toolbar's
+ * current text colour, and the palette / highlight tools next to it carry the
+ * colour. Keeping it monochrome is what stops it from being read as a swatch.
+ */
+.flow-highlight-tool-button svg {
+  display: block;
+}
+
+/*
+ * Inline tool popovers (the colour palette, the turn-into menu). They are
+ * body-level, positioned by the tool from the run's own rect, so the editor
+ * never contains popover markup that an autosave could serialize.
+ */
+.flow-ink-picker,
+.flow-turn-into {
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-deep);
+}
+
+.flow-ink-picker-option,
+.flow-turn-into-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.flow-ink-picker-option:hover,
+.flow-turn-into-option:hover {
+  border-color: var(--border);
+  background: var(--secondary);
+}
+
+.flow-ink-picker-swatch {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+}
+
+.flow-ink-picker-default {
+  color: var(--muted-foreground);
+}
+
+/* The text-style menu shows the glyph and the style name of each level. */
+.flow-turn-into {
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 9.5rem;
+}
+
+.flow-turn-into-title {
+  padding: 0.1rem 0.35rem 0.3rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.flow-turn-into-option {
+  justify-content: flex-start;
+}
+
+.flow-turn-into-option-label {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 1.6rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.flow-turn-into-option-current {
+  border-color: var(--border);
+  background: var(--secondary);
+  font-weight: 600;
+}
+
+.flow-turn-into-option-current .flow-turn-into-option-label {
+  color: var(--primary);
 }
 
 /* Local block tools ------------------------------------------------------- */
@@ -5419,9 +5663,18 @@ pre {
   gap: 0.45rem;
 }
 
+/* Control row shared by the diagram blocks: the edit button and the inline
+   title sit on one line above the diagram, so the title reads as that block's
+   heading rather than as another stacked control. */
+.flow-diagram-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .flow-excalidraw-block-open,
 .flow-mermaid-block-open {
-  align-self: flex-start;
+  flex: 0 0 auto;
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
   font-weight: 600;
@@ -5430,6 +5683,51 @@ pre {
   border-radius: 0.4rem;
   background: color-mix(in srgb, var(--popover) 90%, transparent);
   cursor: pointer;
+}
+
+/* Inline title of a diagram block, shared by Excalidraw and Mermaid. The field
+   doubles as the display: empty, the grayed placeholder is all it shows. */
+.flow-diagram-title {
+  max-width: 100%;
+  padding: 0.1rem 0.2rem;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.3rem;
+  outline: none;
+}
+
+.flow-diagram-title::placeholder {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.flow-diagram-title:focus {
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--popover) 90%, transparent);
+}
+
+.flow-diagram-title:disabled {
+  cursor: not-allowed;
+}
+
+/* Inside the control row the title takes the rest of the line, so the whole
+   run of empty space beside the button is editable. */
+.flow-diagram-block-actions .flow-diagram-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.flow-diagram-title--static {
+  cursor: default;
+}
+
+/* A reader sees no title slot at all when the block has no title. */
+.flow-diagram-title--empty {
+  display: none;
 }
 
 .flow-excalidraw-block-summary {

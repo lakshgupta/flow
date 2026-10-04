@@ -1,5 +1,6 @@
 import { markdownToHTML } from "../richText";
 import { requestJSON } from "./api";
+import { highlightValue, inkTokenDeclarations } from "./editorInkPalette";
 import { renderPrintDiagrams } from "./print-diagrams";
 import type { DocumentResponse } from "../types";
 
@@ -42,7 +43,7 @@ export function buildPrintHtml(nodes: PrintNode[], filenameTitle: string): strin
   const style = `
     @page { margin: 1.8cm 1.6cm; size: A4; }
     @media print { .no-print { display: none; } }
-    :root { --border: #e8e8e8; --muted:#f6f6f6; --foreground:#111827; --primary:#7c8cf8; --muted-foreground:#6b7280; --card:#ffffff; }
+    :root { --border: #e8e8e8; --muted:#f6f6f6; --foreground:#111827; --primary:#7c8cf8; --muted-foreground:#6b7280; --card:#ffffff; ${inkTokenDeclarations("light")} }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; color: var(--foreground); background: #fff; line-height: 1.6; }
     .export-cover { padding: 2.5rem 0 1.5rem; border-bottom: 1px solid var(--border); margin-bottom: 1.5rem; }
@@ -61,6 +62,7 @@ export function buildPrintHtml(nodes: PrintNode[], filenameTitle: string): strin
     .export-body ul,.export-body ol{ margin: 0.3em 0 0.8em; padding-left: 1.4rem; }
     .export-body li::marker{ color: #7c8cf8; }
     .export-body a{ color: var(--primary); }
+    .export-body mark{ background: ${highlightValue("light")}; color: inherit; padding: 0 .15rem; border-radius: .2rem; }
     .export-body code{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.88em; background: #f3f4f6; padding: 0.15em 0.35em; border-radius: 6px; }
     .export-body pre{ background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 0.9em 1em; overflow-x: auto; }
     .export-body pre code{ background: none; padding: 0; }

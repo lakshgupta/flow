@@ -5,8 +5,10 @@
  * the markdown codec maps ` ```mermaid ` fenced blocks to — so a mermaid
  * block round-trips to markdown and back unchanged. The block shows the
  * rendered diagram (capped and centred) with an **Edit source** button that
- * opens the source in an overlay with a live preview. Clicking the diagram
- * enlarges it in the shared zoom/pan dialog. Rendering goes through
+ * opens the source in an overlay with a live preview, and an inline title field
+ * whose value is stored as the source's first line — the `mermaid-title`
+ * convention, which is why the title line never reaches the renderer. Clicking
+ * the diagram enlarges it in the shared zoom/pan dialog. Rendering goes through
  * `renderMermaidDiagramSource` (same mermaid module the rest of the app uses;
  * strict security level preserved).
  */
@@ -14,6 +16,8 @@
 import type { API, BlockTool, BlockToolData } from '@editorjs/editorjs'
 import { openDiagramLightbox } from '../../../lib/diagramLightbox'
 import { renderMermaidDiagramSource } from '../../../lib/mermaid'
+import { splitMermaidTitle, withMermaidTitle } from '../../../lib/mermaid-title'
+import { createTitleField } from './titleField'
 
 export interface MermaidBlockData extends BlockToolData {
   code: string
@@ -31,9 +35,17 @@ export class MermaidBlock implements BlockTool {
     holder: HTMLElement
     preview: HTMLElement | null
   } = { holder: null as unknown as HTMLElement, preview: null }
+  /** Control row holding the edit button and the title field (edit mode only). */
+  private actionsRow: HTMLElement | null = null
+  /** The inline title control, replaced in place whenever the title changes. */
+  private titleField: HTMLElement | null = null
   /** Guards the inline preview against a superseded render. */
   private renderSequence = 0
   private previewTimer: number | null = null
+  /** Closes the source-editor overlay while it is open; null once it is closed. */
+  private closeSourceEditor: (() => void) | null = null
+  /** Set once the block is torn down, so a late close does not repaint it. */
+  private disposed = false
 
   static get toolbox() {
     return {
@@ -67,20 +79,56 @@ export class MermaidBlock implements BlockTool {
       }
     })
 
-    // Read-only readers get the diagram but no source affordance.
+    // Read-only readers get the diagram but no source affordance, and so no
+    // control row either: the static title needs no button to sit beside.
     if (!this.readOnly) {
+      const actions = document.createElement('div')
+      actions.classList.add('flow-diagram-block-actions')
       const editButton = document.createElement('button')
       editButton.type = 'button'
       editButton.classList.add('flow-mermaid-block-open')
       editButton.textContent = 'Edit source'
       editButton.addEventListener('click', () => this.openSourceEditor())
-      holder.appendChild(editButton)
+      actions.appendChild(editButton)
+      this.actionsRow = actions
+      holder.appendChild(actions)
     }
 
     holder.appendChild(preview)
     this.nodes = { holder, preview }
+    this.mountTitleField()
     this.schedulePreview()
     return holder
+  }
+
+  /**
+   * Place the title field beside the edit button (or replace the mounted one),
+   * reading the stored title back out of the source.
+   */
+  private mountTitleField(): void {
+    const field = createTitleField({
+      value: splitMermaidTitle(this.data.code).title,
+      readOnly: this.readOnly,
+      onCommit: (title) => this.commitTitle(title),
+    })
+    const previous = this.titleField
+    this.titleField = field
+    if (previous !== null) {
+      previous.replaceWith(field)
+      return
+    }
+    const actions = this.actionsRow
+    if (actions !== null) {
+      actions.appendChild(field)
+      return
+    }
+    this.nodes.holder.insertBefore(field, this.nodes.preview)
+  }
+
+  /** Store the title as the source's first line; the line never renders. */
+  private commitTitle(title: string): void {
+    this.data.code = withMermaidTitle(this.data.code, title)
+    this.schedulePreview()
   }
 
   /**
@@ -136,7 +184,11 @@ export class MermaidBlock implements BlockTool {
     if (this.previewTimer !== null) window.clearTimeout(this.previewTimer)
     const preview = this.nodes.preview
     if (!preview) return
-    const source = this.data.code
+    // The title line is not mermaid syntax, so only the body is rendered. The
+    // staleness check still compares the raw source, because that — not the
+    // stripped body — is what changes when the title changes.
+    const raw = this.data.code
+    const source = splitMermaidTitle(raw).source
     if (source.trim() === '') {
       preview.innerHTML = ''
       preview.classList.remove('flow-mermaid-block-preview--error')
@@ -148,7 +200,7 @@ export class MermaidBlock implements BlockTool {
       void this.renderInto(
         preview,
         source,
-        () => sequence !== this.renderSequence || this.data.code !== source,
+        () => sequence !== this.renderSequence || this.data.code !== raw,
         `flow-mermaid-${Date.now()}-${sequence}`,
         'flow-mermaid-block-preview--error',
       ).then(() => {
@@ -165,6 +217,10 @@ export class MermaidBlock implements BlockTool {
    * single source of truth, written on every keystroke.
    */
   private openSourceEditor(): void {
+    // One editor at a time: a second open would otherwise orphan the first
+    // overlay's close handle and leak it in document.body.
+    this.closeSourceEditor?.()
+
     const overlay = document.createElement('div')
     overlay.classList.add('flow-mermaid-editor-overlay')
     overlay.setAttribute('role', 'dialog')
@@ -200,7 +256,9 @@ export class MermaidBlock implements BlockTool {
 
     const scheduleEditorPreview = () => {
       if (editorTimer !== null) window.clearTimeout(editorTimer)
-      const source = textarea.value
+      // Same split as the inline preview: the title line stays in the textarea
+      // (it is part of the stored source) but never reaches mermaid.
+      const source = splitMermaidTitle(textarea.value).source
       if (source.trim() === '') {
         preview.innerHTML = ''
         preview.classList.remove('flow-mermaid-editor-preview--error')
@@ -224,12 +282,20 @@ export class MermaidBlock implements BlockTool {
     const close = () => {
       if (closed) return
       closed = true
+      this.closeSourceEditor = null
       // Drop any pending render before the panel goes away.
       if (editorTimer !== null) window.clearTimeout(editorTimer)
       document.removeEventListener('keydown', onKeyDown)
       overlay.remove()
+      // Repainting the block's own controls only makes sense while the block is
+      // still mounted; teardown closes the overlay on the way out.
+      if (this.disposed) return
+      // The textarea can have added, changed, or removed the title line, so the
+      // field reads the source back rather than trusting what it last showed.
+      this.mountTitleField()
       this.schedulePreview()
     }
+    this.closeSourceEditor = close
 
     textarea.addEventListener('input', () => {
       this.data.code = textarea.value
@@ -250,10 +316,31 @@ export class MermaidBlock implements BlockTool {
     return { code: this.data.code, lang: 'mermaid' }
   }
 
-  removed(): void {
-    if (this.previewTimer !== null) window.clearTimeout(this.previewTimer)
+  /**
+   * Release everything this block owns: the debounced inline preview, any
+   * in-flight render, and the source-editor overlay. Editor.js calls
+   * `removed()` when the block leaves the document and `destroy()` when the
+   * editor itself is destroyed — `BlockManager.destroy()` never fires
+   * `removed()` — so both paths have to tear down.
+   */
+  private teardown(): void {
+    this.disposed = true
+    this.closeSourceEditor?.()
+    if (this.previewTimer !== null) {
+      window.clearTimeout(this.previewTimer)
+      this.previewTimer = null
+    }
     // Invalidate any in-flight render so it cannot paint into a detached node.
     this.renderSequence += 1
+  }
+
+  removed(): void {
+    this.teardown()
     void this.api
+  }
+
+  /** Editor.js calls this when the editor is destroyed, where `removed()` never fires. */
+  destroy(): void {
+    this.teardown()
   }
 }

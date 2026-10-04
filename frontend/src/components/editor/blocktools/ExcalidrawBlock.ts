@@ -7,15 +7,17 @@
  * ` ```excalidraw ` fenced blocks — so drawings round-trip to markdown.
  *
  * The block shows the drawing inline as an SVG thumbnail (the shared print
- * export path) and edits it in a fixed-position overlay opened from the
- * "Edit drawing" button. Clicking the thumbnail opens a large dialog where the
- * drawing can be zoomed and panned; both are scoped to that dialog, so the
- * document itself never zooms or scrolls.
+ * export path), an inline title field backed by the envelope's `flowTitle`, and
+ * edits the scene in a fixed-position overlay opened from the "Edit drawing"
+ * button. Clicking the thumbnail opens a large dialog where the drawing can be
+ * zoomed and panned; both are scoped to that dialog, so the document itself
+ * never zooms or scrolls.
  */
 
 import type { API, BlockTool, BlockToolData } from '@editorjs/editorjs'
 import { openDiagramLightbox } from '../../../lib/diagramLightbox'
 import { renderExcalidrawScene } from '../../../lib/excalidraw-render'
+import { createTitleField } from './titleField'
 
 export interface ExcalidrawBlockData extends BlockToolData {
   code: string
@@ -27,17 +29,53 @@ type SceneEnvelope = {
   flowTitle?: unknown
 }
 
+type ParsedEnvelope = {
+  elementCount: number
+  title: string
+  /**
+   * False only for content we must not rewrite. Empty content is writable: a
+   * brand-new block has no envelope yet and still deserves a title.
+   */
+  parsed: boolean
+}
+
 /** Parse the envelope defensively; corrupt content yields an empty scene. */
-function parseEnvelope(text: string): { elementCount: number; title: string } {
+function parseEnvelope(text: string): ParsedEnvelope {
+  if (text.trim() === '') return { elementCount: 0, title: '', parsed: true }
   try {
-    const data = JSON.parse(text) as SceneEnvelope
+    const data = JSON.parse(text) as SceneEnvelope | null
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      return { elementCount: 0, title: '', parsed: false }
+    }
     return {
       elementCount: Array.isArray(data.elements) ? data.elements.length : 0,
-      title: typeof data.flowTitle === 'string' ? data.flowTitle : '',
+      title: typeof data.flowTitle === 'string' ? data.flowTitle.trim() : '',
+      parsed: true,
     }
   } catch {
-    return { elementCount: 0, title: '' }
+    return { elementCount: 0, title: '', parsed: false }
   }
+}
+
+/**
+ * Store `title` in the envelope's `flowTitle`, or remove the key when the title
+ * is cleared. Unparsable content is returned untouched: a title must never be
+ * written into a scene we cannot read.
+ */
+export function setEnvelopeTitle(text: string, title: string): string {
+  if (!parseEnvelope(text).parsed) return text
+
+  const envelope = (text.trim() === '' ? {} : JSON.parse(text)) as Record<string, unknown>
+  const normalized = title.replace(/\s+/g, ' ').trim()
+  if (normalized === '') {
+    delete envelope.flowTitle
+    // A title was the only thing this envelope carried, so clearing it returns
+    // the block to the empty state it started in.
+    return Object.keys(envelope).length === 0 ? '' : JSON.stringify(envelope)
+  }
+
+  envelope.flowTitle = normalized
+  return JSON.stringify(envelope)
 }
 
 export class ExcalidrawBlock implements BlockTool {
@@ -49,8 +87,16 @@ export class ExcalidrawBlock implements BlockTool {
     preview: HTMLElement | null
     summary: HTMLElement | null
   } = { holder: null as unknown as HTMLElement, preview: null, summary: null }
+  /** Control row holding the edit button and the title field (edit mode only). */
+  private actionsRow: HTMLElement | null = null
+  /** The inline title control, replaced in place whenever the title changes. */
+  private titleField: HTMLElement | null = null
   /** Guards against a late export painting a superseded scene. */
   private renderSequence = 0
+  /** Closes the canvas overlay while it is open; null once it is closed. */
+  private closeCanvas: (() => void) | null = null
+  /** Set once the block is torn down, so a late close does not repaint it. */
+  private disposed = false
 
   static get toolbox() {
     return {
@@ -93,29 +139,71 @@ export class ExcalidrawBlock implements BlockTool {
     summary.classList.add('flow-excalidraw-block-summary')
     this.renderSummary(summary)
 
-    // Read-only readers get the drawing but no edit affordance.
+    // Read-only readers get the drawing but no edit affordance, and so no
+    // control row either: the static title needs no button to sit beside.
     if (!this.readOnly) {
+      const actions = document.createElement('div')
+      actions.classList.add('flow-diagram-block-actions')
       const editButton = document.createElement('button')
       editButton.type = 'button'
       editButton.classList.add('flow-excalidraw-block-open')
       editButton.textContent = 'Edit drawing'
       editButton.addEventListener('click', () => this.openCanvas())
-      holder.appendChild(editButton)
+      actions.appendChild(editButton)
+      this.actionsRow = actions
+      holder.appendChild(actions)
     }
 
     holder.appendChild(preview)
     holder.appendChild(summary)
     this.nodes = { holder, preview, summary }
+    this.mountTitleField()
     this.renderPreview()
     return holder
   }
 
+  /**
+   * Place the title field beside the edit button (or replace the mounted one),
+   * reading the stored title back out of the envelope.
+   */
+  private mountTitleField(): void {
+    const { title, parsed } = parseEnvelope(this.data.code)
+    const field = createTitleField({
+      value: title,
+      readOnly: this.readOnly,
+      disabled: !parsed,
+      onCommit: (next) => this.commitTitle(next),
+    })
+    const previous = this.titleField
+    this.titleField = field
+    if (previous !== null) {
+      previous.replaceWith(field)
+      return
+    }
+    const actions = this.actionsRow
+    if (actions !== null) {
+      actions.appendChild(field)
+      return
+    }
+    this.nodes.holder.insertBefore(field, this.nodes.preview)
+  }
+
+  /** The title lives in the envelope, so committing rewrites the stored JSON. */
+  private commitTitle(title: string): void {
+    this.data.code = setEnvelopeTitle(this.data.code, title)
+    if (this.nodes.summary) this.renderSummary(this.nodes.summary)
+    this.renderPreview()
+  }
+
+  /**
+   * The element count only: the title has its own field now, so repeating it
+   * here would print it twice.
+   */
   private renderSummary(summary: HTMLElement): void {
-    const { elementCount, title } = parseEnvelope(this.data.code)
-    summary.textContent = title
-      ? `Drawing: ${title} (${elementCount} element${elementCount === 1 ? '' : 's'})`
-      : elementCount > 0
-        ? `Drawing (${elementCount} element${elementCount === 1 ? '' : 's'})`
+    const { elementCount } = parseEnvelope(this.data.code)
+    summary.textContent =
+      elementCount > 0
+        ? `${elementCount} element${elementCount === 1 ? '' : 's'}`
         : 'Empty drawing — open the canvas to sketch.'
   }
 
@@ -160,6 +248,10 @@ export class ExcalidrawBlock implements BlockTool {
 
   /** Mount the Excalidraw canvas in a modal overlay and edit the scene. */
   private openCanvas(): void {
+    // One canvas at a time: a second open would otherwise orphan the first
+    // overlay's close handle and leak its React root.
+    this.closeCanvas?.()
+
     const overlay = document.createElement('div')
     overlay.classList.add('flow-excalidraw-overlay')
 
@@ -179,14 +271,23 @@ export class ExcalidrawBlock implements BlockTool {
     const close = () => {
       if (closed) return
       closed = true
+      this.closeCanvas = null
       void rootMountPromise.then(() => {
         mountedRoot?.unmount()
         mountedRoot = null
         overlay.remove()
-        // Pick up whatever the canvas changed while it was open.
+        // Repainting the block's own controls only makes sense while the block
+        // is still mounted; teardown closes the canvas on the way out.
+        if (this.disposed) return
+        // Pick up whatever the canvas changed while it was open. The field is
+        // re-mounted because a corrupt envelope becomes readable once the
+        // canvas has written a valid one.
+        this.mountTitleField()
+        if (this.nodes.summary) this.renderSummary(this.nodes.summary)
         this.renderPreview()
       })
     }
+    this.closeCanvas = close
     const closeButton = document.createElement('button')
     closeButton.type = 'button'
     closeButton.textContent = 'Close editor'
@@ -228,15 +329,20 @@ export class ExcalidrawBlock implements BlockTool {
               appState: any,
               files: any,
             ) => {
-              const envelope = {
+              const envelope: Record<string, unknown> = {
                 type: 'excalidraw',
                 version: 2,
                 source: 'flow',
                 elements,
                 appState: { viewBackgroundColor: appState?.viewBackgroundColor },
                 files,
-                flowCanvasHeight: 480,
               }
+              // The canvas knows nothing about the title, so every rebuild has
+              // to carry it over or the first edit would erase it. An unset
+              // title stays absent rather than becoming an empty string.
+              const { title } = parseEnvelope(this.data.code)
+              if (title !== '') envelope.flowTitle = title
+              envelope.flowCanvasHeight = 480
               this.data.code = JSON.stringify(envelope)
               if (this.nodes.summary) this.renderSummary(this.nodes.summary)
             },
@@ -263,9 +369,27 @@ export class ExcalidrawBlock implements BlockTool {
     return { code: this.data.code, lang: 'excalidraw' }
   }
 
-  removed(): void {
+  /**
+   * Release everything this block owns: the canvas overlay (and the React root
+   * it mounted) plus any in-flight thumbnail render. Editor.js calls
+   * `removed()` when the block leaves the document and `destroy()` when the
+   * editor itself is destroyed — `BlockManager.destroy()` never fires
+   * `removed()` — so both paths have to tear down.
+   */
+  private teardown(): void {
+    this.disposed = true
+    this.closeCanvas?.()
     // Invalidate any in-flight thumbnail render so it cannot paint into a
     // detached node.
     this.renderSequence += 1
+  }
+
+  removed(): void {
+    this.teardown()
+  }
+
+  /** Editor.js calls this when the editor is destroyed, where `removed()` never fires. */
+  destroy(): void {
+    this.teardown()
   }
 }

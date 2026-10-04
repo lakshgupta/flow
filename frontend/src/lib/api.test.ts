@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { buildSearchRequestPath, loadWorkspaceSnapshot, requestJSON } from "./api";
+import { buildSearchRequestPath, isDocumentConflict, loadWorkspaceSnapshot, requestJSON } from "./api";
 
 describe("buildSearchRequestPath", () => {
   it("builds path with all filters trimmed", () => {
@@ -34,6 +34,34 @@ describe("requestJSON", () => {
   it("throws generic status when non-JSON error", async () => {
     globalThis.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: "Server Error", json: async () => { throw new Error("not json"); } } as unknown as Response));
     await expect(requestJSON("/api/workspace")).rejects.toThrow("500 Server Error");
+  });
+
+  it("keeps the status on the error object", async () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 409, statusText: "Conflict", json: async () => ({ error: "document conflict: note-1 was updated" }) } as Response));
+    await expect(requestJSON("/api/documents/note-1")).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("isDocumentConflict", () => {
+  it("detects the HTTP conflict status", () => {
+    const error = Object.assign(new Error("Conflict"), { status: 409 });
+    expect(isDocumentConflict(error)).toBe(true);
+  });
+
+  it("detects the store's conflict text, which is all the Wails bindings carry", () => {
+    // The desktop app's bindings reject with the Go error string and no status,
+    // so this match is what makes the reload path work there. It depends on the
+    // "document conflict" prefix in store.StaleDocumentError.Error().
+    const message =
+      "save home document: document conflict: home was updated at 2026-09-27T21:10:12Z after your 2026-09-27T21:09:33Z snapshot; reload and retry";
+    expect(isDocumentConflict(new Error(message))).toBe(true);
+  });
+
+  it("ignores unrelated failures", () => {
+    expect(isDocumentConflict(new Error("500 Internal Server Error"))).toBe(false);
+    expect(isDocumentConflict(Object.assign(new Error("Not Found"), { status: 404 }))).toBe(false);
+    expect(isDocumentConflict("document conflict")).toBe(false);
+    expect(isDocumentConflict(null)).toBe(false);
   });
 });
 

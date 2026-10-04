@@ -7,14 +7,27 @@
  * converter between markdown inline spans and exactly the HTML vocabulary
  * Editor.js produces:
  *
- *   markdown            HTML
- *   --------            ----
- *   **x** / __x__   →   <b>x</b>
- *   *x* / _x_       →   <i>x</i>
- *   ~~x~~           →   <s>x</s>
- *   `x`             →   <code>x</code>
- *   [t](href)       →   <a href="...">t</a>
- *   hard break      →   <br>
+ *   markdown                     HTML
+ *   --------                     ----
+ *   **x** / __x__            →   <b>x</b>
+ *   *x* / _x_                →   <i>x</i>
+ *   ~~x~~                    →   <s>x</s>
+ *   `x`                      →   <code>x</code>
+ *   [t](href)                →   <a href="...">t</a>
+ *   <mark>x</mark>           →   <mark>x</mark>
+ *   <span style="color: …"> →   <span style="color: …">
+ *   hard break               →   <br>
+ *
+ * `<mark>` and a colour `<span>` are the only **raw inline HTML** the codec
+ * passes through, because the inline toolbar's highlight / text-colour tools
+ * produce exactly those two forms (see docs/architecture.md). Everything else
+ * keeps the established behaviour — unwrapped HTML→markdown, escaped
+ * markdown→HTML — so a document that contains ordinary inline HTML still reads
+ * as literal text instead of being injected into the editor.
+ *
+ * Closing tags are only passed through when their opening tag was, which keeps
+ * an orphan `</span>` literal (`&lt;/span&gt;`): as a tag the browser would drop
+ * it, and the document would lose text on the next round-trip.
  *
  * Flow-specific links (wiki-style references, dates, assets) are ordinary
  * markdown links with special hrefs, so they pass through as plain <a> tags
@@ -24,6 +37,8 @@
  * This is the scoped HTML→markdown converter for editor content: it only ever
  * sees the tags above, which keeps conversion deterministic.
  */
+
+import { inkColorFromStyle, isInkColorValue, isInkStyle } from '../lib/editorInkPalette'
 
 /** Inline markdown AST node (subset of mdast phrasing content we map). */
 type MdastInlineNode = {
@@ -42,8 +57,64 @@ export function escapeHTML(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/**
+ * Raw inline tags currently open, so a closing tag is only passed through when
+ * its opening tag was (see `allowedRawInlineHTML`). Shared by every node of one
+ * inline run.
+ */
+export interface RawInlineState {
+  open: string[]
+}
+
+/**
+ * Tag shape of a raw inline fragment: optional slash, name, attributes, optional
+ * self-closing slash. Attributes are validated per tag, not parsed generically.
+ */
+const RAW_TAG_PATTERN = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^>]*)?)\s*(\/?)>$/
+
+/** The value of an attributes string that is exactly one quoted `style`. */
+function soleStyleAttribute(attributes: string): string | null {
+  const match = /^style\s*=\s*("([^"]*)"|'([^']*)')$/.exec(attributes.trim())
+  if (!match) return null
+  return match[2] ?? match[3] ?? ''
+}
+
+/**
+ * The raw inline HTML forms the codec passes through, or null when the fragment
+ * must be escaped. Returns the canonical spelling of an allowed tag.
+ */
+function allowedRawInlineHTML(value: string, state: RawInlineState): string | null {
+  const match = RAW_TAG_PATTERN.exec(value.trim())
+  if (!match) return null
+  const [, closing, rawName, rawAttributes] = match
+  const name = rawName.toLowerCase()
+
+  if (closing === '/') {
+    const index = state.open.lastIndexOf(name)
+    if (index < 0) return null
+    state.open.splice(index, 1)
+    return `</${name}>`
+  }
+
+  if (name === 'mark') {
+    // Highlight is a boolean mark: attributes are not part of the codec's
+    // vocabulary, so they are dropped rather than making the tag literal text.
+    state.open.push('mark')
+    return '<mark>'
+  }
+
+  if (name === 'span') {
+    const style = soleStyleAttribute(rawAttributes)
+    if (style === null || !isInkStyle(style)) return null
+    state.open.push('span')
+    return `<span style="color: ${inkColorFromStyle(style)}">`
+  }
+
+  return null
+}
+
 /** Convert an mdast inline node tree into the HTML fragment Editor.js stores. */
-export function mdastInlineToHTML(node: MdastInlineNode): string {
+export function mdastInlineToHTML(node: MdastInlineNode, state: RawInlineState = { open: [] }): string {
   switch (node.type) {
     case 'text':
       return escapeHTML(node.value ?? '')
@@ -51,11 +122,11 @@ export function mdastInlineToHTML(node: MdastInlineNode): string {
       // Markdown hard break (two trailing spaces or backslash) → <br>.
       return '<br>'
     case 'strong':
-      return `<b>${inlineChildren(node)}</b>`
+      return `<b>${inlineChildren(node, state)}</b>`
     case 'emphasis':
-      return `<i>${inlineChildren(node)}</i>`
+      return `<i>${inlineChildren(node, state)}</i>`
     case 'delete':
-      return `<s>${inlineChildren(node)}</s>`
+      return `<s>${inlineChildren(node, state)}</s>`
     case 'inlineCode':
       // Code spans escape their content verbatim; no nested formatting.
       return `<code>${escapeHTML(node.value ?? '')}</code>`
@@ -64,8 +135,12 @@ export function mdastInlineToHTML(node: MdastInlineNode): string {
       // re-serialized by contenteditable (getAttribute returns the decoded
       // value, so the markdown round-trip is stable).
       const href = (node.url ?? '').replace(/&/g, '&amp;').replace(/"/g, '%22')
-      return `<a href="${href}">${inlineChildren(node)}</a>`
+      return `<a href="${href}">${inlineChildren(node, state)}</a>`
     }
+    case 'html':
+      // Raw inline HTML: only the two forms the editor itself writes survive;
+      // anything else is escaped so it cannot inject markup into the editor.
+      return allowedRawInlineHTML(node.value ?? '', state) ?? escapeHTML(node.value ?? '')
     default:
       // Unknown inline node: fall back to its text content so nothing is
       // silently dropped (callers can also reject the whole block earlier).
@@ -73,8 +148,8 @@ export function mdastInlineToHTML(node: MdastInlineNode): string {
   }
 }
 
-function inlineChildren(node: MdastInlineNode): string {
-  return (node.children ?? []).map(mdastInlineToHTML).join('')
+function inlineChildren(node: MdastInlineNode, state: RawInlineState): string {
+  return (node.children ?? []).map((child) => mdastInlineToHTML(child, state)).join('')
 }
 
 function inlineTextValue(node: MdastInlineNode): string {
@@ -84,7 +159,8 @@ function inlineTextValue(node: MdastInlineNode): string {
 
 /** Render a list of mdast inline nodes (a paragraph's children) to HTML. */
 export function mdastInlineChildrenToHTML(children: MdastInlineNode[] | undefined): string {
-  return (children ?? []).map(mdastInlineToHTML).join('')
+  const state: RawInlineState = { open: [] }
+  return (children ?? []).map((child) => mdastInlineToHTML(child, state)).join('')
 }
 
 // ---------------------------------------------------------------------------
@@ -111,9 +187,10 @@ function needsWhitespaceTrim(tagName: string): boolean {
 
 /**
  * Convert an HTML fragment (as stored in Editor.js block text fields) back
- * into markdown inline spans. Only the tags in TAG_TO_MARKDOWN plus
- * `a`, `br`, and plain text are recognized; anything else is unwrapped to
- * its text content (matching how Editor.js sanitizes unknown tags anyway).
+ * into markdown inline spans. Only the tags in TAG_TO_MARKDOWN plus `a`, `br`,
+ * `mark`, a flow ink `span`, and plain text are recognized; anything else -
+ * including a `span` whose `style` holds no ink colour - is unwrapped to its
+ * text content (matching how Editor.js sanitizes unknown tags anyway).
  */
 export function htmlInlineToMarkdown(html: string): string {
   const fragment = new DOMParser().parseFromString(html, 'text/html').body
@@ -158,6 +235,24 @@ function convertInlineNode(node: Node): string {
     const href = el.getAttribute('href') ?? ''
     const label = convertChildren(el)
     return `[${label}](${href})`
+  }
+
+  // Highlight travels as raw inline HTML: markdown has no mark of its own.
+  // A mark carrying attributes the codec does not own is normalised to the
+  // canonical spelling rather than dropped, so a highlight cannot go missing.
+  if (tagName === 'MARK') {
+    return `<mark>${convertChildren(el)}</mark>`
+  }
+
+  // A colour span is kept only when it paints a flow ink token; any other span
+  // (a class, a pasted inline colour) is unwrapped like before, and every
+  // declaration but the colour is dropped.
+  if (tagName === 'SPAN') {
+    const color = inkColorFromStyle(el.getAttribute('style'))
+    if (color !== null && isInkColorValue(color)) {
+      return `<span style="color: ${color}">${convertChildren(el)}</span>`
+    }
+    return convertChildren(el)
   }
 
   const wrapper = TAG_TO_MARKDOWN[tagName]

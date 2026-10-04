@@ -18,6 +18,7 @@ import type { DropDiagEntry } from './ui/drop-diag-banner'
 import { markdownToBlocks, blocksToMarkdown, type FlowBlock } from '../../blockEditor/markdownCodec'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
+import { ListRunSelector, installExecCommandFanOut } from '../../lib/listSelection'
 import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
 
 /**
@@ -225,6 +226,11 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // Set while a programmatic render/insert is in flight so the resulting
   // onChange burst is suppressed.
   const suppressEmitRef = useRef(false)
+  // Insertions (and the emit that follows them) that arrived before the live
+  // Editor.js instance finished initializing. Editor.js has no block API until
+  // then, so dropping them lost the file the user had just dropped mid-remount.
+  const pendingBlockInsertsRef = useRef<Array<{ type: string; data: unknown }>>([])
+  const pendingEmitRef = useRef(false)
 
   const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
   const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
@@ -300,21 +306,60 @@ function withTrailingNewline(markdown: string): string {
    * (`blocks` is gone, and inserting through it throws), which silently lost
    * the file the user dropped. Re-reading the ref at insert time keeps the
    * block in the current editor and drops it cleanly if there is none.
+   *
+   * A *newly* created instance is a second, larger window: Editor.js attaches
+   * its `blocks` API only once initialization finishes, so a drop that lands
+   * between the mount effect and `isReady` used to find no BlockManager and
+   * vanish. Those insertions are queued and applied by
+   * {@link flushPendingBlockInserts} the moment the instance becomes usable.
    */
   const insertBlock = useCallback((type: string, data: unknown): void => {
     const editorInstance = editorRef.current
     if (editorInstance === null) return
     const blocks = (editorInstance as { blocks?: EditorJS['blocks'] }).blocks
-    if (blocks === undefined) return
+    if (blocks === undefined) {
+      pendingBlockInsertsRef.current.push({ type, data })
+      return
+    }
     blocks.insert(type, data as never, undefined, undefined, true)
   }, [])
 
-  /** Emit from the live editor; a torn-down instance has nothing to save. */
+  /** Emit from the live editor; a torn-down instance has nothing to save.
+   *
+   * When the live instance is still initializing there is nothing to serialize
+   * yet: remember the emit so {@link flushPendingBlockInserts} performs it once
+   * the queued insertions have landed. */
   const emitLiveEditor = useCallback((): void => {
     const editorInstance = editorRef.current
     if (editorInstance === null) return
-    if ((editorInstance as { blocks?: EditorJS['blocks'] }).blocks === undefined) return
+    if ((editorInstance as { blocks?: EditorJS['blocks'] }).blocks === undefined) {
+      pendingEmitRef.current = true
+      return
+    }
     emitNow(editorInstance)
+  }, [emitNow])
+
+  /** Apply insertions queued while the live instance was still initializing
+   *  (see {@link insertBlock}), then emit once so the parent — and with it the
+   *  autosave — observes them. No-op when nothing was queued. */
+  const flushPendingBlockInserts = useCallback((editorInstance: EditorJS): void => {
+    const blocks = (editorInstance as { blocks?: EditorJS['blocks'] }).blocks
+    if (blocks === undefined) return
+    const pending = pendingBlockInsertsRef.current
+    const shouldEmit = pendingEmitRef.current
+    if (pending.length === 0 && !shouldEmit) return
+
+    pendingBlockInsertsRef.current = []
+    pendingEmitRef.current = false
+    suppressEmitRef.current = true
+    try {
+      for (const entry of pending) {
+        blocks.insert(entry.type, entry.data as never, undefined, undefined, true)
+      }
+    } finally {
+      suppressEmitRef.current = false
+    }
+    if (shouldEmit) emitNow(editorInstance)
   }, [emitNow])
 
   /**
@@ -380,6 +425,10 @@ function withTrailingNewline(markdown: string): string {
   // ---------------------------------------------------------------------------
 
   const editorRef = useRef<EditorJS | null>(null)
+  // One selector per editor instance; the run itself is document-global (see
+  // `lib/listSelection`), which is what lets the thread panel and the main
+  // editor share the same behaviour without double-handling a gesture.
+  const [listRunSelector] = useState(() => new ListRunSelector())
 
   useEffect(() => {
     const holder = editorHolderRef.current
@@ -396,11 +445,22 @@ function withTrailingNewline(markdown: string): string {
       openPDFInPanel: (url, name) => onAssetOpenInThreadRef.current?.(url, name, 'pdf'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any
-    // Global inline toolbar: standard marks plus the Flow reference picker.
+    // Global inline toolbar: standard marks, the Flow reference picker, the
+    // block-style control, and the palette-backed highlight / text colour tools.
     const instance = new EditorJS({
       holder,
       autofocus: false,
-      inlineToolbar: ['bold', 'italic', 'strike', 'inlineCode', 'link', 'reference'],
+      inlineToolbar: [
+        'bold',
+        'italic',
+        'strike',
+        'inlineCode',
+        'link',
+        'reference',
+        'textStyle',
+        'highlight',
+        'textColor',
+      ],
       tools,
       onChange: () => {
         if (suppressEmitRef.current) return
@@ -416,6 +476,12 @@ function withTrailingNewline(markdown: string): string {
       placeholder: placeholder ?? '',
       minHeight: 40,
     })
+
+    // A drag (or shift-click) inside a nested list selects the whole run of
+    // items: the browser clamps a selection to one item's editing host, so the
+    // shell owns the run instead (see `lib/listSelection`).
+    listRunSelector.attach(holder)
+    const removeExecCommandFanOut = installExecCommandFanOut()
 
     editorRef.current = instance
 
@@ -435,6 +501,9 @@ function withTrailingNewline(markdown: string): string {
         // editor.configuration (absent during the constructor) and its
         // baseline stack should start from the initial content.
         new Undo({ editor: instance })
+        // The `blocks` API exists from here on, so anything a drop queued while
+        // this instance was initializing can finally be inserted.
+        flushPendingBlockInserts(instance)
       })
     }).catch(() => {
       setEditorReady(true)
@@ -442,6 +511,8 @@ function withTrailingNewline(markdown: string): string {
 
     return () => {
       cancelPendingEmit()
+      listRunSelector.detach(holder)
+      removeExecCommandFanOut()
       editorRef.current = null
       setEditorReady(false)
       // destroy() is async-safe in Editor.js 2.31; swallow teardown errors

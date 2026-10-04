@@ -19,6 +19,13 @@ type WorkspaceDocument struct {
 	// round-trip. Empty for readers that did not source the document from the
 	// store.
 	BlocksJSON string
+	// StoreUpdatedAt is the store row's updated_at (RFC3339, UTC), populated only
+	// by store-backed readers. It is the timestamp the API hands clients so they
+	// can declare it back as the base of their next save, and it differs from the
+	// document's frontmatter updatedAt whenever that frontmatter carries no
+	// timestamp or an older one from a markdown import. The document body itself
+	// keeps the frontmatter value so export stays byte-faithful.
+	StoreUpdatedAt string
 }
 
 // ValidateCommandDocument applies command-specific validation rules that do not require workspace context.

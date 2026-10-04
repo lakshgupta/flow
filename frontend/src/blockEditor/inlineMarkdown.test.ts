@@ -62,6 +62,28 @@ describe('markdown inline → HTML fragment', () => {
   it('hard break', () => {
     expect(inlineToHTML('line one  \nline two')).toBe('line one<br>line two')
   })
+
+  it('highlight and colour spans pass through as raw inline HTML', () => {
+    expect(inlineToHTML('<mark>hot</mark>')).toBe('<mark>hot</mark>')
+    expect(inlineToHTML('<mark>**bold**</mark>')).toBe('<mark><b>bold</b></mark>')
+    expect(inlineToHTML('<span style="color: var(--flow-ink-red)">hot</span>'))
+      .toBe('<span style="color: var(--flow-ink-red)">hot</span>')
+  })
+
+  it('escapes raw inline HTML the editor does not produce', () => {
+    expect(inlineToHTML('a <b>x</b> c')).toBe('a &lt;b&gt;x&lt;/b&gt; c')
+    expect(inlineToHTML('a <span>b</span> c')).toBe('a &lt;span&gt;b&lt;/span&gt; c')
+    expect(inlineToHTML('<span style="color: red">next</span>')).toBe('&lt;span style="color: red"&gt;next&lt;/span&gt;')
+    // An orphan closing tag stays literal: as a tag the browser would drop it.
+    expect(inlineToHTML('a <mark>b</mark></span> c')).toBe('a <mark>b</mark>&lt;/span&gt; c')
+  })
+
+  it('normalises a mark that carries attributes the codec does not own', () => {
+    // Highlight is a boolean mark, so the attribute is dropped rather than the
+    // whole highlight becoming literal text.
+    expect(inlineToHTML('<mark class="x">next</mark>')).toBe('<mark>next</mark>')
+    expect(htmlInlineToMarkdown('<mark class="x">next</mark>')).toBe('<mark>next</mark>')
+  })
 })
 
 describe('HTML fragment → markdown inline', () => {
@@ -85,6 +107,24 @@ describe('HTML fragment → markdown inline', () => {
 
   it('unknown tags unwrap to text', () => {
     expect(htmlInlineToMarkdown('a <span class="x">b</span> c')).toBe('a b c')
+    expect(htmlInlineToMarkdown('a <span>b</span> c')).toBe('a b c')
+  })
+
+  it('keeps highlight and colour spans as raw inline HTML', () => {
+    expect(htmlInlineToMarkdown('a <mark>hot</mark> b')).toBe('a <mark>hot</mark> b')
+    expect(htmlInlineToMarkdown('<mark><b>bold</b></mark>')).toBe('<mark>**bold**</mark>')
+    expect(htmlInlineToMarkdown('<span style="color: var(--flow-ink-teal)">cool</span>'))
+      .toBe('<span style="color: var(--flow-ink-teal)">cool</span>')
+  })
+
+  it('keeps the mark but drops its attributes', () => {
+    expect(htmlInlineToMarkdown('<mark class="x">hot</mark>')).toBe('<mark>hot</mark>')
+  })
+
+  it('keeps only the colour declaration of a span, and unwraps a non-ink colour', () => {
+    expect(htmlInlineToMarkdown('<span style="color: var(--flow-ink-red); font-weight: bold">hot</span>'))
+      .toBe('<span style="color: var(--flow-ink-red)">hot</span>')
+    expect(htmlInlineToMarkdown('<span style="color: red">hot</span>')).toBe('hot')
   })
 
   it('whitespace inside emphasis is trimmed outside the markers', () => {
@@ -99,6 +139,8 @@ describe('round trip', () => {
     'link [docs](https://example.com) and [ref](#flow-reference?target=d1&token=t)',
     '**bold with *nested italic* inside**',
     'multi  \nline with break',
+    '<mark>hot</mark> and <span style="color: var(--flow-ink-violet)">cool</span>',
+    '<span style="color: var(--flow-ink-teal)">see <mark>this</mark></span> now',
   ]
   for (const source of cases) {
     it(`round-trips: ${source}`, () => {

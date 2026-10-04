@@ -482,18 +482,35 @@ func linesValue(node ast.Node, source []byte) string {
 // renderInlineChildren converts a block's inline children into the HTML
 // fragment Editor.js block tools store.
 func renderInlineChildren(node ast.Node, source []byte) string {
+	renderer := &inlineRenderer{source: source}
+	return renderer.children(node)
+}
+
+// inlineRenderer converts a block's inline children into the HTML fragment
+// Editor.js block tools store.
+//
+// It tracks the raw inline tags it has passed through so a closing tag is only
+// passed through when its opening tag was (see rawHTML): an orphan `</span>`
+// stays literal text instead of becoming a tag the browser would silently drop,
+// which would lose characters on the next round-trip.
+type inlineRenderer struct {
+	source  []byte
+	openRaw []string
+}
+
+func (r *inlineRenderer) children(node ast.Node) string {
 	var builder strings.Builder
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		builder.WriteString(renderInline(child, source))
+		builder.WriteString(r.node(child))
 	}
 	return builder.String()
 }
 
-func renderInline(node ast.Node, source []byte) string {
+func (r *inlineRenderer) node(node ast.Node) string {
 	switch node.Kind() {
 	case ast.KindText:
 		textNode := node.(*ast.Text)
-		output := escapeHTML(string(textNode.Segment.Value(source)))
+		output := escapeHTML(string(textNode.Segment.Value(r.source)))
 		if textNode.HardLineBreak() {
 			return output + "<br>"
 		}
@@ -504,30 +521,81 @@ func renderInline(node ast.Node, source []byte) string {
 	case ast.KindString:
 		return escapeHTML(string(node.(*ast.String).Value))
 	case ast.KindCodeSpan:
-		return "<code>" + escapeHTML(plainText(node, source)) + "</code>"
+		return "<code>" + escapeHTML(plainText(node, r.source)) + "</code>"
 	case ast.KindEmphasis:
 		emphasis := node.(*ast.Emphasis)
 		tag := "i"
 		if emphasis.Level == 2 {
 			tag = "b"
 		}
-		return "<" + tag + ">" + renderInlineChildren(node, source) + "</" + tag + ">"
+		return "<" + tag + ">" + r.children(node) + "</" + tag + ">"
 	case east.KindStrikethrough:
-		return "<s>" + renderInlineChildren(node, source) + "</s>"
+		return "<s>" + r.children(node) + "</s>"
 	case ast.KindLink:
 		link := node.(*ast.Link)
-		return `<a href="` + escapeHref(string(link.Destination)) + `">` + renderInlineChildren(node, source) + `</a>`
+		return `<a href="` + escapeHref(string(link.Destination)) + `">` + r.children(node) + `</a>`
 	case ast.KindAutoLink:
 		autoLink := node.(*ast.AutoLink)
-		return `<a href="` + escapeHref(string(autoLink.URL(source))) + `">` + escapeHTML(string(autoLink.Label(source))) + `</a>`
+		return `<a href="` + escapeHref(string(autoLink.URL(r.source))) + `">` + escapeHTML(string(autoLink.Label(r.source))) + `</a>`
 	case ast.KindImage:
 		// Inline images (not a paragraph on their own) keep their alt text.
-		return escapeHTML(plainText(node, source))
+		return escapeHTML(plainText(node, r.source))
 	case ast.KindRawHTML:
-		return escapeHTML(rawHTMLValue(node.(*ast.RawHTML), source))
+		return r.rawHTML(rawHTMLValue(node.(*ast.RawHTML), r.source))
 	default:
-		return renderInlineChildren(node, source)
+		return r.children(node)
 	}
+}
+
+// rawInlineTagPattern is the shape of a tag the codec may pass through: an
+// optional closing slash, a name, attributes, and an optional self-closing slash.
+var rawInlineTagPattern = regexp.MustCompile(`^<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^>]*)?)\s*(/?)>$`)
+
+// rawHTML passes through the two raw inline forms the codec owns — `<mark>` and a
+// colour `<span>` — and escapes every other tag. Attributes are validated per
+// tag, so `<mark class="x">` and a span without an ink colour stay literal text.
+func (r *inlineRenderer) rawHTML(raw string) string {
+	match := rawInlineTagPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if match == nil {
+		return escapeHTML(raw)
+	}
+	name := strings.ToLower(match[2])
+	attributes := strings.TrimSpace(match[3])
+
+	if match[1] == "/" {
+		index := lastOpenIndex(r.openRaw, name)
+		if index < 0 {
+			return escapeHTML(raw)
+		}
+		r.openRaw = append(r.openRaw[:index], r.openRaw[index+1:]...)
+		return "</" + name + ">"
+	}
+
+	if name == "mark" {
+		// Highlight is a boolean mark: attributes are not part of the codec's
+		// vocabulary, so they are dropped rather than making the tag literal text.
+		r.openRaw = append(r.openRaw, name)
+		return "<mark>"
+	}
+	if name == "span" {
+		color, ok := inkColorFromAttributes(attributes)
+		if !ok {
+			return escapeHTML(raw)
+		}
+		r.openRaw = append(r.openRaw, name)
+		return `<span style="color: ` + color + `">`
+	}
+	return escapeHTML(raw)
+}
+
+// lastOpenIndex returns the position of the most recent occurrence of name.
+func lastOpenIndex(open []string, name string) int {
+	for index := len(open) - 1; index >= 0; index-- {
+		if open[index] == name {
+			return index
+		}
+	}
+	return -1
 }
 
 func rawHTMLValue(node *ast.RawHTML, source []byte) string {

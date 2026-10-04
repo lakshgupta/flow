@@ -46,7 +46,7 @@ import { Separator } from "./components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
-import { buildSearchRequestPath, requestJSON, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
+import { buildSearchRequestPath, requestJSON, isDocumentConflict, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
 import type { SearchFilters } from "./lib/api";
 import { getWailsCreate, getWailsCreateGraph, getWailsDelete, getWailsDeleteGraph, getWailsMerge, getWailsRenameGraph, getWailsUpdate, getWailsUpdateGraphCanvasDisabled, getWailsUpdateGraphColor, getWailsUpdateHome, type WailsUpdateDocumentPatch } from "./lib/imageUploader";
 import { useGraphCanvasSurfaceActions } from "./hooks/useGraphCanvasSurfaceActions";
@@ -68,6 +68,7 @@ import {
   parseEnv,
   splitList,
 } from "./lib/docUtils";
+import { documentBlocksDiffer, documentBlocksKey, documentPayloadDiffers, homePayloadDiffers } from "./lib/saveGate";
 import {
   applyEdgeTypeFixTags,
   applyEdgeTypeFixTagsAll,
@@ -181,22 +182,14 @@ const MUTATION_FEEDBACK_TIMEOUT_MS = 2000;
 // fetch keepalive bodies are limited to 64KB; stay safely under it.
 const KEEPALIVE_MAX_BODY_BYTES = 60_000;
 
-/** Stable comparison key for a form state's canonical block JSON. Undefined
- *  (no block channel, e.g. command bodies) and an explicit value never compare
- *  equal. */
-function documentBlocksKey(blocks?: FlowBlock[]): string {
-  return blocks === undefined ? "" : JSON.stringify(blocks);
-}
-
-/** True when both sides carry block JSON and it differs. A side without blocks
- *  (a legacy/command document, or a document the API did not send blocks for)
- *  has no canonical block channel, so the markdown body remains the dirty
- *  signal — comparing it against derived blocks would report every such
- *  document as perpetually dirty and fire spurious saves. */
-function documentBlocksDiffer(left?: FlowBlock[], right?: FlowBlock[]): boolean {
-  if (left === undefined || right === undefined) return false;
-  return documentBlocksKey(left) !== documentBlocksKey(right);
-}
+// Shown when a save is rejected because another writer committed first. The
+// conflicting save is never applied, and the reload below replaces the local
+// copy with the newer one, so the message says both things plainly rather than
+// reporting a generic failure the user would retry into the same conflict.
+const DOCUMENT_CONFLICT_MESSAGE =
+  "This document was changed by another writer, so this save was rejected. The latest version has been reloaded — re-apply your changes.";
+const HOME_CONFLICT_MESSAGE =
+  "Home was changed by another writer, so this save was rejected. The latest version has been reloaded — re-apply your changes.";
 
 function clampThreadPanelWidth(width: number): number {
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
@@ -471,6 +464,12 @@ function FlowApp() {
   // request to re-sync Home from the workspace files, so the pending-edit
   // preservation guard must be bypassed.
   const forceHomeReloadRef = useRef(false);
+  /** The home document's updatedAt as last read from the server, used as the
+   * `baseUpdatedAt` of every home save. A ref (not the rendered graphTree) so a
+   * save queued from an older render still declares the newest known base
+   * instead of a stale one — a needless conflict would otherwise reload the
+   * editor out from under the user. */
+  const homeUpdatedAtRef = useRef("");
   const homeFormWorkspacePathRef = useRef<string>("");
   const homeAutoSaveTimerRef = useRef<number | undefined>(undefined);
   const documentAutoSaveTimerRef = useRef<number | undefined>(undefined);
@@ -1364,21 +1363,17 @@ function FlowApp() {
   }, []);
 
   /** True when a form state holds edits the persisted document does not have.
-   * Covers non-body fields (title, description, tags, status, graph, color)
-   * that never schedule an autosave timer of their own. Optional document
-   * fields are normalized with the same defaults createDocumentFormState uses
-   * (tags joined with newlines, missing strings as "") so a pristine state
-   * compares equal — otherwise every note would look dirty and autosave would
-   * fire on every teardown even with no edits. */
+   *  Exact payload-level comparison against the last server-acknowledged
+   *  document — every field the save patches (body, blocks, title, description,
+   *  tags, status, graph, color, outgoing links with their context and
+   *  relationships, and command name/run/env), never a trimmed or heuristic
+   *  approximation. Optional document fields are normalized with the same
+   *  defaults createDocumentFormState uses so a pristine state compares equal;
+   *  anything uncomparable reads as dirty (fail open to saving), so a user
+   *  change can never be skipped by a false clean verdict. See
+   *  `lib/saveGate.ts`. */
   function documentFormStateIsDirty(doc: DocumentResponse, state: DocumentFormState): boolean {
-    return state.body !== doc.body
-      || documentBlocksDiffer(state.blocks, doc.blocks)
-      || state.title !== doc.title
-      || state.description !== doc.description
-      || state.tags !== (doc.tags ?? []).join("\n")
-      || state.status !== (doc.status ?? "")
-      || state.graph !== doc.graph
-      || state.color !== (doc.color ?? "");
+    return documentPayloadDiffers(doc, state, editableLinkDetailsRef.current);
   }
 
   function collapseRightRail(): void {
@@ -2131,6 +2126,9 @@ function FlowApp() {
   }
 
   useEffect(() => {
+    // Track the base for home saves: whatever the server last told us home is.
+    homeUpdatedAtRef.current = graphTree?.home?.updatedAt ?? "";
+
     const next = createHomeFormState(graphTree?.home ?? null);
     const currentWorkspacePath = workspace?.workspacePath ?? "";
     const workspaceChanged = homeFormWorkspacePathRef.current !== currentWorkspacePath;
@@ -4434,8 +4432,64 @@ function FlowApp() {
     }
   }
 
+  /**
+   * Reload a document whose save the store rejected because another writer had
+   * already committed. The rejected save is deliberately not retried: the
+   * content it carried was derived from the superseded copy, so re-sending it
+   * would revert the newer commit the guard just protected. The editor is
+   * reloaded from the server instead, and made the base for the next save.
+   */
+  async function reloadConflictedDocument(doc: DocumentResponse): Promise<void> {
+    try {
+      const reloaded = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(doc.id)}`);
+      setThreadDocumentsById((current) => (doc.id in current ? { ...current, [doc.id]: reloaded } : current));
+      if (selectedDocumentRef.current?.id === reloaded.id) {
+        // preserveFormState: false is the point — the form state was the stale
+        // copy, so it must be replaced by the server's content.
+        syncSelectedDocumentState(reloaded, { preserveFormState: false });
+      }
+      setGraphTree((current) => updateGraphTreeDocumentEntry(current, doc, reloaded));
+      setGraphCanvasData((current) => updateGraphCanvasDocumentEntry(current, doc, reloaded));
+      setMutationError(DOCUMENT_CONFLICT_MESSAGE);
+    } catch (reloadFailure) {
+      setMutationError(`${DOCUMENT_CONFLICT_MESSAGE} Reloading failed too: ${toErrorMessage(reloadFailure)}`);
+    }
+  }
+
+  /**
+   * Reload home after the store rejected its save as a stale-base conflict.
+   * Mirrors reloadConflictedDocument: the base is refreshed from the server and
+   * the editor content is replaced, so the next save is based on what is
+   * actually stored.
+   */
+  async function reloadConflictedHome(): Promise<void> {
+    try {
+      const reloadedHome = await requestJSON<HomeResponse>("/api/home");
+      homeUpdatedAtRef.current = reloadedHome.updatedAt ?? "";
+      const next = createHomeFormState(reloadedHome);
+      // Update the ref with the state so the graphTree sync effect (which
+      // preserves unsaved editor content) does not put the stale body back.
+      homeFormStateRef.current = next;
+      setHomeFormState(next);
+      setGraphTree((current) => (current === null ? current : { ...current, home: reloadedHome }));
+      setHomeMutationError(HOME_CONFLICT_MESSAGE);
+    } catch (reloadFailure) {
+      setHomeMutationError(`${HOME_CONFLICT_MESSAGE} Reloading failed too: ${toErrorMessage(reloadFailure)}`);
+    }
+  }
+
   async function handleSaveDocument(doc: DocumentResponse, state: DocumentFormState, options?: { keepalive?: boolean }): Promise<void> {
     const keepalive = options?.keepalive === true;
+
+    // Save only on a real update: when the whole payload equals the document
+    // the server last acknowledged there is nothing to persist, so no request
+    // is dispatched. Every caller has already synced live editor content into
+    // `state` before reaching this choke point, and the comparison is exact
+    // (lib/saveGate.ts) — anything unequal or uncomparable still saves.
+    if (!documentFormStateIsDirty(doc, state)) {
+      return;
+    }
+
     const previousSave = documentSavePromiseRef.current;
     const savePromise = (async () => {
       // Serialize saves so an older PUT can never land after a newer one. The
@@ -4482,6 +4536,13 @@ function FlowApp() {
         // Always include color so clearing the override (empty string) is persisted.
         payload.color = state.color;
 
+        // Declare the snapshot this save is based on. The store rejects the write
+        // (409 / conflict) if another writer has committed since, instead of
+        // letting this copy silently revert their change. doc.updatedAt is the
+        // version the content being saved came from, and a successful save below
+        // refreshes it through syncSelectedDocumentState.
+        payload.baseUpdatedAt = doc.updatedAt ?? "";
+
         // Canonical editor save: send block JSON so the store keeps exactly what
         // the editor produced, with no markdown round-trip. Command bodies are
         // Taskfile YAML and keep the markdown path.
@@ -4524,7 +4585,11 @@ function FlowApp() {
         }
         setLastSaveAt(Date.now());
       } catch (mutationFailure) {
-        setMutationError(toErrorMessage(mutationFailure));
+        if (isDocumentConflict(mutationFailure)) {
+          await reloadConflictedDocument(doc);
+        } else {
+          setMutationError(toErrorMessage(mutationFailure));
+        }
       } finally {
         setSavingDocument(false);
       }
@@ -4543,6 +4608,15 @@ function FlowApp() {
 
   async function handleSaveHomeContent(state: HomeFormState, options?: { keepalive?: boolean }): Promise<void> {
     const keepalive = options?.keepalive === true;
+
+    // Same exact-equality gate as document saves: skip only when the payload
+    // equals the home the server last acknowledged (graphTree.home is refreshed
+    // by every home save, load, and conflict reload). No acknowledged baseline
+    // fails open to saving.
+    if (!homePayloadDiffers(graphTree?.home, state)) {
+      return;
+    }
+
     const previousSave = homeSavePromiseRef.current;
     const savePromise = (async () => {
       if (previousSave !== null && !keepalive) {
@@ -4558,6 +4632,9 @@ function FlowApp() {
           description: state.description,
           body: normalizeHomeBodyForSave(state.body),
           ...(state.blocks !== undefined ? { blocks: state.blocks } : {}),
+          // Declare the snapshot this save is based on so a home editor left open
+          // across another writer's commit is rejected instead of reverting it.
+          baseUpdatedAt: homeUpdatedAtRef.current,
         };
         const payloadJSON = JSON.stringify(homePayload);
         // In the desktop app, home saves bypass the HTTP layer and call the
@@ -4572,10 +4649,15 @@ function FlowApp() {
               body: payloadJSON,
             });
 
+        homeUpdatedAtRef.current = updatedHome.updatedAt ?? "";
         setGraphTree((current) => (current === null ? current : { ...current, home: updatedHome }));
         setLastSaveAt(Date.now());
       } catch (mutationFailure) {
-        setHomeMutationError(toErrorMessage(mutationFailure));
+        if (isDocumentConflict(mutationFailure)) {
+          await reloadConflictedHome();
+        } else {
+          setHomeMutationError(toErrorMessage(mutationFailure));
+        }
       } finally {
         setSavingHome(false);
       }

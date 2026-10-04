@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:visual": "playwright test tests/visual-regression.spec.ts --project=chromium",
     "test:visual:ui": "playwright test --ui",
-    "test:editor:real": "playwright test tests/editor-navigation-real.spec.ts tests/image-upload-real.spec.ts tests/excalidraw-real.spec.ts tests/mermaid-real.spec.ts --project=chromium",
+    "test:editor:real": "playwright test tests/editor-navigation-real.spec.ts tests/editor-width-real.spec.ts tests/inline-formatting-real.spec.ts tests/list-selection-real.spec.ts tests/image-upload-real.spec.ts tests/excalidraw-real.spec.ts tests/mermaid-real.spec.ts --project=chromium",
     "preview": "vite preview"
   },
   "dependencies": {

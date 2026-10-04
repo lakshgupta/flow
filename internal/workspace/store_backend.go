@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/markdown"
@@ -141,6 +142,11 @@ func loadStoreDocuments(flowPath string) ([]markdown.WorkspaceDocument, []Docume
 		// the editor exactly what the store holds instead of a markdown
 		// round-trip.
 		item.BlocksJSON = record.BodyJSON
+		// The row's own updated_at, so the editor API can hand clients a base
+		// timestamp their next save declares back to the store's stale-base guard.
+		if !record.UpdatedAt.IsZero() {
+			item.StoreUpdatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
+		}
 
 		documents = append(documents, item)
 	}
@@ -212,11 +218,24 @@ func LoadHomeDocument(root Root) (markdown.HomeDocument, error) {
 // markdown. failIfExists rejects the write when another document already
 // occupies relativePath.
 func persistDocument(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool) error {
+	return persistDocumentWithBase(flowPath, relativePath, previousID, document, blocksJSON, failIfExists, time.Time{})
+}
+
+// persistDocumentWithBase is persistDocument plus the optimistic-concurrency
+// precondition a caller declares: when baseUpdatedAt is non-zero the write is
+// rejected with store.ErrStaleDocument if the stored document has been updated
+// since that snapshot, so a client holding a stale copy (the desktop app's
+// in-memory home document, for example) cannot silently revert a newer commit.
+//
+// The zero time declares no precondition, so the write always wins — that is
+// what creates, imports, migrations, and repairs need.
+func persistDocumentWithBase(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool, baseUpdatedAt time.Time) error {
 	storePath := storePathFromWorkspacePath(relativePath)
 	record, err := storeRecordFromDocument(storePath, document, blocksJSON)
 	if err != nil {
 		return err
 	}
+	record.BaseUpdatedAt = baseUpdatedAt
 
 	database, err := openFlowStore(flowPath)
 	if err != nil {
@@ -255,6 +274,37 @@ func persistDocument(flowPath string, relativePath string, previousID string, do
 
 	_, err = database.CreateDocument(record)
 	return err
+}
+
+// parseDeclaredBase converts a caller-declared base timestamp into the store's
+// precondition form. An empty value (the common "no timestamp available" case)
+// declares no precondition, and a malformed value is rejected rather than
+// silently ignored — a write that looks guarded but is not would be worse than
+// no guard at all.
+//
+// Timestamps are the updatedAt strings the API hands out (RFC3339); nanosecond
+// precision is accepted too so a caller that read the store directly can declare
+// an exact base.
+func parseDeclaredBase(value string) (time.Time, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if parsed, err := time.Parse(layout, trimmed); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, InvalidMutationError{Err: fmt.Errorf("baseUpdatedAt %q is not an RFC3339 timestamp", value)}
+}
+
+// declaredBaseUpdatedAt is parseDeclaredBase for the pointer shape mutations
+// use, where nil means "the caller declared nothing".
+func declaredBaseUpdatedAt(value *string) (time.Time, error) {
+	if value == nil {
+		return time.Time{}, nil
+	}
+	return parseDeclaredBase(*value)
 }
 
 // deleteStoreDocumentByPath removes the stored document at relativePath together

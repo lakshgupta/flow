@@ -1767,6 +1767,117 @@ describe("App graph canvas flows", () => {
     expect(titleInput).toHaveValue("Overview updated");
   });
 
+  it("reloads a document whose save was rejected as a stale-base conflict", async () => {
+    // The copy the editor holds, as the API handed it over: updatedAt is the
+    // base every save declares.
+    const documentResponse = {
+      id: "note-1",
+      type: "note",
+      featureSlug: "execution",
+      graph: "execution",
+      title: "Overview",
+      description: "Execution overview",
+      path: "data/content/execution/overview.md",
+      tags: [],
+      body: "Overview body\n",
+      links: [],
+      relatedNoteIds: [],
+      updatedAt: "2026-09-27T21:09:33Z",
+    };
+
+    // What another writer committed in the meantime: the save is refused and this
+    // is what the editor must end up showing.
+    const committedElsewhere = {
+      ...documentResponse,
+      title: "Overview changed elsewhere",
+      updatedAt: "2026-09-27T21:10:12Z",
+    };
+
+    // The document is loaded as the stale copy; once a save is refused the next
+    // read returns what the other writer committed. That is exactly the
+    // sequence a real desktop app goes through.
+    let saveRejected = false;
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return workspaceResponse;
+      }
+
+      if (url === "/api/graphs") {
+        return graphTreeResponse;
+      }
+
+      if (url === "/api/documents/note-1") {
+        if ((init?.method ?? "GET") === "PUT") {
+          saveRejected = true;
+          return jsonResponse(
+            {
+              error:
+                "document conflict: note-1 was updated at 2026-09-27T21:10:12Z after your 2026-09-27T21:09:33Z snapshot; reload and retry",
+            },
+            { status: 409 },
+          );
+        }
+
+        return saveRejected ? committedElsewhere : documentResponse;
+      }
+
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    const user = userEvent.setup();
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Execution");
+    await expandSidebarGraph("Execution");
+
+    const fileButton = (await screen.findByText("overview.md")).closest('[data-sidebar="menu-sub-button"]');
+    if (fileButton === null) {
+      throw new Error("missing overview file button");
+    }
+
+    await user.click(fileButton);
+
+    const titleInput = await screen.findByRole("textbox", { name: "Document title" });
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.change(titleInput, { target: { value: "Overview updated" } });
+      await vi.advanceTimersByTimeAsync(800);
+    });
+
+    // The save declared the version it was based on, which is what makes the
+    // store able to reject it instead of silently reverting the newer commit.
+    expect(getRequestBody(fetchMock, "/api/documents/note-1", "PUT")).toMatchObject({
+      title: "Overview updated",
+      baseUpdatedAt: "2026-09-27T21:09:33Z",
+    });
+
+    // Back to real timers: the conflict reload is a promise chain, so its
+    // assertions poll rather than advance the autosave clock.
+    vi.useRealTimers();
+
+    // The rejection is surfaced, not swallowed, and the editor is reloaded onto
+    // the version that won so the next save is based on it.
+    expect(await screen.findByText(/changed by another writer/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview changed elsewhere");
+    });
+
+    // Nothing is pushed back with the stale copy: every later save (if any) is
+    // based on the reloaded version, which is what keeps the rejected save from
+    // reverting the commit the guard just protected.
+    const savedBodies = fetchMock.mock.calls
+      .filter(([url, init]) => {
+        const requestURL = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+        return requestURL === "/api/documents/note-1" && (init?.method ?? "GET") === "PUT";
+      })
+      .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body ?? "{}")) as Record<string, unknown>);
+    expect(savedBodies.length).toBeGreaterThan(0);
+    for (const body of savedBodies.slice(1)) {
+      expect(body.baseUpdatedAt).toBe("2026-09-27T21:10:12Z");
+    }
+    expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview changed elsewhere");
+  });
+
   it("persists the first edit after an idle gap immediately instead of waiting for the debounce", async () => {
     const documentResponse = {
       id: "note-1",
@@ -2061,6 +2172,229 @@ describe("App graph canvas flows", () => {
     expect(keepalivePut).toBeDefined();
     expect(keepalivePut?.[1]?.keepalive).toBe(true);
     expect(wailsUpdate).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch a save when the editor re-emits unchanged content", async () => {
+    const documentResponse = {
+      id: "note-1",
+      type: "note",
+      featureSlug: "execution",
+      graph: "execution",
+      title: "Overview",
+      description: "Execution overview",
+      path: "data/content/execution/overview.md",
+      tags: [],
+      body: "Overview body\n",
+      links: [],
+      relatedNoteIds: [],
+    };
+
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return workspaceResponse;
+      }
+
+      if (url === "/api/graphs") {
+        return graphTreeResponse;
+      }
+
+      if (url === "/api/documents/note-1") {
+        if ((init?.method ?? "GET") === "PUT") {
+          return { ...documentResponse, title: "Overview updated" };
+        }
+
+        return documentResponse;
+      }
+
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    const countDocumentPuts = (): number => fetchMock.mock.calls.filter(([requestURL, requestInit]) => {
+      const urlString = typeof requestURL === "string" ? requestURL : requestURL instanceof URL ? requestURL.toString() : requestURL.url;
+      return urlString === "/api/documents/note-1" && (requestInit?.method ?? "GET") === "PUT";
+    }).length;
+
+    const user = userEvent.setup();
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Execution");
+    await expandSidebarGraph("Execution");
+
+    const fileButton = (await screen.findByText("overview.md")).closest('[data-sidebar="menu-sub-button"]');
+    if (fileButton === null) {
+      throw new Error("missing overview file button");
+    }
+
+    await user.click(fileButton);
+    const bodyEditor = await screen.findByLabelText("Document body editor");
+
+    vi.useFakeTimers();
+
+    // The user types into the editor and undoes it before the debounce fires:
+    // the emit chain schedules a save, but the payload ends up identical to
+    // the stored document, so no request may be dispatched. (A bare same-text
+    // input event never reaches React's contenteditable change tracking, so
+    // the away-and-back flow is what exercises the save path.)
+    await act(async () => {
+      bodyEditor.textContent = "Temporarily edited";
+      fireEvent.input(bodyEditor);
+      bodyEditor.textContent = "Overview body";
+      fireEvent.input(bodyEditor);
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countDocumentPuts()).toBe(0);
+
+    // Control: a real edit in the same setup still saves — the gate must never
+    // swallow a genuine change.
+    await act(async () => {
+      bodyEditor.textContent = "Edited body";
+      fireEvent.input(bodyEditor);
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countDocumentPuts()).toBe(1);
+    expect(getRequestBody(fetchMock, "/api/documents/note-1", "PUT")).toMatchObject({
+      body: "Edited body\n",
+    });
+  });
+
+  it("does not dispatch a save when a field is re-set to its stored value", async () => {
+    const documentResponse = {
+      id: "note-1",
+      type: "note",
+      featureSlug: "execution",
+      graph: "execution",
+      title: "Overview",
+      description: "Execution overview",
+      path: "data/content/execution/overview.md",
+      tags: [],
+      body: "Overview body\n",
+      links: [],
+      relatedNoteIds: [],
+    };
+
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return workspaceResponse;
+      }
+
+      if (url === "/api/graphs") {
+        return graphTreeResponse;
+      }
+
+      if (url === "/api/documents/note-1") {
+        if ((init?.method ?? "GET") === "PUT") {
+          return { ...documentResponse, title: "Overview updated" };
+        }
+
+        return documentResponse;
+      }
+
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    const countDocumentPuts = (): number => fetchMock.mock.calls.filter(([requestURL, requestInit]) => {
+      const urlString = typeof requestURL === "string" ? requestURL : requestURL instanceof URL ? requestURL.toString() : requestURL.url;
+      return urlString === "/api/documents/note-1" && (requestInit?.method ?? "GET") === "PUT";
+    }).length;
+
+    const user = userEvent.setup();
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Execution");
+    await expandSidebarGraph("Execution");
+
+    const fileButton = (await screen.findByText("overview.md")).closest('[data-sidebar="menu-sub-button"]');
+    if (fileButton === null) {
+      throw new Error("missing overview file button");
+    }
+
+    await user.click(fileButton);
+    const titleInput = await screen.findByRole("textbox", { name: "Document title" });
+
+    vi.useFakeTimers();
+
+    // Setting a controlled field away from the value the server holds and back
+    // again schedules autosaves whose final payload is identical — none may
+    // fire. (A bare same-value change event is deduplicated by React's value
+    // tracker and never reaches the app, so the away-and-back flow is what
+    // exercises the save path.)
+    await act(async () => {
+      fireEvent.change(titleInput, { target: { value: "Overview tmp" } });
+      fireEvent.change(titleInput, { target: { value: "Overview" } });
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countDocumentPuts()).toBe(0);
+
+    // Control: an actual change still saves.
+    await act(async () => {
+      fireEvent.change(titleInput, { target: { value: "Overview updated" } });
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countDocumentPuts()).toBe(1);
+    expect(getRequestBody(fetchMock, "/api/documents/note-1", "PUT")).toMatchObject({
+      title: "Overview updated",
+    });
+  });
+
+  it("does not save Home when the editor re-emits unchanged content", async () => {
+    // A single-paragraph body round-trips through the mock editor's text
+    // extraction (headings would not: textContent drops the markup), so an
+    // input without edits serializes to exactly the stored body.
+    const homeGraphTreeResponse = {
+      ...graphTreeResponse,
+      home: { ...graphTreeResponse.home, body: "Hello home\n" },
+    };
+
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return workspaceResponse;
+      }
+
+      if (url === "/api/graphs") {
+        return homeGraphTreeResponse;
+      }
+
+      if (url === "/api/home") {
+        if ((init?.method ?? "GET") === "PUT") {
+          return { ...homeGraphTreeResponse.home, body: "Edited home body\n" };
+        }
+
+        return homeGraphTreeResponse.home;
+      }
+
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    const countHomePuts = (): number => fetchMock.mock.calls.filter(([requestURL, requestInit]) => {
+      const urlString = typeof requestURL === "string" ? requestURL : requestURL instanceof URL ? requestURL.toString() : requestURL.url;
+      return urlString === "/api/home" && (requestInit?.method ?? "GET") === "PUT";
+    }).length;
+
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Execution");
+    const homeEditor = await screen.findByLabelText("Home body editor");
+
+    vi.useFakeTimers();
+
+    // An input that serializes to the stored home body: scheduled, identical,
+    // no dispatch.
+    await act(async () => {
+      fireEvent.input(homeEditor);
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countHomePuts()).toBe(0);
+
+    // Control: a real home edit still saves.
+    await act(async () => {
+      homeEditor.textContent = "Edited home body";
+      fireEvent.input(homeEditor);
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(countHomePuts()).toBe(1);
+    expect(getRequestBody(fetchMock, "/api/home", "PUT")).toMatchObject({
+      body: expect.stringContaining("Edited home body"),
+    });
   });
 
   it("autosaves the latest rich-text Home body through the Wails binding", async () => {
@@ -4912,6 +5246,9 @@ describe("App graph canvas flows", () => {
       expect(getRequestBody(fetchMock, "/api/documents/note-1", "PUT")).toEqual({
         title: "Overview",
         description: "Updated overview",
+        // The document carries no updatedAt, so the save declares no
+        // precondition and the write always wins.
+        baseUpdatedAt: "",
         graph: "execution",
         color: "",
         tags: [],

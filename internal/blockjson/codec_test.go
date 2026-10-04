@@ -280,3 +280,112 @@ func TestGoldenFixtures(t *testing.T) {
 		}
 	}
 }
+
+// TestRawInlineHTMLPassthrough pins the two raw inline forms the editor's
+// highlight and text-colour tools write — <mark> and a flow ink colour <span> —
+// in both directions, and the boundary around them: every other tag keeps the
+// previous behaviour (escaped into the fragment, unwrapped back out).
+func TestRawInlineHTMLPassthrough(t *testing.T) {
+	roundTrips := []struct {
+		name     string
+		markdown string
+		html     string
+	}{
+		{"highlight", "<mark>callout</mark>", "<mark>callout</mark>"},
+		{"highlight around inline markdown", "<mark>**callout**</mark>", "<mark><b>callout</b></mark>"},
+		{
+			"colour span",
+			`<span style="color: var(--flow-ink-red)">urgent</span>`,
+			`<span style="color: var(--flow-ink-red)">urgent</span>`,
+		},
+		{
+			"colour span around other inline markup",
+			`<span style="color: var(--flow-ink-teal)">see <mark>this</mark></span> now`,
+			`<span style="color: var(--flow-ink-teal)">see <mark>this</mark></span> now`,
+		},
+	}
+	for _, testCase := range roundTrips {
+		t.Run(testCase.name, func(t *testing.T) {
+			blocks := MarkdownToBlocks(testCase.markdown)
+			if got := dataString(blocks[0].Data, "text"); got != testCase.html {
+				t.Fatalf("markdown → html = %q, want %q", got, testCase.html)
+			}
+			if got := BlocksToMarkdown(blocks); got != testCase.markdown {
+				t.Fatalf("html → markdown = %q, want %q", got, testCase.markdown)
+			}
+		})
+	}
+
+	// Anything else the editor did not write stays out of the fragment.
+	escaped := []struct {
+		name     string
+		markdown string
+		html     string
+	}{
+		{"plain inline html", "a <b>x</b> c", "a &lt;b&gt;x&lt;/b&gt; c"},
+		{"span without a colour", "a <span>b</span> c", "a &lt;span&gt;b&lt;/span&gt; c"},
+		{"span with a non-ink colour", `<span style="color: red">next</span>`, `&lt;span style="color: red"&gt;next&lt;/span&gt;`},
+		{"orphan closing tag", "a <mark>b</mark></span> c", "a <mark>b</mark>&lt;/span&gt; c"},
+	}
+	for _, testCase := range escaped {
+		t.Run(testCase.name, func(t *testing.T) {
+			blocks := MarkdownToBlocks(testCase.markdown)
+			if got := dataString(blocks[0].Data, "text"); got != testCase.html {
+				t.Fatalf("markdown → html = %q, want %q", got, testCase.html)
+			}
+			if got := BlocksToMarkdown(blocks); got != testCase.markdown {
+				t.Fatalf("round-trip = %q, want %q", got, testCase.markdown)
+			}
+		})
+	}
+
+	// A boolean mark carrying attributes the codec does not own is normalised to
+	// the canonical spelling instead of being dropped, so a highlight cannot go
+	// missing from an export.
+	normalised := []struct {
+		name     string
+		markdown string
+		html     string
+		back     string
+	}{
+		{"mark with a class", `<mark class="x">next</mark>`, "<mark>next</mark>", "<mark>next</mark>"},
+	}
+	for _, testCase := range normalised {
+		t.Run(testCase.name, func(t *testing.T) {
+			blocks := MarkdownToBlocks(testCase.markdown)
+			if got := dataString(blocks[0].Data, "text"); got != testCase.html {
+				t.Fatalf("markdown → html = %q, want %q", got, testCase.html)
+			}
+			if got := BlocksToMarkdown(blocks); got != testCase.back {
+				t.Fatalf("html → markdown = %q, want %q", got, testCase.back)
+			}
+		})
+	}
+
+	// And the fragment → markdown direction keeps the two forms, drops every
+	// declaration but the colour, and unwraps anything it does not own.
+	serialized := []struct {
+		name string
+		html string
+		want string
+	}{
+		{"highlight", "a <mark>hot</mark> b", "a <mark>hot</mark> b"},
+		{"highlight around bold", "<mark><b>bold</b></mark>", "<mark>**bold**</mark>"},
+		{
+			"colour span drops other declarations",
+			`<span style="color: var(--flow-ink-red); font-weight: bold">hot</span>`,
+			`<span style="color: var(--flow-ink-red)">hot</span>`,
+		},
+		{"non-ink colour unwraps", `<span style="color: red">hot</span>`, "hot"},
+		{"span without a style unwraps", `<span class="x">b</span>`, "b"},
+		{"mark with a class keeps the mark and drops the class", `<mark class="x">b</mark>`, "<mark>b</mark>"},
+	}
+	for _, testCase := range serialized {
+		t.Run(testCase.name, func(t *testing.T) {
+			blocks := []Block{{Type: "paragraph", Data: map[string]any{"text": testCase.html}}}
+			if got := BlocksToMarkdown(blocks); got != testCase.want {
+				t.Fatalf("html → markdown = %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}
