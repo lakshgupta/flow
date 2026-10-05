@@ -28,6 +28,15 @@ if (typeof window !== "undefined") {
 
 import React from "react";
 import ReactDOM from "react-dom/client";
+// Self-hosted Plus Jakarta Sans (the Google Fonts stylesheet in index.html was
+// render-blocking and broke offline/desktop builds). Same family and weights
+// (300-700 + italic 400) as the previous CDN request.
+import "@fontsource/plus-jakarta-sans/300.css";
+import "@fontsource/plus-jakarta-sans/400.css";
+import "@fontsource/plus-jakarta-sans/500.css";
+import "@fontsource/plus-jakarta-sans/600.css";
+import "@fontsource/plus-jakarta-sans/700.css";
+import "@fontsource/plus-jakarta-sans/400-italic.css";
 
 import { App } from "./App";
 import { ThemeProvider } from "./lib/theme";
