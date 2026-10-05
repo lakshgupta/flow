@@ -5965,8 +5965,7 @@ pre {
 }
 
 .flow-reference-picker {
-  position: absolute;
-  z-index: 30;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -5977,6 +5976,16 @@ pre {
   border-radius: 0.45rem;
   background: var(--popover);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+.flow-reference-picker[hidden] {
+  display: none;
+}
+
+.flow-reference-picker-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .flow-reference-picker-option {
@@ -5990,8 +5999,15 @@ pre {
   cursor: pointer;
 }
 
-.flow-reference-picker-option:hover {
+.flow-reference-picker-option:hover,
+.flow-reference-picker-option[aria-selected="true"] {
   background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.flow-reference-picker-message {
+  padding: 0.28rem 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
 }
 
 .flow-reference-picker-manual {

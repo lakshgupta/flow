@@ -70,6 +70,8 @@ export interface FlowEditorToolOptions {
   getDocumentPath: () => string | undefined
   /** Documents offered by the `[[` reference picker. */
   referenceDocuments: ReferenceDocumentCandidate[]
+  /** Graph used to rank nodes in the reference picker's search. */
+  referenceGraph?: string
   /** Command nodes offered by the command block's target picker. */
   commandDocuments?: FlowCommandCandidate[]
   /** Opens a PDF in the right-rail thread panel (the existing viewer). */
@@ -142,7 +144,7 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     math: { class: MathBlock, shortcut: 'CMD+SHIFT+I' },
     reference: {
       class: ReferenceInline,
-      config: { documents: options.referenceDocuments },
+      config: { documents: options.referenceDocuments, graph: options.referenceGraph },
     },
     rawMarkdown: RawMarkdown,
   }

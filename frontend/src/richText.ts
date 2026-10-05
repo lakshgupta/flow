@@ -18,7 +18,12 @@ import type { InlineReference } from "./types";
  * render paths still consume survives here.
  */
 
-const INLINE_REFERENCE_PATTERN = /\[\[([^\[\]\n]+)\]\]/g;
+/**
+ * The wiki-token form of a reference (`[[target]]`). Exported so the block
+ * editor's resolve/de-resolve pass (`blockEditor/referenceLinks`) matches the
+ * read-only renderer token for token.
+ */
+export const INLINE_REFERENCE_PATTERN = /\[\[([^\[\]\n]+)\]\]/g;
 const ESCAPED_INLINE_REFERENCE_PATTERN = /\\\[\\\[([^\[\]\n]+)\\\]\\\]/g;
 const FLOW_REFERENCE_HASH_PREFIX = "#flow-reference?";
 const FLOW_DATE_HASH_PREFIX = "#flow-date?";
@@ -154,7 +159,12 @@ function renderResolvedInlineReferences(value: string, inlineReferences?: Inline
   });
 }
 
-function buildFlowReferenceHref(reference: InlineReference): string {
+/**
+ * Canonical `#flow-reference?…` href for a resolved reference. Shared by the
+ * read-only renderer and the editor's resolve pass so both produce the same
+ * link the click handlers and `parseFlowReferenceHref` understand.
+ */
+export function buildFlowReferenceHref(reference: InlineReference): string {
   const params = new URLSearchParams();
   params.set("target", reference.targetId);
   if (reference.targetGraph.trim() !== "") {

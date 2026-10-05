@@ -13,6 +13,8 @@
 
 import type { API, InlineTool } from '@editorjs/editorjs'
 
+import { loadReferenceTargets } from '../../../lib/api'
+
 export interface ReferenceDocumentCandidate {
   id: string
   title: string
@@ -21,12 +23,15 @@ export interface ReferenceDocumentCandidate {
 
 export interface ReferenceToolConfig {
   documents?: ReferenceDocumentCandidate[]
+  graph?: string
+  searchDocuments?: (query: string, graph?: string) => Promise<ReferenceDocumentCandidate[]>
 }
 
 export class ReferenceInline implements InlineTool {
   private api: API
   private button: HTMLElement | null = null
   private config: ReferenceToolConfig
+  private searchGeneration = 0
 
   static get isInline() {
     return true
@@ -34,6 +39,10 @@ export class ReferenceInline implements InlineTool {
 
   static get title() {
     return 'Flow reference'
+  }
+
+  static get sanitize() {
+    return { a: { href: true } }
   }
 
   constructor({ api, config }: { api: API; config?: ReferenceToolConfig }) {
@@ -62,56 +71,99 @@ export class ReferenceInline implements InlineTool {
 
   /** Open the document picker anchored to the wrapped element. */
   private openPicker(wrapper: HTMLElement): void {
+    const selectedText = wrapper.textContent ?? ''
     const picker = document.createElement('div')
     picker.classList.add('flow-reference-picker')
 
-    const documents = this.config.documents ?? []
-    for (const doc of documents) {
-      const option = document.createElement('button')
-      option.type = 'button'
-      option.classList.add('flow-reference-picker-option')
-      option.textContent = doc.title || doc.id
-      option.addEventListener('click', () => {
-        this.applyReference(wrapper, doc.id, doc.graph, doc.title || doc.id)
-        picker.remove()
-      })
-      picker.appendChild(option)
+    const results = document.createElement('div')
+    results.classList.add('flow-reference-picker-results')
+    picker.appendChild(results)
+
+    const renderOptions = (documents: ReferenceDocumentCandidate[]) => {
+      results.replaceChildren()
+      for (const doc of documents) {
+        const option = document.createElement('button')
+        option.type = 'button'
+        option.classList.add('flow-reference-picker-option')
+        option.textContent = doc.title || doc.id
+        option.addEventListener('click', () => {
+          closePicker()
+          this.applyReference(wrapper, doc.id, doc.graph, doc.title || doc.id, selectedText)
+        })
+        results.appendChild(option)
+      }
     }
+
+    renderOptions(this.config.documents ?? [])
 
     const manual = document.createElement('input')
     manual.classList.add('flow-reference-picker-manual')
-    manual.placeholder = 'Document id…'
+    manual.placeholder = 'Search nodes or enter an ID…'
+    manual.setAttribute('aria-label', 'Search reference nodes or enter an ID')
+    const searchDocuments = this.config.searchDocuments ?? (async (query: string, graph?: string) =>
+      (await loadReferenceTargets(query, graph, 8)).map(({ id, title, graph: targetGraph }) => ({ id, title, graph: targetGraph }))
+    )
+    manual.addEventListener('input', () => {
+      const query = manual.value.trim()
+      const generation = ++this.searchGeneration
+      if (query === '') {
+        renderOptions(this.config.documents ?? [])
+        return
+      }
+      void searchDocuments(query, this.config.graph)
+        .then((documents) => {
+          if (generation === this.searchGeneration && picker.isConnected) renderOptions(documents)
+        })
+        .catch(() => {
+          if (generation === this.searchGeneration && picker.isConnected) renderOptions([])
+        })
+    })
     manual.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault()
         const token = manual.value.trim()
         if (token !== '') {
-          this.applyReference(wrapper, token, '', token)
-          picker.remove()
+          closePicker()
+          this.applyReference(wrapper, token, '', token, selectedText)
         }
       }
     })
     picker.appendChild(manual)
 
-    wrapper.appendChild(picker)
+    const bounds = wrapper.getBoundingClientRect()
+    picker.style.position = 'fixed'
+    picker.style.left = `${bounds.left}px`
+    picker.style.top = `${Math.min(bounds.bottom + 4, window.innerHeight - 280)}px`
+    document.body.appendChild(picker)
     manual.focus()
 
     // Clicking elsewhere dismisses the picker without applying a reference.
     const dismiss = (event: MouseEvent) => {
-      if (!picker.contains(event.target as Node)) {
-        picker.remove()
-        document.removeEventListener('pointerdown', dismiss, true)
+      if (picker.contains(event.target as Node)) return
+      closePicker()
+      if (wrapper.isConnected) {
+        const contents = document.createDocumentFragment()
+        while (wrapper.firstChild !== null) contents.appendChild(wrapper.firstChild)
+        wrapper.replaceWith(contents)
       }
+    }
+    const closePicker = () => {
+      this.searchGeneration += 1
+      picker.remove()
+      document.removeEventListener('pointerdown', dismiss, true)
     }
     document.addEventListener('pointerdown', dismiss, true)
   }
 
-  /** Replace the wrapped content with the reference link. */
-  private applyReference(wrapper: HTMLElement, documentId: string, graph: string, token: string): void {
-    const href = `#flow-reference?target=${encodeURIComponent(documentId)}&graph=${encodeURIComponent(graph)}&token=${encodeURIComponent(token)}`
+  /** Replace the wrapped content with a link carrying the stable node id token. */
+  private applyReference(wrapper: HTMLElement, documentId: string, graph: string, title: string, selectedText: string): void {
+    if (!wrapper.isConnected) return
+    const params = new URLSearchParams({ target: documentId, token: `[[${documentId}]]` })
+    if (graph.trim() !== '') params.set('graph', graph)
+    const href = `#flow-reference?${params.toString()}`
     const anchor = document.createElement('a')
     anchor.setAttribute('href', href)
-    anchor.textContent = wrapper.textContent ?? token
+    anchor.textContent = selectedText || title
     wrapper.replaceWith(anchor)
     // Notify the editor the block content changed (drives onChange → autosave).
     this.api.selection.expandToTag(anchor)

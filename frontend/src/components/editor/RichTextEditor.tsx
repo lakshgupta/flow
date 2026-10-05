@@ -16,8 +16,10 @@ import { embedBlockForFile, imageBlockData } from './blocktools/embedBlock'
 import { DropDiagBanner } from './ui/drop-diag-banner'
 import type { DropDiagEntry } from './ui/drop-diag-banner'
 import { markdownToBlocks, blocksToMarkdown, type FlowBlock } from '../../blockEditor/markdownCodec'
+import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
+import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
 import { ListRunSelector, installExecCommandFanOut } from '../../lib/listSelection'
 import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
 
@@ -97,6 +99,17 @@ function extractPathsFromHTML(html: string): string[] {
  * safe.
  */
 export const DOC_CHANGE_EMIT_DELAY_MS = 100
+
+/**
+ * Editor.js output in *stored* form: a flow-reference anchor goes back to the
+ * canonical wiki token before any caller sees it. That keeps the emitted
+ * blocks — and the markdown derived from them — in the one form the backend's
+ * reference parser reads, and it is what makes a load followed by a no-op edit
+ * emit blocks deep-equal to the stored ones (the save gate stays quiet).
+ */
+function canonicalizeSavedBlocks(saved: { blocks?: unknown } | undefined): FlowBlock[] {
+  return unresolveReferenceBlocks((saved?.blocks ?? []) as FlowBlock[])
+}
 
 export interface RichTextEditorProps {
   value: string
@@ -179,7 +192,7 @@ function isDocumentEmpty(blocks: FlowBlock[]): boolean {
 }
 
 export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
-  { value, blocks, onChange, placeholder, ariaLabel, className, inlineReferences, referenceLookupGraph: _referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
+  { value, blocks, onChange, placeholder, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
   ref,
 ) {
   const [datePickerOpen, setDatePickerOpen] = useState(false)
@@ -236,6 +249,16 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
   inlineReferenceRenderKeyRef.current = inlineReferenceRenderKey
 
+  // The one-time editor creation and the render effects below read the latest
+  // props through refs: the reference resolve pass needs `inlineReferences` at
+  // render time, when only refs are in scope (see the mount effect's deps).
+  const inlineReferencesRef = useRef(inlineReferences)
+  inlineReferencesRef.current = inlineReferences
+  const referenceLookupGraphRef = useRef(referenceLookupGraph)
+  referenceLookupGraphRef.current = referenceLookupGraph
+  const blocksRef = useRef(blocks)
+  blocksRef.current = blocks
+
   // Document candidates for the reference inline tool. The tool receives the
   // array once at construction (Editor.js tool config is fixed), so the shell
   // mutates this array in place on each render — the picker always reads the
@@ -253,7 +276,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       return existing.id !== candidate.id || existing.title !== candidate.title || existing.graph !== candidate.graph
     })
   ) {
-    referenceCandidatesRef.current = nextReferenceCandidates
+    referenceCandidatesRef.current.splice(0, referenceCandidatesRef.current.length, ...nextReferenceCandidates)
   }
 
   const emitTimerRef = useRef<number | null>(null)
@@ -280,7 +303,7 @@ function withTrailingNewline(markdown: string): string {
    *  round-trips through it. */
   const emitNow = useCallback((editorInstance: EditorJS) => {
     void editorInstance.save().then((saved) => {
-      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
       lastEmittedRef.current = markdown
       lastGoodMarkdownRef.current = markdown
@@ -402,7 +425,7 @@ function withTrailingNewline(markdown: string): string {
    *  does not re-render the parent on every keystroke. */
   const refreshSnapshotRefs = useCallback((editorInstance: EditorJS) => {
     void editorInstance.save().then((saved) => {
-      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      const savedBlocks = canonicalizeSavedBlocks(saved)
       lastGoodBlocksRef.current = savedBlocks
       lastGoodMarkdownRef.current = withTrailingNewline(blocksToMarkdown(savedBlocks))
       setIsEmpty(isDocumentEmpty(savedBlocks))
@@ -435,12 +458,16 @@ function withTrailingNewline(markdown: string): string {
     if (!holder) return
 
     suppressEmitRef.current = true
+    const referenceAutocomplete = new ReferenceAutocomplete(holder, {
+      graph: () => referenceLookupGraphRef.current,
+    })
     // Editor.js's own official tools and our local tools don't satisfy the
     // strict `ToolConstructable` type (e.g. render signature variance), but
     // they are the documented, working integrations — cast the config.
     const tools = createFlowEditorTools({
       getDocumentPath,
       referenceDocuments: referenceCandidatesRef.current,
+      referenceGraph: referenceLookupGraphRef.current,
       // Reuse the asset viewer the thread panel already opens PDFs with.
       openPDFInPanel: (url, name) => onAssetOpenInThreadRef.current?.(url, name, 'pdf'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -492,7 +519,7 @@ function withTrailingNewline(markdown: string): string {
       lastRenderedValueRef.current = value
       lastRenderedBlocksRef.current = serializeBlocks(initialBlocks)
       suppressEmitRef.current = true
-      void instance.render({ time: Date.now(), blocks: initialBlocks } as never).then(() => {
+      void instance.render({ time: Date.now(), blocks: resolveReferenceBlocks(initialBlocks, inlineReferencesRef.current) } as never).then(() => {
         // Re-arm user edits: everything until now was programmatic.
         suppressEmitRef.current = false
         setEditorReady(true)
@@ -511,6 +538,7 @@ function withTrailingNewline(markdown: string): string {
 
     return () => {
       cancelPendingEmit()
+      referenceAutocomplete.destroy()
       listRunSelector.detach(holder)
       removeExecCommandFanOut()
       editorRef.current = null
@@ -552,7 +580,7 @@ function withTrailingNewline(markdown: string): string {
       lastEmittedRef.current = value
       lastGoodMarkdownRef.current = value
       suppressEmitRef.current = true
-      void editorInstance.render({ time: Date.now(), blocks } as never).then(() => {
+      void editorInstance.render({ time: Date.now(), blocks: resolveReferenceBlocks(blocks, inlineReferencesRef.current) } as never).then(() => {
         suppressEmitRef.current = false
         setIsEmpty(isDocumentEmpty(blocks))
       })
@@ -569,11 +597,38 @@ function withTrailingNewline(markdown: string): string {
     lastEmittedRef.current = value
     lastGoodMarkdownRef.current = value
     suppressEmitRef.current = true
-    void editorInstance.render({ time: Date.now(), blocks: markdownToBlocks(value) } as never).then(() => {
+    void editorInstance.render({ time: Date.now(), blocks: resolveReferenceBlocks(markdownToBlocks(value), inlineReferencesRef.current) } as never).then(() => {
       suppressEmitRef.current = false
       setIsEmpty(isDocumentEmpty(markdownToBlocks(value)))
     })
   }, [blocks, value, editorReady, cancelPendingEmit])
+
+  // Re-resolve reference links when the resolved reference set changes while
+  // the same content is on screen: Home renders its blocks before the graph
+  // tree — and with it `inlineReferences` — finishes loading, so a first render
+  // can see tokens it cannot resolve yet. Skipped while a local edit is in
+  // flight: the push path owns the editor then, and a re-render would drop it.
+  useEffect(() => {
+    if (!editorReady) return
+    const editorInstance = editorRef.current
+    const current = blocksRef.current
+    // Markdown-only editors (command bodies) have no block channel to push.
+    if (editorInstance === null || current === undefined) return
+    if (emitTimerRef.current !== null) return
+    // Only re-render content this editor itself emitted (or loaded): anything
+    // else means the parent has not caught up with local edits yet.
+    if (serializeBlocks(current) !== lastEmittedBlocksRef.current) return
+
+    suppressEmitRef.current = true
+    void editorInstance.render({
+      time: Date.now(),
+      blocks: resolveReferenceBlocks(current, inlineReferencesRef.current),
+    } as never).then(() => {
+      suppressEmitRef.current = false
+    }).catch(() => {
+      suppressEmitRef.current = false
+    })
+  }, [inlineReferenceRenderKey, editorReady])
 
   // Cancel any pending emit on unmount. Navigation flush paths already read
   // getMarkdown() (which also cancels) before switching documents, so a
@@ -974,7 +1029,7 @@ function withTrailingNewline(markdown: string): string {
   const snapshotEditor = useCallback(async (editorInstance: EditorJS): Promise<{ markdown: string; blocks: FlowBlock[] }> => {
     try {
       const saved = await editorInstance.save()
-      const savedBlocks = (saved?.blocks ?? []) as FlowBlock[]
+      const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
       lastGoodMarkdownRef.current = markdown
       lastGoodBlocksRef.current = savedBlocks
