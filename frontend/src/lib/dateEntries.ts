@@ -4,7 +4,6 @@ export type DateEntry = {
 };
 
 const DATE_HEADING_LINE_RE = /^## (\d{4}-\d{2}-\d{2})(\s|$)/;
-const DATE_HEADING_RE = new RegExp(DATE_HEADING_LINE_RE.source, "m");
 
 function splitLines(body: string): string[] {
   return body.split("\n")
@@ -89,16 +88,6 @@ export function toISODateString(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
-export function formatDisplayDate(dateStr: string): string {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  })
-}
-
 /**
  * Return every distinct paragraph/block in `body` that mentions `date`
  * (as the bare ISO string YYYY-MM-DD) — including the content under the
@@ -108,5 +97,3 @@ export function formatDisplayDate(dateStr: string): string {
 export function findAllDateMentions(body: string, date: string): string[] {
   return collectNonEmptyBlocks(body).filter((block) => block.includes(date))
 }
-
-export { DATE_HEADING_RE }

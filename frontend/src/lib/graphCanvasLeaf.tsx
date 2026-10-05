@@ -18,7 +18,6 @@ import type {
   GraphCanvasEdgePayload,
   GraphCanvasFlowNodeData,
   GraphCanvasFlowNodeInput,
-  GraphCanvasLayerGuidance,
   GraphCanvasNodePayload,
   GraphCanvasPosition,
   GraphCanvasResponse,
@@ -36,7 +35,7 @@ export function graphCanvasTypeLabel(value: string): string {
   return value === "command" ? "Cmd" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function graphCanvasStatusLabel(value: string): string {
+function graphCanvasStatusLabel(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
@@ -58,10 +57,6 @@ function graphCanvasNodeShape(_value?: string): string {
 export const CANVAS_NODE_W = 288;
 export const CANVAS_NODE_H = 130;
 export const CANVAS_NODE_PREVIEW_H = 232;
-// NODE_W used by the force-layout collision radius (slightly wider for padding).
-const NODE_W = 290;
-const NODE_H = CANVAS_NODE_PREVIEW_H;
-const COLLIDE_R = Math.sqrt(NODE_W * NODE_W + NODE_H * NODE_H) / 2 + 28;
 
 const MIN_CANVAS_NODE_WIDTH = 132;
 const MIN_CANVAS_NODE_HEIGHT = 96;
@@ -89,7 +84,7 @@ function graphCanvasNodeDimensions(shape?: string, previewKind?: string, width?:
   };
 }
 
-export function renderGraphCanvasNodeLabel(data: GraphCanvasFlowNodeInput): React.ReactNode {
+function renderGraphCanvasNodeLabel(data: GraphCanvasFlowNodeInput): React.ReactNode {
   const graphColor = graphDirectoryColorHex(data.graphColor);
   return (
     <article
@@ -135,11 +130,8 @@ const nodeBuildCache = new WeakMap<
   { node: Node<GraphCanvasFlowNodeData>; colors: Record<string, string> }
 >();
 
-/**
- * buildGraphCanvasFlowNode assembles one React Flow node for the canvas.
- * Exported for tests; callers should go through buildGraphCanvasFlowNodes.
- */
-export function buildGraphCanvasFlowNode(
+/** buildGraphCanvasFlowNode assembles one React Flow node for the canvas. */
+function buildGraphCanvasFlowNode(
   item: GraphCanvasNodePayload,
   position: GraphCanvasPosition | undefined,
   selectedCanvasNodeId: string,
@@ -516,135 +508,6 @@ export function intersectingGraphCanvasNodeIds(
     })
     .map((node) => node.id);
 }
-
-export function applyGraphCanvasLayerGuidance(
-  position: GraphCanvasPosition,
-  layerGuidance: GraphCanvasLayerGuidance | null,
-): GraphCanvasPosition {
-  if (layerGuidance === null || layerGuidance.guides.length === 0) {
-    return position;
-  }
-
-  let snappedX = position.x;
-  let shortestDistance = Number.POSITIVE_INFINITY;
-  for (const guide of layerGuidance.guides) {
-    const distance = Math.abs(position.x - guide.x);
-    if (distance <= layerGuidance.magneticThresholdPx && distance < shortestDistance) {
-      shortestDistance = distance;
-      snappedX = guide.x;
-    }
-  }
-
-  return shortestDistance === Number.POSITIVE_INFINITY ? position : { x: snappedX, y: position.y };
-}
-
-/**
- * applyForceLayout runs a simple spring-embedder force simulation to produce
- * a force-directed layout.  Nodes with `positionPersisted === true` are treated
- * as pinned (their position does not change).  Returns a position map keyed by
- * node id.
- */
-export function applyForceLayout(
-  nodes: GraphCanvasNodePayload[],
-  edges: GraphCanvasEdgePayload[],
-): Record<string, GraphCanvasPosition> {
-  if (nodes.length === 0) return {};
-
-  // Simulation parameters
-  const REPEL = 120_000;
-  const SPRING_LEN = 420;
-  const SPRING_K = 0.05;
-  const GRAVITY = 0.015;
-  const DAMPING = 0.72;
-  const STEPS = 320;
-  const CX = 680;
-  const CY = 440;
-
-  type SN = { id: string; x: number; y: number; vx: number; vy: number; pinned: boolean };
-
-  const sn: SN[] = nodes.map((n) => ({
-    id: n.id,
-    x: n.position.x,
-    y: n.position.y,
-    vx: (Math.random() - 0.5) * 4,
-    vy: (Math.random() - 0.5) * 4,
-    pinned: n.positionPersisted,
-  }));
-
-  const idx = new Map(sn.map((n, i) => [n.id, i]));
-
-  for (let step = 0; step < STEPS; step++) {
-    const alpha = Math.max(0.01, 1 - step / (STEPS * 0.85));
-
-    // Repulsion between every pair of nodes
-    for (let i = 0; i < sn.length; i++) {
-      for (let j = i + 1; j < sn.length; j++) {
-        const a = sn[i], b = sn[j];
-        const dx = b.x - a.x || 0.1;
-        const dy = b.y - a.y || 0.1;
-        const d2 = dx * dx + dy * dy;
-        const d = Math.sqrt(d2);
-        const f = (REPEL / d2) * alpha;
-        const fx = (dx / d) * f;
-        const fy = (dy / d) * f;
-        if (!a.pinned) { a.vx -= fx; a.vy -= fy; }
-        if (!b.pinned) { b.vx += fx; b.vy += fy; }
-      }
-    }
-
-    // Spring attraction along edges
-    for (const e of edges) {
-      const si = idx.get(e.source);
-      const ti = idx.get(e.target);
-      if (si === undefined || ti === undefined) continue;
-      const a = sn[si], b = sn[ti];
-      const dx = b.x - a.x || 0.1;
-      const dy = b.y - a.y || 0.1;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      const f = ((d - SPRING_LEN) * SPRING_K) * alpha;
-      const fx = (dx / d) * f;
-      const fy = (dy / d) * f;
-      if (!a.pinned) { a.vx += fx; a.vy += fy; }
-      if (!b.pinned) { b.vx -= fx; b.vy -= fy; }
-    }
-
-    // Weak gravity toward canvas centre
-    for (const n of sn) {
-      if (n.pinned) continue;
-      n.vx += (CX - n.x) * GRAVITY * alpha;
-      n.vy += (CY - n.y) * GRAVITY * alpha;
-    }
-
-    // Overlap separation (collision)
-    for (let i = 0; i < sn.length; i++) {
-      for (let j = i + 1; j < sn.length; j++) {
-        const a = sn[i], b = sn[j];
-        const dx = b.x - a.x || 0.1;
-        const dy = b.y - a.y || 0.1;
-        const d = Math.sqrt(dx * dx + dy * dy);
-        if (d < COLLIDE_R * 2) {
-          const push = (COLLIDE_R * 2 - d) / 2 + 1;
-          const px = (dx / d) * push;
-          const py = (dy / d) * push;
-          if (!a.pinned) { a.x -= px; a.y -= py; }
-          if (!b.pinned) { b.x += px; b.y += py; }
-        }
-      }
-    }
-
-    // Integrate
-    for (const n of sn) {
-      if (n.pinned) continue;
-      n.vx *= DAMPING;
-      n.vy *= DAMPING;
-      n.x += n.vx;
-      n.y += n.vy;
-    }
-  }
-
-  return Object.fromEntries(sn.map((n) => [n.id, { x: Math.round(n.x), y: Math.round(n.y) }]));
-}
-
 let elkInstancePromise: Promise<InstanceType<typeof ELK>> | null = null;
 
 function getElkInstance(): Promise<InstanceType<typeof ELK>> {

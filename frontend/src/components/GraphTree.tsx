@@ -1,5 +1,5 @@
 import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
   DropdownMenu,
@@ -485,17 +485,15 @@ function FileTreeRowComponent({
           const isFileReorderTarget =
             dropTargetFile?.graphPath === node.data.graphPath && dropTargetFile?.fileId === file.id;
           return (
-            <>
+            <Fragment key={file.id}>
               {isFileReorderTarget && (
                 <div
-                  key={`${file.id}-indicator`}
                   className="graph-drop-indicator"
                   aria-hidden="true"
                   style={{ marginLeft: `${depth * 0.75 + 1.85}rem` }}
                 />
               )}
               <SidebarMenuSubItem
-                key={file.id}
                 className={`graph-file-row group${draggedItem?.kind === "file" && draggedItem.file.id === file.id ? " graph-file-row-dragging" : ""}`}
                 style={{ paddingLeft: `${depth * 0.75 + 1.85}rem` }}
                 draggable
@@ -607,7 +605,7 @@ function FileTreeRowComponent({
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuSubItem>
-            </>
+            </Fragment>
           )
         })}
       {hasChildren &&

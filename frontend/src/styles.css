@@ -15,7 +15,6 @@
   src: url('./assets/MajorMonoDisplay-Regular.ttf') format('truetype');
 }
 
-@plugin "@egoist/tailwindcss-icons";
 
 @theme {
   --color-background: var(--background);

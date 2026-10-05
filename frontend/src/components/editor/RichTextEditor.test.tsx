@@ -111,9 +111,7 @@ vi.mock('@editorjs/editorjs', () => ({
 // but importing them would drag in Editor.js internals; mock them to no-ops.
 vi.mock('@editorjs/header', () => ({ default: class {} }))
 vi.mock('@editorjs/nested-list', () => ({ default: class {} }))
-vi.mock('@editorjs/checklist', () => ({ default: class {} }))
 vi.mock('@editorjs/quote', () => ({ default: class {} }))
-vi.mock('@editorjs/code', () => ({ default: class {} }))
 vi.mock('@editorjs/table', () => ({ default: class {} }))
 vi.mock('@editorjs/image', () => ({ default: class {} }))
 vi.mock('@editorjs/delimiter', () => ({ default: class {} }))
