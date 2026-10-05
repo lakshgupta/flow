@@ -42,6 +42,17 @@ export default defineConfig({
           if (id.includes("@xyflow/react")) {
             return "vendor-xyflow";
           }
+          // Keep the React CJS interop shims out of the xyflow chunk: when they
+          // are hosted there, the eager entry imports its own React runtime
+          // through vendor-xyflow, forcing it to stay in the preload list even
+          // though the canvas itself loads lazily.
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
         },
       },
     },

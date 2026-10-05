@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { Edge, Node, NodeChange, ReactFlowInstance } from "@xyflow/react";
+import type { Edge, Node, ReactFlowInstance } from "@xyflow/react";
 
 import { canvasZoomAroundPoint } from "../lib/canvasZoom";
 import { getWailsCreateGraphFileNote } from "../lib/imageUploader";
@@ -68,7 +68,7 @@ type UseGraphCanvasSurfaceActionsArgs = {
   handleToggleGraphCanvasLayout: () => Promise<void> | void;
   handleGraphCanvasSearchNext: () => void;
   handleGraphCanvasSearchPrevious: () => void;
-  handleGraphCanvasNodesChange: (changes: NodeChange<Node<GraphCanvasFlowNodeData>>[]) => void;
+  handleGraphCanvasNodesApplied: (positions: Record<string, GraphCanvasPosition>) => void;
   handleOpenCanvasDocument: (nodeId: string) => void;
   updateGraphCanvasNodePosition: (nodeId: string, position: GraphCanvasPosition) => void;
   persistGraphCanvasPosition: (nodeId: string, position: GraphCanvasPosition) => Promise<void> | void;
@@ -120,7 +120,7 @@ export function useGraphCanvasSurfaceActions({
   handleToggleGraphCanvasLayout,
   handleGraphCanvasSearchNext,
   handleGraphCanvasSearchPrevious,
-  handleGraphCanvasNodesChange,
+  handleGraphCanvasNodesApplied,
   handleOpenCanvasDocument,
   updateGraphCanvasNodePosition,
   persistGraphCanvasPosition,
@@ -174,7 +174,7 @@ export function useGraphCanvasSurfaceActions({
     handleToggleGraphCanvasLayout,
     handleGraphCanvasSearchNext,
     handleGraphCanvasSearchPrevious,
-    handleGraphCanvasNodesChange,
+    handleGraphCanvasNodesApplied,
     handleOpenCanvasDocument,
     updateGraphCanvasNodePosition,
     persistGraphCanvasPosition,
@@ -375,8 +375,8 @@ export function useGraphCanvasSurfaceActions({
     instance.setViewport(nextViewport);
   }, [graphCanvasFlowRef]);
 
-  const handleGraphCanvasNodesChangeBridge = useCallback((changes: NodeChange<Node<GraphCanvasFlowNodeData>>[]) => {
-    actionRefs.current.handleGraphCanvasNodesChange(changes);
+  const handleGraphCanvasNodesAppliedBridge = useCallback((positions: Record<string, GraphCanvasPosition>) => {
+    actionRefs.current.handleGraphCanvasNodesApplied(positions);
   }, []);
 
   const handleGraphCanvasNodeClickSurface = useCallback((nodeId: string) => {
@@ -568,7 +568,6 @@ export function useGraphCanvasSurfaceActions({
     searchPrevious: handleGraphCanvasSearchPreviousBridge,
     toggleLayout: handleGraphCanvasLayoutToggleBridge,
     setFlowInstance: handleGraphCanvasSetFlowInstance,
-    handleNodesChange: handleGraphCanvasNodesChangeBridge,
     handleNodeClick: handleGraphCanvasNodeClickSurface,
     handleNodeDoubleClick: handleGraphCanvasNodeDoubleClickSurface,
     handleNodeDrag: handleGraphCanvasNodeDragSurface,
@@ -588,7 +587,7 @@ export function useGraphCanvasSurfaceActions({
     handleGraphCanvasNodeDoubleClickSurface,
     handleGraphCanvasNodeDragStopSurface,
     handleGraphCanvasNodeDragSurface,
-    handleGraphCanvasNodesChangeBridge,
+    handleGraphCanvasNodesAppliedBridge,
     handleGraphCanvasPaneClickSurface,
     handleGraphCanvasPersistViewportSurface,
     openEdgeContextMenu,

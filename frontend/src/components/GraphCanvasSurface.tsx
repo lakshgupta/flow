@@ -2,6 +2,9 @@ import {
   Background,
   Controls,
   ReactFlow,
+  ReactFlowProvider,
+  applyNodeChanges,
+  useViewport,
   type Edge,
   type EdgeTypes,
   type Node,
@@ -11,7 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { ChevronLeft, ChevronRight, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
 import { printNodesAsPdf } from "../lib/exportPdf";
-import { memo, useEffect, type DragEvent as ReactDragEvent, type RefObject } from "react";
+import { memo, useEffect, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
 
 import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
 import { GraphCanvasOverlayInteraction } from "./GraphCanvasOverlayInteraction";
@@ -20,7 +23,7 @@ import type { GraphCanvasOverlayController } from "./graphCanvasOverlayControlle
 import { Input } from "./ui/input";
 
 import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM } from "../lib/canvasZoom";
-import { EdgeEditContext, type GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
+import { ContextEdge, EdgeEditContext, applyNodesPositions, buildGraphCanvasFlowEdges, type GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
 import type { GraphCanvasFlowNodeData, GraphCanvasPosition, GraphCanvasResponse } from "../types";
 
 export type GraphCanvasSurfaceActions = {
@@ -32,7 +35,6 @@ export type GraphCanvasSurfaceActions = {
   searchPrevious: () => void;
   toggleLayout: () => void;
   setFlowInstance: (instance: ReactFlowInstance<Node<GraphCanvasFlowNodeData>, Edge<GraphCanvasFlowEdgeData>>) => void;
-  handleNodesChange: (changes: NodeChange<Node<GraphCanvasFlowNodeData>>[]) => void;
   handleNodeClick: (nodeId: string) => void;
   handleNodeDoubleClick: (nodeId: string) => void;
   handleNodeDrag: (nodeId: string, position: GraphCanvasPosition) => void;
@@ -51,8 +53,10 @@ export type GraphCanvasSurfaceProps = {
   connectingFrom: string | null;
   graphCanvasData: GraphCanvasResponse;
   graphCanvasNodes: Node<GraphCanvasFlowNodeData>[];
-  graphCanvasEdges: Edge<GraphCanvasFlowEdgeData>[];
-  edgeTypes: EdgeTypes;
+  /** Optional prebuilt edges; when omitted the surface builds them from graphCanvasData and the overlay state. */
+  graphCanvasEdges?: Edge<GraphCanvasFlowEdgeData>[];
+  /** Optional custom edge-type registry; defaults to the canvas EDGE_TYPES. */
+  edgeTypes?: EdgeTypes;
   graphCanvasNodeSearchTerm: string;
   graphCanvasNodeSearchHasMatches: boolean;
   graphCanvasNodeSearchSelectedIndex: number;
@@ -67,6 +71,83 @@ export type GraphCanvasSurfaceProps = {
   presentationEnter?: () => void;
   shiftSelectedNodes: string[];
 };
+
+const EDGE_TYPES: EdgeTypes = { contextEdge: ContextEdge };
+
+/**
+ * ViewportRefBridge is the canvas subtree's single React Flow viewport
+ * subscriber. It mirrors each viewport frame into FlowApp's ref (for on-demand
+ * reads in drag/zoom math) and FlowApp's subscribed copy (consumed only by the
+ * canvas overlay via the controller). Because the bridge lives inside the
+ * canvas subtree, a viewport frame re-renders only the canvas — never the
+ * sidebar, editors, or panels.
+ */
+function ViewportRefBridge({
+  viewportRef,
+  onViewport,
+}: {
+  viewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
+  onViewport: (viewport: { x: number; y: number; zoom: number }) => void;
+}) {
+  const viewport = useViewport();
+  viewportRef.current = viewport;
+  useEffect(() => {
+    onViewport(viewport);
+  }, [onViewport, viewport]);
+  return null;
+}
+
+/**
+ * Options the host app supplies so viewport frames and node changes can cross
+ * the lazy boundary into app state without xyflow runtime imports above it.
+ */
+export type GraphCanvasViewportOptions = {
+  /** Mirrors the live canvas viewport for on-demand reads (drag/zoom math). */
+  viewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
+  /** Receives each viewport frame; App feeds the overlay's subscribed copy. */
+  onViewport: (viewport: { x: number; y: number; zoom: number }) => void;
+  /** Receives the position map after xyflow applied a batch of node changes. */
+  onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void;
+};
+
+/**
+ * GraphCanvasViewport mounts the provider and the viewport bridge that used to
+ * live at App's root, and owns the edge building and drag-change application
+ * so every xyflow runtime helper stays inside this lazy chunk.
+ */
+function GraphCanvasSurfaceViewport({
+  graphCanvasEdges,
+  edgeTypes,
+  viewportRef,
+  onViewport,
+  onApplyNodeChanges,
+  ...surfaceProps
+}: GraphCanvasSurfaceProps & GraphCanvasViewportOptions) {
+  const edges = graphCanvasEdges ??
+    buildGraphCanvasFlowEdges(
+      surfaceProps.graphCanvasData,
+      surfaceProps.overlayController.state.selectedCanvasNodeId,
+      surfaceProps.overlayController.state.edgeViolations,
+      surfaceProps.overlayController.state.edgeContextMenu?.edgeId ?? "",
+    ).map((edge) =>
+      surfaceProps.overlayController.state.selectedEdgeId !== "" && edge.id === surfaceProps.overlayController.state.selectedEdgeId
+        ? { ...edge, selected: true }
+        : edge,
+    );
+  const types = edgeTypes ?? EDGE_TYPES;
+
+  return (
+    <ReactFlowProvider>
+      <ViewportRefBridge viewportRef={viewportRef} onViewport={onViewport} />
+      <GraphCanvasSurfaceComponent
+        {...surfaceProps}
+        graphCanvasEdges={edges}
+        edgeTypes={types}
+        onApplyNodeChanges={onApplyNodeChanges}
+      />
+    </ReactFlowProvider>
+  );
+}
 
 function setDragState(event: ReactDragEvent<HTMLElement>, selectedGraphPath: string, setDragActive: (active: boolean) => void): void {
   event.preventDefault();
@@ -84,6 +165,7 @@ function GraphCanvasSurfaceComponent({
   graphCanvasNodes,
   graphCanvasEdges,
   edgeTypes,
+  onApplyNodeChanges,
   graphCanvasNodeSearchTerm,
   graphCanvasNodeSearchHasMatches,
   graphCanvasNodeSearchSelectedIndex,
@@ -96,7 +178,7 @@ function GraphCanvasSurfaceComponent({
   actions,
   presentationEnter,
   shiftSelectedNodes,
-}: GraphCanvasSurfaceProps) {
+}: GraphCanvasSurfaceProps & { onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void }) {
   // Trackpad pinch / Ctrl+wheel over the canvas must zoom the canvas only —
   // never the whole app. React Flow's own wheel handler only covers its pane,
   // but graph nodes are rendered in the overlay above it, so gestures over a
@@ -279,7 +361,7 @@ function GraphCanvasSurfaceComponent({
           maxZoom={CANVAS_MAX_ZOOM}
           nodes={graphCanvasNodes}
           edges={graphCanvasEdges}
-          onNodesChange={actions.handleNodesChange}
+          onNodesChange={(changes) => onApplyNodeChanges(applyNodesPositions(graphCanvasNodes, changes))}
           onNodeClick={(_, node) => actions.handleNodeClick(node.id)}
           onNodeDoubleClick={(_, node) => actions.handleNodeDoubleClick(node.id)}
           onNodeDrag={(_, node) => actions.handleNodeDrag(node.id, node.position)}
@@ -331,3 +413,12 @@ function GraphCanvasSurfaceComponent({
 }
 
 export const GraphCanvasSurface = memo(GraphCanvasSurfaceComponent);
+
+/**
+ * Lazy entry point for React.lazy. Carries the same props as the surface plus
+ * the viewport-bridge options, so the host can render it without importing
+ * xyflow runtime code into the eager graph.
+ */
+export function GraphCanvasSurfaceLazyEntry(props: GraphCanvasSurfaceProps & GraphCanvasViewportOptions) {
+  return <GraphCanvasSurfaceViewport {...props} />;
+}

@@ -13,7 +13,7 @@ import { Skeleton } from "./ui/skeleton";
 import type { FlowBlock } from "../blockEditor/markdownCodec";
 import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
-import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
+import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasLeaf";
 import { parseFlowAssetHref, parseFlowDateHref, parseFlowReferenceHref } from "../richText";
 import type { DocumentFormState, DocumentResponse, HomeFormState, HomeResponse } from "../types";
 

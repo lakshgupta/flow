@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS } from "../lib/graphColors";
-import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
+import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasLeaf";
 
 import type { DocumentFormState, DocumentResponse } from "../types";
 

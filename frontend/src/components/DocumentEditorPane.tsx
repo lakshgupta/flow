@@ -7,7 +7,7 @@ import { CommandTasksPanel } from "./CommandTasksPanel";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 
 import { commandBodyFromEditorDraft, commandTaskfileInSection, formatDocumentType, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
-import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
+import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasLeaf";
 import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { DocumentFormState, DocumentResponse } from "../types";
 

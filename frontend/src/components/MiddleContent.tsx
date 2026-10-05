@@ -1,12 +1,11 @@
-import { memo, useMemo, type RefObject } from "react";
-import type { Edge, EdgeTypes, Node } from "@xyflow/react";
+import { memo, useMemo, lazy, Suspense, type MutableRefObject, type RefObject } from "react";
+import type { Node } from "@xyflow/react";
 
-import type { GraphCanvasFlowNodeData, GraphCanvasResponse, GraphCreateType, GraphTreeResponse, HomeFormState, SurfaceState } from "../types";
+import type { GraphCanvasFlowNodeData, GraphCanvasPosition, GraphCanvasResponse, GraphCreateType, GraphTreeResponse, HomeFormState, SurfaceState } from "../types";
 import type { RichTextEditorHandle } from "./editor/RichTextEditor";
-import type { GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import type { GraphCanvasSurfaceActions } from "./GraphCanvasSurface";
-import { GraphCanvasSurface } from "./GraphCanvasSurface";
+const LazyGraphCanvasSurface = lazy(() => import("./GraphCanvasSurface").then((m) => ({ default: m.GraphCanvasSurfaceLazyEntry })));
 import { GraphEmptyState } from "./GraphEmptyState";
 import { HomeSurface } from "./HomeSurface";
 import { usePresentationMode } from "../hooks/usePresentationMode";
@@ -34,8 +33,9 @@ type MiddleContentProps = {
   connectingFrom: string | null;
   graphCanvasData: GraphCanvasResponse | null;
   graphCanvasNodes: Node<GraphCanvasFlowNodeData>[];
-  graphCanvasEdges: Edge<GraphCanvasFlowEdgeData>[];
-  edgeTypes: EdgeTypes;
+  viewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
+  onViewport: (viewport: { x: number; y: number; zoom: number }) => void;
+  onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void;
   graphCanvasNodeSearchTerm: string;
   graphCanvasNodeSearchHasMatches: boolean;
   graphCanvasNodeSearchSelectedIndex: number;
@@ -79,8 +79,9 @@ function MiddleContentComponent({
   connectingFrom,
   graphCanvasData,
   graphCanvasNodes,
-  graphCanvasEdges,
-  edgeTypes,
+  viewportRef,
+  onViewport,
+  onApplyNodeChanges,
   graphCanvasNodeSearchTerm,
   graphCanvasNodeSearchHasMatches,
   graphCanvasNodeSearchSelectedIndex,
@@ -165,16 +166,18 @@ function MiddleContentComponent({
               <p>Graph canvas data is not available yet.</p>
             </div>
           ) : (
-            <GraphCanvasSurface
-              graphCanvasShellRef={graphCanvasShellRef}
-              selectedGraphPath={selectedGraphPath}
-              graphCanvasDragActive={graphCanvasDragActive}
-              connectingFrom={connectingFrom}
-              graphCanvasData={graphCanvasData}
-              graphCanvasNodes={graphCanvasNodes}
-              graphCanvasEdges={graphCanvasEdges}
-              edgeTypes={edgeTypes}
-              graphCanvasNodeSearchTerm={graphCanvasNodeSearchTerm}
+            <Suspense fallback={<div className="skeleton-card" aria-label="Loading graph canvas" /> }>
+              <LazyGraphCanvasSurface
+                graphCanvasShellRef={graphCanvasShellRef}
+                selectedGraphPath={selectedGraphPath}
+                graphCanvasDragActive={graphCanvasDragActive}
+                connectingFrom={connectingFrom}
+                graphCanvasData={graphCanvasData}
+                graphCanvasNodes={graphCanvasNodes}
+                viewportRef={viewportRef}
+                onViewport={onViewport}
+                onApplyNodeChanges={onApplyNodeChanges}
+                graphCanvasNodeSearchTerm={graphCanvasNodeSearchTerm}
               graphCanvasNodeSearchHasMatches={graphCanvasNodeSearchHasMatches}
               graphCanvasNodeSearchSelectedIndex={graphCanvasNodeSearchSelectedIndex}
               graphCanvasNodeSearchMatchCount={graphCanvasNodeSearchMatchCount}
@@ -186,7 +189,8 @@ function MiddleContentComponent({
               actions={graphCanvasSurfaceActions}
               presentationEnter={presentation.enter}
               shiftSelectedNodes={shiftSelectedNodes}
-            />
+              />
+            </Suspense>
           )}
         </div>
       )}

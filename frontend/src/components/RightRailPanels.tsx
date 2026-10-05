@@ -2,7 +2,7 @@ import { memo } from "react";
 import { ArrowRight, Search, Wand2 } from "lucide-react";
 
 import { fileNameFromPath, formatDocumentType } from "../lib/docUtils";
-import { edgeTypeFixLabel } from "../lib/graphCanvasUtils";
+import { edgeTypeFixLabel } from "../lib/graphCanvasLeaf";
 import type { CalendarDocumentResponse, EdgeTypeViolation, SearchResult } from "../types";
 import { HomeCalendarPanel } from "./HomeCalendarPanel";
 import { Card, CardContent, CardHeader } from "./ui/card";

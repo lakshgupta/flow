@@ -1,18 +1,16 @@
 import {
-  applyNodeChanges,
-  ReactFlowProvider,
-  useViewport,
   type Edge,
   type Node,
   type NodeChange,
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Rows3, X } from "lucide-react";
-import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { AppSidebar } from "./components/AppSidebar";
 import { DocumentEditorPane } from "./components/DocumentEditorPane";
 import { GraphEmptyState } from "./components/GraphEmptyState";
+import type { GraphCanvasSurfaceLazyEntry } from "./components/GraphCanvasSurface";
 import { HomeSurface } from "./components/HomeSurface";
 import { MiddleContent } from "./components/MiddleContent";
 import { RightRailControls } from "./components/RightRailControls";
@@ -66,10 +64,7 @@ import {
   applyEdgeTypeFixTags,
   applyEdgeTypeFixTagsAll,
   applyElkHorizontalLayout,
-  buildGraphCanvasFlowEdges,
   buildGraphCanvasFlowNodes,
-  ContextEdge,
-  EdgeEditContext,
   countConnectedGraphCanvasEdges,
   graphCanvasOverlayPosition,
   graphCanvasPositionMap,
@@ -77,16 +72,13 @@ import {
     intersectingGraphCanvasNodeIds,
   normalizeGraphCanvasResponse,
   selectedGraphCanvasNode,
-} from "./lib/graphCanvasUtils";
+} from "./lib/graphCanvasLeaf";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "./lib/graphColors";
 import { useTheme } from "./lib/theme";
 import { todayString } from "./lib/dateEntries";
 import { printNodesAsPdf } from "./lib/exportPdf";
 import { toErrorMessage } from "./lib/utils";
-import type { EdgeTypes } from "@xyflow/react";
-import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasUtils";
-
-const EDGE_TYPES: EdgeTypes = { contextEdge: ContextEdge };
+import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasLeaf";
 
 import { RichTextEditor, type RichTextEditorHandle } from "./components/editor/RichTextEditor";
 import type { FlowBlock } from "./blockEditor/markdownCodec";
@@ -689,12 +681,6 @@ function FlowApp() {
     graphDirectoryColorsByPath,
   ]);
   graphCanvasNodesRef.current = graphCanvasNodes;
-  const graphCanvasEdges = useMemo(() => {
-    const raw = buildGraphCanvasFlowEdges(graphCanvasData, selectedCanvasNodeId, graphEdgeViolations, edgeContextMenu?.edgeId ?? "");
-    return selectedEdgeId === ""
-      ? raw
-      : raw.map((e) => e.id === selectedEdgeId ? { ...e, selected: true } : e);
-  }, [graphCanvasData, graphEdgeViolations, selectedCanvasNodeId, selectedEdgeId, edgeContextMenu?.edgeId]);
   // Editable link edges that a sidebar quick fix can patch ("fromID\u0000toID").
   const fixableViolationEdgeKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -3424,12 +3410,13 @@ function FlowApp() {
     focusGraphCanvasSearchMatch(graphCanvasNodeSearchSelectedIndex - 1);
   }
 
-  function handleGraphCanvasNodesChange(changes: NodeChange<Node<GraphCanvasFlowNodeData>>[]): void {
-    setGraphCanvasPositions((current) => {
-      const currentNodes = graphCanvasNodes.map((node) => ({ ...node, position: current[node.id] ?? node.position }));
-      const nextNodes = applyNodeChanges(changes, currentNodes);
-      return Object.fromEntries(nextNodes.map((node) => [node.id, node.position]));
-    });
+  /**
+   * The lazy canvas surface applies xyflow node changes inside its own chunk
+   * (applyNodeChanges is xyflow runtime code) and hands back the resulting
+   * position map; App keeps that map as the source of truth for node building.
+   */
+  function handleGraphCanvasNodesApplied(positions: Record<string, GraphCanvasPosition>): void {
+    setGraphCanvasPositions(positions);
   }
 
   function handleSelectDocument(documentId: string, graphPath: string): void {
@@ -5143,7 +5130,7 @@ function FlowApp() {
     handleToggleGraphCanvasLayout,
     handleGraphCanvasSearchNext,
     handleGraphCanvasSearchPrevious,
-    handleGraphCanvasNodesChange,
+    handleGraphCanvasNodesApplied,
     handleOpenCanvasDocument,
     updateGraphCanvasNodePosition,
     persistGraphCanvasPosition,
@@ -5717,9 +5704,8 @@ function FlowApp() {
         "--right-sidebar-width": `${rightSidebarWidth}px`,
       } as React.CSSProperties}
     >
-      {/* The app's only useViewport() subscriber; a viewport frame re-renders
-          just this bridge, not FlowApp (see ViewportRefBridge doc). */}
-      <ViewportRefBridge viewportRef={rfViewportRef} onViewport={handleViewportFrame} />
+      {/* The viewport bridge itself lives inside the lazy canvas chunk; the
+          ref and callback below are its only touchpoints in App. */}
       {error !== "" ? <p className="status-line status-line-error">{error}</p> : null}
       <AppSidebar
         onResizeMouseDown={handleLeftSidebarMouseDown}
@@ -5866,8 +5852,9 @@ function FlowApp() {
             connectingFrom={connectingFrom}
             graphCanvasData={graphCanvasData}
             graphCanvasNodes={graphCanvasNodes}
-            graphCanvasEdges={graphCanvasEdges}
-            edgeTypes={EDGE_TYPES}
+            viewportRef={rfViewportRef}
+            onViewport={handleViewportFrame}
+            onApplyNodeChanges={handleGraphCanvasNodesApplied}
             graphCanvasNodeSearchTerm={graphCanvasNodeSearchTerm}
             graphCanvasNodeSearchHasMatches={graphCanvasNodeSearchHasMatches}
             graphCanvasNodeSearchSelectedIndex={graphCanvasNodeSearchSelectedIndex}
@@ -5961,34 +5948,15 @@ function FlowApp() {
 }
 
 /**
- * ViewportRefBridge is the app's single React Flow viewport subscriber.
- * It mirrors each viewport frame into FlowApp's ref (for on-demand reads in
- * drag/zoom math) and FlowApp's subscribed copy (consumed only by the canvas
- * overlay via the controller). A useViewport() call directly in FlowApp made
- * every pan/zoom frame re-render the whole app; as a child, the bridge is the
- * only component that re-renders per frame.
+/**
+ * The React Flow provider and viewport bridge live inside the lazy canvas
+ * chunk (GraphCanvasSurface); App stays free of xyflow runtime imports so the
+ * canvas ships as an on-demand chunk.
  */
-function ViewportRefBridge({
-  viewportRef,
-  onViewport,
-}: {
-  viewportRef: MutableRefObject<{ x: number; y: number; zoom: number }>;
-  onViewport: (viewport: { x: number; y: number; zoom: number }) => void;
-}) {
-  const viewport = useViewport();
-  viewportRef.current = viewport;
-  useEffect(() => {
-    onViewport(viewport);
-  }, [onViewport, viewport]);
-  return null;
-}
-
 export function App() {
   return (
     <TooltipProvider>
-      <ReactFlowProvider>
-        <FlowApp />
-      </ReactFlowProvider>
+      <FlowApp />
     </TooltipProvider>
   );
 }
