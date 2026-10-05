@@ -1,8 +1,5 @@
 import {
   applyNodeChanges,
-  Background,
-  Controls,
-  ReactFlow,
   ReactFlowProvider,
   useViewport,
   type Edge,
@@ -16,7 +13,6 @@ import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, use
 import { AppSidebar } from "./components/AppSidebar";
 import { DocumentEditorPane } from "./components/DocumentEditorPane";
 import { GraphEmptyState } from "./components/GraphEmptyState";
-import { GraphCanvasSurface } from "./components/GraphCanvasSurface";
 import { HomeSurface } from "./components/HomeSurface";
 import { MiddleContent } from "./components/MiddleContent";
 import { RightRailControls } from "./components/RightRailControls";
@@ -26,9 +22,6 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { GraphTreePanel, WorkspaceSelectorPanel, type SidebarView } from "./components/WorkspaceSidebarPanels";
 import { CreateNodeDialog, DeleteDocumentDialog, RenameDialog } from "./components/WorkflowDialogs";
 import type { EdgeToolbarState, GraphCanvasOverlayController } from "./components/graphCanvasOverlayController";
-import { GraphCanvasOverlayInteraction } from "./components/GraphCanvasOverlayInteraction";
-import { GraphCanvasOverlayNodes } from "./components/GraphCanvasOverlayNodes";
-import { GraphCanvasOverlayEdges } from "./components/GraphCanvasOverlayEdges";
 import { RightRailCalendarPanel, RightRailSearchPanel } from "./components/RightRailPanels";
 import { ThreadPanelStack } from "./components/ThreadPanels";
 import { LocalSearchBar } from "./components/LocalSearchBar";

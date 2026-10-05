@@ -8,6 +8,7 @@ import {
   type NodeChange,
   type ReactFlowInstance,
 } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { ChevronLeft, ChevronRight, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
 import { printNodesAsPdf } from "../lib/exportPdf";
 import { memo, useEffect, type DragEvent as ReactDragEvent, type RefObject } from "react";

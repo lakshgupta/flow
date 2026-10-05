@@ -1,6 +1,6 @@
 import { MarkerType, Position, BaseEdge, getSmoothStepPath } from "@xyflow/react";
 import type { Edge, EdgeProps, Node } from "@xyflow/react";
-import ELK from "elkjs/lib/elk.bundled.js";
+import type ELK from "elkjs/lib/elk.bundled.js";
 import type { CSSProperties } from "react";
 import { createContext } from "react";
 
@@ -526,7 +526,12 @@ export function graphCanvasPositionMap(
   return Object.fromEntries(graphCanvasData.nodes.map((node) => [node.id, node.position]));
 }
 
-const elk = new ELK();
+let elkInstancePromise: Promise<InstanceType<typeof ELK>> | null = null;
+
+function getElkInstance(): Promise<InstanceType<typeof ELK>> {
+  elkInstancePromise ??= import("elkjs/lib/elk.bundled.js").then(({ default: ELKConstructor }) => new ELKConstructor());
+  return elkInstancePromise;
+}
 
 export async function applyElkHorizontalLayout(
   nodes: GraphCanvasNodePayload[],
@@ -536,6 +541,7 @@ export async function applyElkHorizontalLayout(
     return {};
   }
 
+  const elk = await getElkInstance();
   const layout = await elk.layout({
     id: "graph-canvas",
     layoutOptions: {
