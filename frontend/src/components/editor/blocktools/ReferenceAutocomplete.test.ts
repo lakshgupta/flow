@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ReferenceAutocomplete } from './ReferenceAutocomplete'
+import { REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS, ReferenceAutocomplete } from './ReferenceAutocomplete'
 import type { ReferenceDocumentCandidate } from './ReferenceInline'
 
 const CANDIDATES: ReferenceDocumentCandidate[] = [
@@ -30,16 +30,60 @@ function inputAtCaret(editable: HTMLElement, value: string, caret: number): Text
 }
 
 async function flushSearch() {
+  await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS)
   await Promise.resolve()
   await Promise.resolve()
 }
 
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
 afterEach(() => {
+  vi.useRealTimers()
   document.body.innerHTML = ''
   window.getSelection()?.removeAllRanges()
 })
 
 describe('ReferenceAutocomplete', () => {
+  it('debounces rapid typing to the latest query', async () => {
+    vi.useFakeTimers()
+    const { autocomplete, editable, search } = setup()
+
+    inputAtCaret(editable, '[[D', 3)
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS / 2)
+    inputAtCaret(editable, '[[De', 4)
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS / 2)
+    expect(search).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS / 2)
+    await Promise.resolve()
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search).toHaveBeenCalledWith('De', undefined)
+    autocomplete.destroy()
+  })
+
+  it('cancels a pending query when the trigger is dismissed', async () => {
+    vi.useFakeTimers()
+    const { autocomplete, editable, search } = setup()
+    inputAtCaret(editable, '[[pending', 9)
+    inputAtCaret(editable, 'plain text', 10)
+
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(search).not.toHaveBeenCalled()
+    autocomplete.destroy()
+  })
+
+  it('cancels a pending query when the editor is destroyed', async () => {
+    vi.useFakeTimers()
+    const { autocomplete, editable, search } = setup()
+    inputAtCaret(editable, '[[pending', 9)
+    autocomplete.destroy()
+
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(search).not.toHaveBeenCalled()
+  })
+
   it('opens on `[[` and inserts a stable node-id reference after a result is chosen', async () => {
     const { autocomplete, editable, search } = setup()
     const text = inputAtCaret(editable, 'See [[Design', 12)
@@ -97,6 +141,7 @@ describe('ReferenceAutocomplete', () => {
     const search = vi.fn(() => new Promise<ReferenceDocumentCandidate[]>((resolve) => { resolveSearch = resolve }))
     const { autocomplete, editable } = setup(search)
     inputAtCaret(editable, '[[Design', 8)
+    await vi.advanceTimersByTimeAsync(REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS)
     expect(search).toHaveBeenCalledTimes(1)
 
     inputAtCaret(editable, 'plain text', 10)

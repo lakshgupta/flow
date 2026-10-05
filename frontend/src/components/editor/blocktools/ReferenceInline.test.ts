@@ -89,6 +89,26 @@ describe('ReferenceInline', () => {
     expect(document.querySelector('.flow-reference-picker')).toBeNull()
   })
 
+  it('uses the latest graph when the editor is reused', () => {
+    const editor = buildEditor('Hello world')
+    const { api } = createApi()
+    const text = editor.firstChild as Text
+    let currentGraph: string | undefined = 'old-graph'
+    const searchDocuments = vi.fn(async () => CANDIDATES)
+    const tool = new ReferenceInline({
+      api,
+      config: { documents: [], graph: () => currentGraph, searchDocuments },
+    })
+    tool.surround(select(text, 6, text, 11))
+
+    currentGraph = 'new-graph'
+    const manual = document.querySelector<HTMLInputElement>('.flow-reference-picker-manual')!
+    manual.value = 'target'
+    manual.dispatchEvent(new Event('input', { bubbles: true }))
+
+    expect(searchDocuments).toHaveBeenCalledWith('target', 'new-graph')
+  })
+
   it('supports manual document id entry', () => {
     const editor = buildEditor('Hello world')
     const { api } = createApi()

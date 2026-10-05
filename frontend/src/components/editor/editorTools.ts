@@ -71,7 +71,7 @@ export interface FlowEditorToolOptions {
   /** Documents offered by the `[[` reference picker. */
   referenceDocuments: ReferenceDocumentCandidate[]
   /** Graph used to rank nodes in the reference picker's search. */
-  referenceGraph?: string
+  referenceGraph?: string | (() => string | undefined)
   /** Command nodes offered by the command block's target picker. */
   commandDocuments?: FlowCommandCandidate[]
   /** Opens a PDF in the right-rail thread panel (the existing viewer). */

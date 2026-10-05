@@ -4,6 +4,8 @@ import type { ReferenceDocumentCandidate } from './ReferenceInline'
 
 export type ReferenceCandidateSearch = (query: string, graph?: string) => Promise<ReferenceDocumentCandidate[]>
 
+export const REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS = 150
+
 type OpenReference = {
   node: Text
   start: number
@@ -27,6 +29,7 @@ export class ReferenceAutocomplete {
   private candidates: ReferenceDocumentCandidate[] = []
   private selectedIndex = 0
   private generation = 0
+  private searchTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(holder: HTMLElement, options: {
     graph?: () => string | undefined
@@ -54,6 +57,7 @@ export class ReferenceAutocomplete {
   }
 
   destroy(): void {
+    this.cancelPendingSearch()
     this.generation += 1
     this.holder.removeEventListener('input', this.handleInput)
     this.holder.removeEventListener('keydown', this.handleKeyDown)
@@ -93,6 +97,7 @@ export class ReferenceAutocomplete {
     this.popup.hidden = false
     this.selectedIndex = 0
 
+    this.cancelPendingSearch()
     const request = ++this.generation
     if (query.trim() === '') {
       this.candidates = []
@@ -101,18 +106,21 @@ export class ReferenceAutocomplete {
     }
 
     this.renderMessage('Searching…')
-    void this.search(query, this.graph())
-      .then((candidates) => {
-        if (request !== this.generation || this.openReference?.query !== query) return
-        this.candidates = candidates
-        this.selectedIndex = 0
-        this.renderCandidates()
-      })
-      .catch(() => {
-        if (request !== this.generation) return
-        this.candidates = []
-        this.renderMessage('Could not search reference nodes')
-      })
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null
+      void this.search(query, this.graph())
+        .then((candidates) => {
+          if (request !== this.generation || this.openReference?.query !== query) return
+          this.candidates = candidates
+          this.selectedIndex = 0
+          this.renderCandidates()
+        })
+        .catch(() => {
+          if (request !== this.generation) return
+          this.candidates = []
+          this.renderMessage('Could not search reference nodes')
+        })
+    }, REFERENCE_AUTOCOMPLETE_DEBOUNCE_MS)
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
@@ -206,7 +214,14 @@ export class ReferenceAutocomplete {
     this.dismiss()
   }
 
+  private cancelPendingSearch(): void {
+    if (this.searchTimer === null) return
+    clearTimeout(this.searchTimer)
+    this.searchTimer = null
+  }
+
   private dismiss(): void {
+    this.cancelPendingSearch()
     this.generation += 1
     this.openReference = null
     this.candidates = []

@@ -23,7 +23,7 @@ export interface ReferenceDocumentCandidate {
 
 export interface ReferenceToolConfig {
   documents?: ReferenceDocumentCandidate[]
-  graph?: string
+  graph?: string | (() => string | undefined)
   searchDocuments?: (query: string, graph?: string) => Promise<ReferenceDocumentCandidate[]>
 }
 
@@ -110,7 +110,8 @@ export class ReferenceInline implements InlineTool {
         renderOptions(this.config.documents ?? [])
         return
       }
-      void searchDocuments(query, this.config.graph)
+      const graph = typeof this.config.graph === 'function' ? this.config.graph() : this.config.graph
+      void searchDocuments(query, graph)
         .then((documents) => {
           if (generation === this.searchGeneration && picker.isConnected) renderOptions(documents)
         })

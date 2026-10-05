@@ -467,7 +467,7 @@ function withTrailingNewline(markdown: string): string {
     const tools = createFlowEditorTools({
       getDocumentPath,
       referenceDocuments: referenceCandidatesRef.current,
-      referenceGraph: referenceLookupGraphRef.current,
+      referenceGraph: () => referenceLookupGraphRef.current,
       // Reuse the asset viewer the thread panel already opens PDFs with.
       openPDFInPanel: (url, name) => onAssetOpenInThreadRef.current?.(url, name, 'pdf'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
