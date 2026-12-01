@@ -37,6 +37,12 @@ const DefaultRunOutputLimit = 256 * 1024
 // PersistedOutputLimit caps the tail of output written into the node body.
 const PersistedOutputLimit = 64 * 1024
 
+// maxTerminalRunsRetained bounds the finished runs kept for status polling and
+// late SSE connections. Each record retains up to DefaultRunOutputLimit of
+// output (256 KiB), so an unbounded registry would grow with every run for the
+// lifetime of the long-running GUI server.
+const maxTerminalRunsRetained = 32
+
 // TaskRunStatus is the lifecycle state of one command-node task run.
 type TaskRunStatus string
 
@@ -148,10 +154,12 @@ func (registry *RunRegistry) Unsubscribe(channel <-chan string) {
 	}
 }
 
-// notify signals every subscriber that a run changed. Called with the mutex
-// already held (from start/finish); non-blocking sends keep the executor
-// goroutine unaffected by slow consumers.
+// notify signals every subscriber that a run changed. It takes the registry
+// mutex so a stream disconnecting (Unsubscribe) cannot race the iteration;
+// non-blocking sends keep the executor goroutine unaffected by slow consumers.
 func (registry *RunRegistry) notify(runID string) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
 	for _, channel := range registry.subscribers {
 		select {
 		case channel <- runID:
@@ -165,7 +173,6 @@ func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) 
 		outputLimit = DefaultRunOutputLimit
 	}
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
 	registry.nextID++
 	id := fmt.Sprintf("run-%d", registry.nextID)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -182,6 +189,9 @@ func (registry *RunRegistry) start(commandID, taskName string, outputLimit int) 
 		cancel: cancel,
 	}
 	registry.runs[id] = record
+	registry.mu.Unlock()
+	// Notify after releasing the lock: notify takes it to read the subscriber
+	// list safely.
 	registry.notify(id)
 	return record, id
 }
@@ -212,6 +222,31 @@ func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus,
 	}
 
 	registry.notify(terminal.ID)
+
+	registry.mu.Lock()
+	registry.pruneTerminalRunsLocked()
+	registry.mu.Unlock()
+}
+
+// pruneTerminalRunsLocked drops the oldest finished runs beyond
+// maxTerminalRunsRetained. Running runs and their output are never touched.
+// Callers must hold registry.mu.
+func (registry *RunRegistry) pruneTerminalRunsLocked() {
+	terminal := make([]*taskRunRecord, 0, len(registry.runs))
+	for _, record := range registry.runs {
+		if record.run.Status != TaskRunStatusRunning {
+			terminal = append(terminal, record)
+		}
+	}
+	if len(terminal) <= maxTerminalRunsRetained {
+		return
+	}
+	sort.Slice(terminal, func(left, right int) bool {
+		return terminal[left].run.FinishedAt.Before(terminal[right].run.FinishedAt)
+	})
+	for _, record := range terminal[:len(terminal)-maxTerminalRunsRetained] {
+		delete(registry.runs, record.run.ID)
+	}
 }
 
 // Snapshot returns the current state of a run by id.

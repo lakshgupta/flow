@@ -216,7 +216,7 @@ Flow provides release assets for:
 - `linux/amd64`
 - `darwin/amd64` (Intel Mac)
 - `darwin/arm64` (Apple Silicon)
-- `windows/amd64` and `windows/arm64` (CLI-only; installer scripts run in Git Bash or WSL)
+- `windows/amd64` and `windows/arm64` (desktop + CLI; WebView2 runtime required for `flow desktop`; installer scripts run in Git Bash or WSL)
 
 **One-liner** (downloads and installs the latest release for your detected OS and architecture):
 

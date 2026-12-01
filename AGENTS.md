@@ -33,7 +33,7 @@ Use the matching section of the installed flow skill at [.agents/skills/flow/SKI
 
 - `flow skill init [--mode dev|note|pm] [--local]` installs the skill; `--local` (alias `--project`) writes `.agents/skills/` in this workspace and updates the managed Flow section at the bottom of this file.
 - This repo runs in `dev` mode. `note` mode relaxes sub-graph naming for free-form notebooks; `pm` mode adds read-only discipline for synced external tickets.
-- Tickets mirrored under `.flow/data/content/external/jira/<PROJECT>/` are read-only: refresh with `flow sync jira`, link them into plans via edges, never edit them by hand.
+- Tickets mirrored under `.flow/data/content/external/jira/<PROJECT>/` are read-only: refresh with `flow sync --service jira`, link them into plans via edges, never edit them by hand.
 
 ## Flow Record Keeping
 
@@ -98,7 +98,9 @@ The `internal/desktop` package uses build tags:
 - `runner_wails.go` — `//go:build wails` (real Wails runtime)
 - `runner_stub.go` — `//go:build !wails` (stub for CLI-only builds)
 
-Desktop builds require `libwebkit2gtk-4.1-dev` on Linux. macOS needs no extra deps.
+Desktop builds use Wails v3. Linux builds pass `gtk3` to target GTK3 + webkit2gtk-4.1 (the default is GTK4/WebKitGTK 6.0), and require `libwebkit2gtk-4.1-dev` on Linux. macOS needs no extra deps.
+
+Cross-compiling: `windows` targets build from any host with `CGO_ENABLED=0` (Wails v3 on Windows is pure Go, no `mingw`). `linux` needs cgo + `libwebkit2gtk-4.1-dev`. `darwin` desktop builds need the Apple SDK, so they only build on macOS.
 
 ## Test
 

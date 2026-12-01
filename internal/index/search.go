@@ -9,11 +9,16 @@ import (
 	"sync"
 )
 
-// rebuildMu serializes every derived-index rebuild (the store-backed
-// RebuildFromWorkspaceDocuments and the lazy rebuild behind ensureIndexExists).
-// Two goroutines arriving at the same time — a startup request and a save, or
-// two concurrent saves — must not race on the shared temporary index file, which
-// could otherwise be renamed into place half written.
+// rebuildMu serializes every mutation of the derived index: the store-backed
+// RebuildFromWorkspaceDocuments, the lazy rebuild behind ensureIndexExists, and the
+// in-place RefreshDocument.
+//
+// Two rebuilds arriving at the same time — a startup request and a save, or two
+// concurrent saves — must not race on the shared temporary index file, which could
+// otherwise be renamed into place half written. An in-place refresh has to hold it
+// for a different reason: a rebuild replaces the index file by rename, so a refresh
+// writing the previous file at the same moment would commit to an unlinked inode and
+// lose its change.
 var rebuildMu sync.Mutex
 
 // storeProjector, when registered, rebuilds the derived index from canonical
@@ -55,7 +60,7 @@ type SearchResult struct {
 	ID          string `json:"id"`
 	Type        string `json:"type"`
 	Description string `json:"description"`
-	// FeatureSlug is a legacy compatibility field derived from the first graph segment.
+	// FeatureSlug is the graph's first path segment, used for feature-level filtering.
 	FeatureSlug string `json:"featureSlug"`
 	Graph       string `json:"graph"`
 	Title       string `json:"title"`
@@ -145,11 +150,11 @@ func ReadGraphTreeFilesWorkspace(indexPath string, flowPath string) ([]GraphTree
 }
 
 func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	rows, err := database.Query(
 		`SELECT id, type, graph, title, path, '' AS parse_error FROM documents WHERE graph != ''
@@ -192,11 +197,11 @@ func ReadDocumentParseFailure(indexPath string, id string) (DocumentParseFailure
 		return DocumentParseFailure{}, false, fmt.Errorf("document id must not be empty")
 	}
 
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return DocumentParseFailure{}, false, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	var failure DocumentParseFailure
 	err = database.QueryRow(
@@ -229,11 +234,11 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 		limit = 10
 	}
 
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	whereParts := make([]string, 0, 5)
 	whereArgs := make([]any, 0, 16)
@@ -450,11 +455,11 @@ type EdgeRow struct {
 
 // ReadEdgesByGraph returns all edge rows for a given graph.
 func ReadEdgesByGraph(indexPath string, graph string) ([]EdgeRow, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	rows, err := database.Query(
 		`SELECT id, graph, from_id, to_id, label, body, path FROM edges WHERE graph = ? ORDER BY id`,
@@ -470,11 +475,11 @@ func ReadEdgesByGraph(indexPath string, graph string) ([]EdgeRow, error) {
 
 // ReadEdgesByEndpoint returns all edge rows where from_id or to_id equals the given document ID.
 func ReadEdgesByEndpoint(indexPath string, documentID string) ([]EdgeRow, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	rows, err := database.Query(
 		`SELECT id, graph, from_id, to_id, label, body, path FROM edges WHERE from_id = ? OR to_id = ? ORDER BY id`,
@@ -491,11 +496,11 @@ func ReadEdgesByEndpoint(indexPath string, documentID string) ([]EdgeRow, error)
 
 // ReadEdgeByID returns a single edge row by ID.
 func ReadEdgeByID(indexPath string, edgeID string) (EdgeRow, bool, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return EdgeRow{}, false, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	var row EdgeRow
 	err = database.QueryRow(
@@ -514,11 +519,11 @@ func ReadEdgeByID(indexPath string, edgeID string) (EdgeRow, bool, error) {
 
 // EdgeExistsByEndpoints returns true when an edge with the given (graph, from, to) already exists.
 func EdgeExistsByEndpoints(indexPath string, graph string, fromID string, toID string) (bool, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return false, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	var count int
 	err = database.QueryRow(

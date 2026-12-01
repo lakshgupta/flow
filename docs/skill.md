@@ -160,7 +160,7 @@ Ask the agent to plan several features at once ("plan these three features") —
 
 ```bash
 flow configure --jira-host https://example.atlassian.net --jira-project PROJ
-flow sync jira
+flow sync --service jira
 ```
 
 Tickets mirror into `external/jira/<PROJECT>/` as read-only notes. Link them into plans; never edit mirrors by hand.

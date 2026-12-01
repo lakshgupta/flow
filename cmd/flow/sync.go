@@ -20,13 +20,12 @@ import (
 )
 
 func writeSyncHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow sync [jira|aha] [--service <service>] [--alias <alias>] [--project <key>]... [--json]")
-	fmt.Fprintln(w, "       flow sync --service <service> [--alias <alias>] [--project <key>]... [--json]")
+	fmt.Fprintln(w, "Usage: flow sync [--service <service>] [--alias <alias>] [--project <key>]... [--json]")
 	fmt.Fprintln(w, "       flow sync configure [--service <service>] [--alias <alias>] [--host <url>] [--email <email>] [--token <token>] [--project <key>]...")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Mirror external tracker issues into read-only note nodes under external/<service>/<PROJECT>/.")
 	fmt.Fprintln(w, "Options for sync:")
-	fmt.Fprintln(w, "  --service <name>  Service to sync (jira, aha). Default: jira. Legacy positional 'jira' is supported.")
+	fmt.Fprintln(w, "  --service <name>  Service to sync (jira, aha). Default: jira")
 	fmt.Fprintln(w, "  --alias <name>    Instance alias (default: default). Use to sync multiple Jira instances.")
 	fmt.Fprintln(w, "  --project <key>   Project key to sync (repeatable; defaults to configured projects)")
 	fmt.Fprintln(w, "  --json            Machine-readable output")
@@ -43,7 +42,7 @@ func writeSyncHelp(w io.Writer) {
 	fmt.Fprintln(w, "  flow sync configure --service jira --alias j1          # interactive, like aws configure")
 	fmt.Fprintln(w, "  flow sync configure --service jira --host https://example.atlassian.net --project PROJ --token xxx")
 	fmt.Fprintln(w, "  flow sync --service jira --alias j1 --project PROJ")
-	fmt.Fprintln(w, "  flow sync jira                                          # legacy alias default")
+	fmt.Fprintln(w, "  flow sync --alias j1 --project PROJ                    # default service (jira)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintf(w, "Credentials: token from %s / %s_<ALIAS> env, or %s (0600, per-workspace). Never stored in the workspace database.\n", core.JiraTokenEnvVar, core.JiraTokenEnvVar, ".flow/config/credentials")
 	fmt.Fprintln(w, "Use `flow sync configure` (or `flow -g sync configure` for global workspace) to set host/projects in the workspace database (flow.db) and token/email in credentials file.")
@@ -73,20 +72,9 @@ func runSync(global bool, args []string, env commandEnv) error {
 		return runSyncConfigure(global, args[1:], env)
 	}
 
-	// Legacy positional: `flow sync jira` or `flow sync aha`
 	service := "jira"
 	alias := ""
 	remaining := args
-	if len(remaining) > 0 && !strings.HasPrefix(remaining[0], "-") {
-		// Check if first arg is a known service name
-		switch strings.ToLower(remaining[0]) {
-		case "jira", "aha":
-			service = strings.ToLower(remaining[0])
-			remaining = remaining[1:]
-		default:
-			return fmt.Errorf("unknown sync target %q; use `flow sync jira` or `flow sync --service <service> [--alias <alias>]`", strings.Join(args, " "))
-		}
-	}
 
 	flagSet := flag.NewFlagSet("sync", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
@@ -102,6 +90,10 @@ func runSync(global bool, args []string, env commandEnv) error {
 	}
 	if helpShown {
 		return nil
+	}
+
+	if flagSet.NArg() > 0 {
+		return fmt.Errorf("flow sync does not accept positional arguments: %s; use `flow sync --service <service> [--alias <alias>]`", strings.Join(flagSet.Args(), " "))
 	}
 
 	if *serviceFlag != "" {
@@ -129,15 +121,15 @@ func runSync(global bool, args []string, env commandEnv) error {
 	}
 
 	jiraCfg, ok := workspaceConfig.Integrations.JiraConfigForAlias(alias)
-	// Backward compat: if alias is default and not found, try to give helpful error
-	// suggesting `flow sync configure`.
+	// Project keys come from flags first, then from the configured alias. A
+	// missing alias is only an error when some other Jira config exists, so an
+	// unconfigured workspace still reaches the clearer "no projects" error.
 	projectKeys := []string(projects)
 	if len(projectKeys) == 0 {
-		if ok {
+		switch {
+		case ok:
 			projectKeys = jiraCfg.Projects
-		} else if alias == config.DefaultServiceAlias && len(workspaceConfig.Integrations.Jira) == 0 {
-			// No config at all
-		} else if !ok {
+		case alias != config.DefaultServiceAlias || len(workspaceConfig.Integrations.Jira) > 0:
 			return fmt.Errorf("no Jira config for alias %q; run `flow sync configure --service jira --alias %s --host <url> --project <key>`", alias, alias)
 		}
 	}
@@ -156,19 +148,6 @@ func runSync(global bool, args []string, env commandEnv) error {
 	// Resolve token/email: env -> per-workspace credentials file (.flow/config/credentials)
 	store, _ := credentials.LoadForWorkspace(root.ConfigDirPath, env.environ())
 	email, token, _ := credentials.ResolveToken(service, alias, env.environ(), store)
-	// Fallback to legacy env handling via core constant for default alias
-	if token == "" && alias == config.DefaultServiceAlias {
-		token = strings.TrimSpace(os.Getenv(core.JiraTokenEnvVar))
-		// Also try env directly via env.environ for testability
-		if token == "" {
-			for _, kv := range env.environ() {
-				if strings.HasPrefix(kv, core.JiraTokenEnvVar+"=") {
-					token = strings.TrimSpace(strings.TrimPrefix(kv, core.JiraTokenEnvVar+"="))
-					break
-				}
-			}
-		}
-	}
 	// Note: empty token is allowed for public instances; Jira client handles it. Warn if missing?
 	// We proceed; FetchIssues will work for public projects.
 

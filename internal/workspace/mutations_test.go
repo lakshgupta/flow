@@ -7,8 +7,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lex/flow/internal/core"
+	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
 	"github.com/lex/flow/internal/store"
 )
@@ -285,7 +287,7 @@ func TestConcurrentSavesBothPersist(t *testing.T) {
 			<-start
 			copy := task
 			copy.Body = bodies[index]
-			errs[index] = persistDocument(root.FlowPath, target, "", copy, "", false)
+			_, errs[index] = persistDocument(root.FlowPath, target, "", copy, "", false)
 		}(index)
 	}
 	close(start)
@@ -1322,4 +1324,209 @@ func TestRemoveReferenceRemovesInlineReference(t *testing.T) {
 
 func stringPointer(value string) *string {
 	return &value
+}
+
+// TestNoOpSaveLeavesTheDerivedIndexUntouched covers the cost the save path used
+// to pay for nothing: the derived index is rebuilt after every mutation, and a
+// mutation whose store writes all matched the rows already present changes
+// nothing for the index to project. Rebuilding it there re-decoded every
+// document and rewrote the whole index file, which made an unchanged save (an
+// autosave with nothing to write, a retried request, a CLI update repeating the
+// stored values) as expensive as a real one.
+//
+// The index must still be refreshed the moment a save really changes something,
+// and must still be created when it is missing, so the skip can never be a
+// reason for the derived cache to be stale or absent.
+func TestNoOpSaveLeavesTheDerivedIndexUntouched(t *testing.T) {
+	t.Parallel()
+
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	// The document is created through the production path so the stored row is
+	// exactly the one a later save has to match for the no-op to hold.
+	if _, err := CreateDocument(root, CreateDocumentInput{
+		Type:        markdown.NoteType,
+		ID:          "note-quiet",
+		FileName:    "quiet",
+		Graph:       "demo/notes",
+		Title:       "Quiet",
+		Description: "Quiet note",
+		Body:        "quiet body\n",
+	}); err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
+	}
+
+	// The index is stamped with a known time so "was it rewritten?" is an exact
+	// question rather than a race against filesystem timestamp granularity.
+	backdated := time.Date(2001, time.February, 3, 4, 5, 6, 0, time.UTC)
+	if err := os.Chtimes(root.IndexPath, backdated, backdated); err != nil {
+		t.Fatalf("Chtimes(index) error = %v", err)
+	}
+
+	storedTitle := "Quiet"
+	revisionBefore := storedUpdatedAt(t, root, "note-quiet")
+	if _, err := UpdateDocumentByID(root, "note-quiet", DocumentPatch{Title: &storedTitle}); err != nil {
+		t.Fatalf("UpdateDocumentByID(unchanged payload) error = %v", err)
+	}
+
+	info, err := os.Stat(root.IndexPath)
+	if err != nil {
+		t.Fatalf("Stat(index) error = %v", err)
+	}
+	if !info.ModTime().Equal(backdated) {
+		t.Fatalf("an unchanged save rewrote the derived index: mtime = %s, want the untouched %s", info.ModTime(), backdated)
+	}
+	if after := storedUpdatedAt(t, root, "note-quiet"); !after.Equal(revisionBefore) {
+		t.Fatalf("an unchanged save moved the stored updated_at: %s -> %s", revisionBefore, after)
+	}
+
+	// A save that changed nothing must never be the reason the derived cache is
+	// missing, so the skip only applies to an index that is already there.
+	if err := os.Remove(root.IndexPath); err != nil {
+		t.Fatalf("Remove(index) error = %v", err)
+	}
+	if _, err := UpdateDocumentByID(root, "note-quiet", DocumentPatch{Title: &storedTitle}); err != nil {
+		t.Fatalf("UpdateDocumentByID(unchanged payload, missing index) error = %v", err)
+	}
+	if _, err := os.Stat(root.IndexPath); err != nil {
+		t.Fatalf("an unchanged save left the derived index missing: %v", err)
+	}
+
+	// Positive control: a real change refreshes the derived index immediately, so
+	// the projections never lag the store behind a save.
+	renamed := "Quiet renamed"
+	if _, err := UpdateDocumentByID(root, "note-quiet", DocumentPatch{Title: &renamed}); err != nil {
+		t.Fatalf("UpdateDocumentByID(renamed) error = %v", err)
+	}
+	assertIndexedTitle(t, root.IndexPath, "note-quiet", renamed)
+}
+
+// TestBodyEditIsReflectedInTheDerivedIndex covers the in-place index refresh
+// through the real mutation path: after a save that rewrites a body, the derived
+// index must hold the new text and must no longer hold the old text. A refresh that
+// wrote the new row while leaving the old one (or that silently declined and left
+// the index stale) fails here, because the assertions read the index file directly
+// rather than rebuilding it.
+func TestBodyEditIsReflectedInTheDerivedIndex(t *testing.T) {
+	t.Parallel()
+
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	if _, err := CreateDocument(root, CreateDocumentInput{
+		Type:        markdown.NoteType,
+		ID:          "note-refresh",
+		FileName:    "refresh",
+		Graph:       "demo/notes",
+		Title:       "Refresh",
+		Description: "Refresh note",
+		Body:        "originalcadence body\n",
+	}); err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
+	}
+	assertIndexedBodyContains(t, root.IndexPath, "note-refresh", "originalcadence", true)
+
+	body := "replacementcadence body\n"
+	if _, err := UpdateDocumentByID(root, "note-refresh", DocumentPatch{Body: &body}); err != nil {
+		t.Fatalf("UpdateDocumentByID(body) error = %v", err)
+	}
+
+	assertIndexedBodyContains(t, root.IndexPath, "note-refresh", "replacementcadence", true)
+	assertIndexedBodyContains(t, root.IndexPath, "note-refresh", "originalcadence", false)
+}
+
+// assertIndexedBodyContains reads the derived index file as-is (no rebuild) and
+// requires the given document to be found — or not found — for a body token.
+func assertIndexedBodyContains(t *testing.T, indexPath string, documentID string, token string, want bool) {
+	t.Helper()
+
+	results, err := index.Search(indexPath, token, 50)
+	if err != nil {
+		t.Fatalf("index.Search(%q) error = %v", token, err)
+	}
+	found := false
+	for _, result := range results {
+		if result.ID == documentID {
+			found = true
+		}
+	}
+	if found != want {
+		t.Fatalf("derived index %s %q for %s, want the opposite", map[bool]string{true: "did not find", false: "still found"}[want], token, documentID)
+	}
+}
+
+// TestUpdateDocumentByIDRejectsEmptyAndUnknownIDs keeps the error contract of the
+// id-addressed update path, which resolves the document's path from the store row
+// rather than by decoding every document.
+func TestUpdateDocumentByIDRejectsEmptyAndUnknownIDs(t *testing.T) {
+	t.Parallel()
+
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+
+	title := "Anything"
+	if _, err := UpdateDocumentByID(root, "   ", DocumentPatch{Title: &title}); err == nil {
+		t.Fatal("UpdateDocumentByID(blank id) error = nil, want an invalid-mutation error")
+	} else {
+		var invalid InvalidMutationError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("UpdateDocumentByID(blank id) error = %v, want InvalidMutationError", err)
+		}
+	}
+
+	if _, err := UpdateDocumentByID(root, "note-missing", DocumentPatch{Title: &title}); err == nil {
+		t.Fatal("UpdateDocumentByID(unknown id) error = nil, want a not-found error")
+	} else {
+		var notFound DocumentNotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("UpdateDocumentByID(unknown id) error = %v, want DocumentNotFoundError", err)
+		}
+		if notFound.Selector != "note-missing" {
+			t.Fatalf("not-found selector = %q, want note-missing", notFound.Selector)
+		}
+	}
+}
+
+// storedUpdatedAt reads one document's stored updated_at straight from the
+// canonical store, so a test can prove a save did not commit.
+func storedUpdatedAt(t *testing.T, root Root, documentID string) time.Time {
+	t.Helper()
+
+	database, err := store.Open(FlowDatabasePath(root.FlowPath))
+	if err != nil {
+		t.Fatalf("store.Open() error = %v", err)
+	}
+	defer func() { _ = database.Close() }()
+
+	stored, err := database.GetDocument(documentID)
+	if err != nil {
+		t.Fatalf("GetDocument(%s) error = %v", documentID, err)
+	}
+	return stored.UpdatedAt
+}
+
+// assertIndexedTitle reads the derived index file as-is (no rebuild) and fails
+// unless it already projects the given title, which is what makes "the index was
+// refreshed by the save" observable.
+func assertIndexedTitle(t *testing.T, indexPath string, documentID string, want string) {
+	t.Helper()
+
+	results, err := index.Search(indexPath, want, 20)
+	if err != nil {
+		t.Fatalf("index.Search(%q) error = %v", want, err)
+	}
+	for _, result := range results {
+		if result.ID == documentID {
+			if result.Title != want {
+				t.Fatalf("indexed title for %s = %q, want %q (derived index is stale)", documentID, result.Title, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("derived index has no entry for %s with title %q (derived index is stale)", documentID, want)
 }

@@ -1154,9 +1154,10 @@ func (handler *apiHandler) handleWorkspaceFile(writer http.ResponseWriter, reque
 
 func (handler *apiHandler) handleGraphTree(writer http.ResponseWriter, _ *http.Request) {
 	// Fetch independent index projections in parallel to reduce tail latency.
-	// Each query opens its own SQLite connection (openIndexDB is per-call, no
-	// shared state), so they can run concurrently. Errors are best-effort: a
-	// stale or legacy index never breaks the tree.
+	// The index package pools its read handles (bounded, and invalidated when a
+	// rebuild replaces the file), so these queries can run concurrently without
+	// sharing a connection. Errors are best-effort: a stale or legacy index never
+	// breaks the tree.
 	var (
 		nodes               []index.GraphNode
 		files               []index.GraphTreeFile
@@ -1714,6 +1715,12 @@ type commandRunSSEStatus struct {
 	commandRunStatusResponse
 }
 
+// commandRunSSECoalesceDelay bounds how often a burst of run notifications is
+// turned into a snapshot. Every snapshot re-serializes up to the capped output
+// buffer, so an unthrottled chatty task would spend its CPU on JSON instead of
+// the task.
+const commandRunSSECoalesceDelay = 50 * time.Millisecond
+
 // handleCommandRunStream serves GET /api/command-runs/{runId}/stream: a
 // Server-Sent Events stream of run snapshots. The first event is sent
 // immediately (so subscribers see the current state without waiting for a
@@ -1797,7 +1804,16 @@ func (handler *apiHandler) handleCommandRunStream(writer http.ResponseWriter, re
 			}
 			flusher.Flush()
 		case <-notify:
-			// Drain coalesced signals into one snapshot per burst.
+			// Wait out the burst before snapshotting: a task that writes many
+			// output chunks per second would otherwise force one full JSON
+			// snapshot of the output buffer per chunk. Cancellation stays
+			// responsive during the wait.
+			select {
+			case <-request.Context().Done():
+				return
+			case <-time.After(commandRunSSECoalesceDelay):
+			}
+			// Drain any signals that arrived during the wait into one snapshot.
 			for drained := true; drained; {
 				select {
 				case <-notify:
@@ -1864,34 +1880,7 @@ func (handler *apiHandler) handleDocument(writer http.ResponseWriter, request *h
 		return
 	}
 
-	documents, _, err := workspace.LoadDocumentsBestEffort(handler.resolvedRoot().FlowPath)
-	if err != nil {
-		writeError(writer, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	noteView, err := graph.BuildNoteGraphView(documents)
-	if err != nil {
-		writeError(writer, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	var matchedItem markdown.WorkspaceDocument
-	var matched bool
-	for _, item := range documents {
-		if item.Document.ID() == documentID {
-			matchedItem = item
-			matched = true
-			break
-		}
-	}
-
-	if !matched {
-		writeError(writer, http.StatusNotFound, fmt.Sprintf("document %q not found", documentID))
-		return
-	}
-
-	response, ok, err := buildDocumentResponse(matchedItem, noteView, documents)
+	response, ok, err := buildDocumentReadResponse(handler.resolvedRoot(), documentID)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
@@ -3096,36 +3085,42 @@ func LoadDocumentResponse(root workspace.Root, documentID string) (DocumentRespo
 		return DocumentResponse{}, fmt.Errorf("document file %s has invalid format: %s", parseFailure.Path, parseFailure.ParseError)
 	}
 
-	documents, _, err := workspace.LoadDocumentsBestEffort(root.FlowPath)
+	response, ok, err := buildDocumentReadResponse(root, documentID)
 	if err != nil {
 		return DocumentResponse{}, err
+	}
+
+	if !ok {
+		return DocumentResponse{}, workspace.DocumentNotFoundError{Selector: documentID}
+	}
+
+	return response, nil
+}
+
+// buildDocumentReadResponse loads the requested document in full and the rest of
+// the workspace as a metadata-only projection, then builds the response — the
+// same shape the previous full-workspace load produced, without decoding every
+// other document's body. Returns ok=false when the document does not exist.
+func buildDocumentReadResponse(root workspace.Root, documentID string) (DocumentResponse, bool, error) {
+	matchedItem, documents, found, err := workspace.LoadDocumentReadModel(root.FlowPath, documentID)
+	if err != nil {
+		return DocumentResponse{}, false, err
+	}
+	if !found {
+		return DocumentResponse{}, false, nil
 	}
 
 	noteView, err := graph.BuildNoteGraphView(documents)
 	if err != nil {
-		return DocumentResponse{}, err
+		return DocumentResponse{}, false, err
 	}
 
-	var matchedItem markdown.WorkspaceDocument
-	var matched bool
-	for _, item := range documents {
-		if item.Document.ID() == documentID {
-			matchedItem = item
-			matched = true
-			break
-		}
-	}
-
-	if !matched {
-		return DocumentResponse{}, workspace.DocumentNotFoundError{Selector: documentID}
-	}
-
-	response, _, err := buildDocumentResponse(matchedItem, noteView, documents)
+	response, ok, err := buildDocumentResponse(matchedItem, noteView, documents)
 	if err != nil {
-		return DocumentResponse{}, err
+		return DocumentResponse{}, false, err
 	}
 
-	return response, nil
+	return response, ok, nil
 }
 
 func resolveInlineReferenceResponses(documents []markdown.WorkspaceDocument, item markdown.WorkspaceDocument) ([]inlineReferenceResponse, error) {

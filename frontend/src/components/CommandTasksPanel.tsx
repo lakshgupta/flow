@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Play, RefreshCw, Square } from "lucide-react";
 
 import { cancelCommandRun, loadCommandRunStatus, loadCommandTasks, startCommandRun, streamCommandRunStatus, type CommandRunStatus, type CommandTaskInfo } from "../lib/api";
@@ -36,6 +36,11 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
   // unsupported. Resolved per run, starting on SSE.
   const [streamMode, setStreamMode] = useState<"sse" | "poll">("sse");
   const [activeRunId, setActiveRunId] = useState("");
+  // Keep the completion callback in a ref: hosts pass a new lambda each render,
+  // and the stream effect must not resubscribe just because the parent redrew.
+  const onRunFinishedRef = useRef(onRunFinished);
+  onRunFinishedRef.current = onRunFinished;
+  const runIsRunning = activeRun !== null && activeRun.status === "running";
 
   const refreshTasks = useCallback(() => {
     setLoadingTasks(true);
@@ -104,14 +109,14 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
   // backend identity yet; the first real status lands via runTask's promise
   // chain, which also sets activeRunId.
   useEffect(() => {
-    if (activeRun === null || activeRunId === "" || activeRun.status !== "running") {
+    if (!runIsRunning || activeRunId === "") {
       return;
     }
 
     const applyStatus = (status: CommandRunStatus) => {
       setActiveRun(status);
-      if (status.status !== "running" && onRunFinished !== undefined) {
-        onRunFinished();
+      if (status.status !== "running") {
+        onRunFinishedRef.current?.();
       }
     };
 
@@ -129,7 +134,10 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
         .catch(() => {});
     }, 500);
     return () => window.clearInterval(timer);
-  }, [activeRun, activeRunId, streamMode, onRunFinished]);
+    // Deliberately not keyed on `activeRun`: every pushed snapshot replaces it,
+    // and resubscribing per event would reopen the SSE connection (and a
+    // server stream goroutine) for every output chunk.
+  }, [activeRunId, runIsRunning, streamMode]);
 
   const runTask = useCallback(
     (taskName: string) => {

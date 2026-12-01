@@ -37,7 +37,6 @@ interface MockRichTextEditorProps {
   /** Canonical block JSON the shell loads directly when present. */
   blocks?: FlowBlock[];
   onChange: (markdown: string, blocks: FlowBlock[]) => void;
-  placeholder?: string;
   ariaLabel?: string;
   className?: string;
   inlineReferences?: InlineReference[];

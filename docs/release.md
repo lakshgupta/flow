@@ -90,7 +90,7 @@ bash ./scripts/build-release.sh linux amd64
 # darwin builds are CGO desktop builds: run them on macOS
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin amd64
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin arm64
-# windows is a CLI-only cross-compile (no CGO) and works from any host
+# windows is a desktop cross-compile (CGO off, Wails pure-Go webview) and works from any host
 bash ./scripts/build-release.sh windows amd64
 ```
 
@@ -134,7 +134,7 @@ The workflow at `.github/workflows/release.yml`:
 
 - accepts either `${version}` or `v${version}` tags,
 - verifies the tag matches `internal/buildinfo/VERSION`,
-- builds Linux, macOS, and Windows release archives (Windows is a CLI-only cross-compile from Ubuntu),
+- builds Linux, macOS, and Windows release archives (Windows desktop binaries are cross-compiled from Ubuntu; macOS builds run on `macos-latest` because they need the Apple SDK),
 - uploads the per-target `.tar.gz`/`.zip` and `.sha256` files,
 - uploads the generated `flow-install.sh` script as a dedicated `installers` artifact (staged by `scripts/build-release.sh` into `dist/`),
 - publishes all archives, checksums, and installer scripts as release assets.

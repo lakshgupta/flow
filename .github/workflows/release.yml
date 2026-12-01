@@ -66,7 +66,8 @@ jobs:
           - runner: macos-latest
             target_os: darwin
             target_arch: arm64
-          # Windows: CLI-only cross-compile from Ubuntu (no CGO/Wails).
+          # Windows: desktop cross-compile from Ubuntu (Wails v3 on Windows is
+          # pure Go, so no cgo/mingw cross toolchain is needed).
           - runner: ubuntu-latest
             target_os: windows
             target_arch: amd64

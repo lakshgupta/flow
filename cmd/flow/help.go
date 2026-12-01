@@ -74,9 +74,8 @@ func writeSkillHelp(w io.Writer) {
 }
 
 func writeSkillContentHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow skill content [--graph <graph>] [--skill <name>]")
+	fmt.Fprintln(w, "Usage: flow skill content [--skill <name>]")
 	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  --graph <graph>   Development graph root label (accepted for compatibility, default: development)")
 	fmt.Fprintln(w, "  --skill <name>    Skill to print (default: flow; alias record-keeping)")
 	fmt.Fprintf(w, "  Available skills: %s\n", strings.Join(flow.SkillNames(), ", "))
 	fmt.Fprintf(w, "  Workspace modes (use with `flow skill init --mode`): %s\n", strings.Join(flow.SkillModes(), ", "))

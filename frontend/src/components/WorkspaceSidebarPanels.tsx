@@ -64,6 +64,7 @@ type GraphTreePanelProps = {
   /** When set, the content tree expands and scrolls to this graph row. */
   revealGraphPath?: string;
   onGraphRevealed?: () => void;
+  workspacePath?: string;
 };
 
 function SidebarTOCPanel({
@@ -117,6 +118,7 @@ function GraphTreePanelComponent({
   onShowTOC = () => {},
   revealGraphPath = "",
   onGraphRevealed,
+  workspacePath = "",
 }: GraphTreePanelProps) {
   const handleSelectHome = () => {
     if (activeSurface.kind === "home") {
@@ -162,6 +164,7 @@ function GraphTreePanelComponent({
       onRebuildIndex={actions.rebuildIndex}
       revealGraphPath={revealGraphPath}
       onGraphRevealed={onGraphRevealed}
+      workspacePath={workspacePath}
     />
   );
 

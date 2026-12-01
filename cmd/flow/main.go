@@ -22,7 +22,6 @@ import (
 	"github.com/lex/flow/internal/buildinfo"
 	"github.com/lex/flow/internal/config"
 	"github.com/lex/flow/internal/core"
-	"github.com/lex/flow/internal/desktop"
 	"github.com/lex/flow/internal/execution"
 	"github.com/lex/flow/internal/graph"
 	"github.com/lex/flow/internal/httpapi"
@@ -111,34 +110,13 @@ func main() {
 
 func run(args []string, env commandEnv) int {
 	env = withDefaultCommandEnv(env)
-	modeRequest, err := core.ParseModeRequest(args)
-	if err != nil {
-		fmt.Fprintf(env.stderr, "error: %v\n", err)
-		return 1
-	}
 
-	err = runSurface(modeRequest, env)
-
-	if err != nil {
+	if err := runCommand(args, env); err != nil {
 		fmt.Fprintf(env.stderr, "error: %v\n", err)
 		return 1
 	}
 
 	return 0
-}
-
-// runSurface dispatches into the selected UX surface. ModeServer is used
-// internally by the service command's --serve-internal flag; ModeDesktop is
-// kept for backward compatibility with scripts that use --mode desktop.
-func runSurface(modeRequest core.ModeRequest, env commandEnv) error {
-	switch modeRequest.Mode {
-	case core.ModeServer:
-		return runGUIServe(modeRequest.Global, env)
-	case core.ModeDesktop:
-		return desktop.Run(desktop.Options{Global: modeRequest.Global})
-	default:
-		return runCommand(modeRequest.Args, env)
-	}
 }
 
 func runCommand(args []string, env commandEnv) error {
@@ -248,7 +226,6 @@ func runSkillContent(args []string, env commandEnv) error {
 		writeSkillContentHelp(env.stdout)
 	}
 
-	graph := flagSet.String("graph", "development", "development graph root for planning and implementation (accepted for compatibility)")
 	skill := flagSet.String("skill", "flow", "skill to print (default: flow; alias record-keeping)")
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeSkillContentHelp)
 	if err != nil {
@@ -256,10 +233,6 @@ func runSkillContent(args []string, env commandEnv) error {
 	}
 	if helpShown {
 		return nil
-	}
-
-	if strings.TrimSpace(*graph) == "" {
-		return fmt.Errorf("flow skill content requires non-empty --graph")
 	}
 
 	markdown, ok := flow.SkillMarkdownByName(*skill)
@@ -1034,7 +1007,7 @@ func runCreate(global bool, args []string, env commandEnv) error {
 		writeCreateHelp(env.stdout)
 	}
 
-	featureSlug := flagSet.String("feature", "", "legacy feature slug")
+	featureSlug := flagSet.String("feature", "", "feature slug (first graph path segment; derived from --graph when omitted)")
 	fileName := flagSet.String("file", "", "document file name")
 	graph := flagSet.String("graph", "", "document graph")
 	title := flagSet.String("title", "", "document title")

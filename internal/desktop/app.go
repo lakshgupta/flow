@@ -1,8 +1,6 @@
 package desktop
 
 import (
-	"context"
-
 	"github.com/lex/flow/internal/config"
 	"github.com/lex/flow/internal/core"
 	"github.com/lex/flow/internal/httpapi"
@@ -15,22 +13,11 @@ import (
 // stable object without duplicating transport logic.
 type App struct {
 	backend Backend
-
-	// ctx is the Wails runtime context, set by startup() when the window is
-	// ready. It is used to emit events back to the frontend.
-	ctx context.Context //nolint:containedctx
 }
 
 // NewApp constructs a desktop app facade around the shared backend.
 func NewApp(backend Backend) App {
 	return App{backend: backend}
-}
-
-// startup is called by the Wails runtime after the window is ready. The
-// context enables the App to emit events to the frontend via the Wails
-// runtime API (e.g. runtime.EventsEmit).
-func (app *App) startup(ctx context.Context) {
-	app.ctx = ctx
 }
 
 // WorkspaceConfig returns the current workspace GUI configuration.

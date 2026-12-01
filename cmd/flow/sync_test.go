@@ -29,7 +29,7 @@ func TestFlowSyncJiraMirrorsIssues(t *testing.T) {
 
 	t.Setenv("FLOW_JIRA_API_TOKEN", "test-token")
 
-	stdout, stderr = runForTest(t, []string{"sync", "jira"}, rootDir)
+	stdout, stderr = runForTest(t, []string{"sync", "--service", "jira"}, rootDir)
 	if stderr != "" {
 		t.Fatalf("sync stderr = %q", stderr)
 	}
@@ -58,7 +58,7 @@ func TestFlowSyncJiraJSONAndExplicitProject(t *testing.T) {
 
 	runForTest(t, []string{"configure", "--jira-host", server.URL}, rootDir)
 
-	stdout, stderr := runForTest(t, []string{"sync", "jira", "--project", "OTHER", "--json"}, rootDir)
+	stdout, stderr := runForTest(t, []string{"sync", "--service", "jira", "--project", "OTHER", "--json"}, rootDir)
 	if stderr != "" {
 		t.Fatalf("sync stderr = %q", stderr)
 	}
@@ -74,7 +74,7 @@ func TestFlowSyncJiraJSONAndExplicitProject(t *testing.T) {
 func TestFlowSyncJiraRequiresConfiguration(t *testing.T) {
 	rootDir := t.TempDir()
 	runForTest(t, []string{"init"}, rootDir)
-	stderr := runExpectErrorForTest(t, []string{"sync", "jira"}, rootDir)
+	stderr := runExpectErrorForTest(t, []string{"sync", "--service", "jira"}, rootDir)
 	if !strings.Contains(stderr, "no Jira") {
 		t.Fatalf("stderr = %q, want missing-configuration message", stderr)
 	}

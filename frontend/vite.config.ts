@@ -42,6 +42,33 @@ export default defineConfig({
           if (id.includes("@xyflow/react")) {
             return "vendor-xyflow";
           }
+          // The block editor and its tools are the largest eager dependency.
+          // Isolating them keeps the app entry chunk small and lets the
+          // vendor bundle stay cached across app releases.
+          if (id.includes("node_modules/@editorjs/") || id.includes("node_modules/editorjs-undo/")) {
+            return "vendor-editor";
+          }
+          // Markdown parsing/rendering (unified + remark + markdown-it) is
+          // pulled in by the export and preview paths as well as the editor.
+          if (
+            id.includes("node_modules/markdown-it") ||
+            id.includes("node_modules/unified/") ||
+            id.includes("node_modules/remark-") ||
+            id.includes("node_modules/micromark") ||
+            id.includes("node_modules/@traptitech/")
+          ) {
+            return "vendor-markdown";
+          }
+          // UI primitives change less often than app code, so they get their
+          // own long-lived chunk too.
+          if (
+            id.includes("node_modules/radix-ui/") ||
+            id.includes("node_modules/@radix-ui/") ||
+            id.includes("node_modules/lucide-react/") ||
+            id.includes("node_modules/class-variance-authority/")
+          ) {
+            return "vendor-ui";
+          }
           // Keep the React CJS interop shims out of the xyflow chunk: when they
           // are hosted there, the eager entry imports its own React runtime
           // through vendor-xyflow, forcing it to stay in the preload list even

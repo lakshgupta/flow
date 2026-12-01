@@ -24,9 +24,43 @@ import { normalizeHomeBodyForSave, parseEnv, splitList } from "./docUtils";
  *  map the save payload reads when it builds outgoing links. */
 export type LinkEditDetails = Record<string, { context: string; linkType: string }>;
 
-/** Canonical key for block-JSON comparison. */
+/** Deep copy with object keys sorted, so two structurally equal values with
+ *  different key insertion order produce the same string. */
+function withSortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withSortedKeys);
+  if (value !== null && typeof value === "object") {
+    const source = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) {
+      sorted[key] = withSortedKeys(source[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/** Canonical key for block-JSON *content* comparison.
+ *
+ *  `JSON.stringify` is literally faithful, which is wrong for this job in two
+ *  ways, both of which made an untouched document read as changed:
+ *
+ *   - Editor.js stamps every block with an ephemeral `id` on serialize. A
+ *     document imported from markdown has none; the same document after one
+ *     editor save has one per block.
+ *   - Block `data` key order is not stable between the store's JSON and the
+ *     editor's re-serialization (`{level,text}` becomes `{text,level}`).
+ *
+ *  Either one alone made closing or expanding an unedited node dispatch a save
+ *  — and, server-side, a full derived-index rebuild — with no character
+ *  changed. The key drops the top-level block id and sorts keys, so only block
+ *  type and data values decide. */
 export function documentBlocksKey(blocks?: FlowBlock[]): string {
-  return blocks === undefined ? "" : JSON.stringify(blocks);
+  if (blocks === undefined) return "";
+  return JSON.stringify(blocks.map((block) => {
+    const copy: Record<string, unknown> = { ...block };
+    delete copy.id;
+    return withSortedKeys(copy);
+  }));
 }
 
 /** True when both sides carry block JSON and it differs. A side without blocks

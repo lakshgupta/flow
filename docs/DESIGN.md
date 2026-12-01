@@ -6,7 +6,7 @@ This document is the canonical source of truth for Flow's UI look and feel: pale
 
 Flow is a note-taking and planning app. The UI follows a **sleek, modern, pastel** aesthetic inspired by Notion and Evernote:
 
-- **Flat, quiet surfaces** — hairline borders over heavy shadows. Depth is expressed with tinted fills and layering, not drop shadows.
+- **Flat, quiet surfaces** — hairline borders over heavy shadows. Depth is expressed with tinted fills and layering, not drop shadows. Elevation is a contract, not a per-component choice: `--shadow-card: none` for every card/panel, and `--shadow-float` (whisper-soft) only for layers that truly float — menus, popovers, the editor bubble. Gradients and coloured glows are not used for chrome.
 - **Pastel palette** — soft, low-saturation colors; the primary color is a pastel indigo/lavender rather than a saturated one.
 - **No wasted space** — compact frames, slim headers, tight sidebar rows, contiguous panels. Every pixel either shows content or separates it.
 - **Focus on the writing surface** — the document editor is the hero; chrome is secondary.
@@ -52,10 +52,10 @@ Same structure under `.dark`, desaturated: near-black surfaces (`#141417` family
 
 - **App frame:** `.app-shell` outer padding is `0.5rem` (was `0.85rem`). Panels sit contiguous, separated by hairline borders, not floating cards.
 - **Header:** `.workspace-shell-header` min-height `2.6rem` (was `2.9rem`); flat, border-bottom only, ghost icon buttons.
-- **Sidebar rows:** `.ui-sidebar-menu-button` vertical padding ~`0.45rem`; active row = pastel-tinted fill + subtle left accent; flat (no shadow).
-- **Cards:** borders yes, shadows minimal. Remove nested card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
+- **Sidebar rows:** `.ui-sidebar-menu-button` vertical padding ~`0.45rem`; active row = pastel-tinted fill + subtle left accent; flat (no shadow). The brand hero is a slim band (`4.25rem` min-height) and section headers keep `0.9rem` bottom spacing so the rail reads as one continuous list instead of stacked blocks.
+- **Cards:** borders yes, no shadow (`--shadow-card` is `none`). Remove nested card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
 - **Radius:** keep the existing token scale (`--radius`, `--radius-sm/md/lg`, `--radius-pill`). Pills are fine for buttons and chips.
-- **Editor:** `center-document` measure comfortable for reading; per-graph pastel tint (`graphDirectoryColors`) applies to documents and graph canvas nodes.
+- **Editor:** the block and toolbar columns share one centred reading measure, `--reading-measure: 52rem` (Editor.js's own 650px cap is lifted — too narrow for tables, too wide to read — and replaced by this token). Per-graph pastel tint (`graphDirectoryColors`) applies to documents and graph canvas nodes.
 
 ## Component Rules
 
@@ -63,7 +63,7 @@ Same structure under `.dark`, desaturated: near-black surfaces (`#141417` family
 - Badges/chips: pastel-tinted backgrounds with matching foreground (e.g. `--badge-bg`/`--badge-fg` pattern).
 - Focus states: 2px `--ring` outline (pastel indigo), `outline-offset: 2px`.
 - Graph canvas nodes: soft pastel fills with tinted borders matching the node's graph directory color; edges colored but dimmed (`--graph-edge-dim`).
-- Menus/popovers: white (`--popover`) with hairline border and minimal shadow; keep the existing `fadeIn` animation.
+- Menus/popovers: white (`--popover`) with a hairline border and `--shadow-float` — the only elevation token in the system; keep the existing `fadeIn` animation.
 - Overlays/modals: keep the existing backdrop blur; contents on `--popover` background.
 
 ## Dark Mode

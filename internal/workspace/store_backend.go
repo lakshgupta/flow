@@ -120,21 +120,28 @@ func loadStoreDocuments(flowPath string) ([]markdown.WorkspaceDocument, []Docume
 		return nil, nil, err
 	}
 
-	documents := make([]markdown.WorkspaceDocument, 0, len(records))
-	issues := []DocumentLoadIssue{}
-	for _, record := range records {
+	type decodedRecord struct {
+		item  markdown.WorkspaceDocument
+		issue *DocumentLoadIssue
+	}
+	results := make([]decodedRecord, len(records))
+	// The per-document block JSON decode dominates a full workspace read and is
+	// independent across rows, so it fans out through the shared bounded pool
+	// (core.ParallelFor) and each worker writes only its own slot.
+	core.ParallelFor(len(records), func(i int) {
+		record := records[i]
 		document, err := core.MarkdownDocumentFromStore(record)
 		if err != nil {
-			issues = append(issues, DocumentLoadIssue{Path: record.Path, Error: fmt.Sprintf("decode document: %v", err)})
-			continue
+			results[i].issue = &DocumentLoadIssue{Path: record.Path, Error: fmt.Sprintf("decode document: %v", err)}
+			return
 		}
 
 		item := markdown.WorkspaceDocument{Path: workspacePathFromStorePath(record.Path), Document: document}
 		if record.Path != "" {
 			normalized, err := markdown.NormalizeWorkspaceDocument(item)
 			if err != nil {
-				issues = append(issues, DocumentLoadIssue{Path: record.Path, Error: fmt.Sprintf("normalize document: %v", err)})
-				continue
+				results[i].issue = &DocumentLoadIssue{Path: record.Path, Error: fmt.Sprintf("normalize document: %v", err)}
+				return
 			}
 			item = normalized
 		}
@@ -148,13 +155,104 @@ func loadStoreDocuments(flowPath string) ([]markdown.WorkspaceDocument, []Docume
 			item.StoreUpdatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
 		}
 
-		documents = append(documents, item)
+		results[i].item = item
+	})
+
+	documents := make([]markdown.WorkspaceDocument, 0, len(records))
+	issues := []DocumentLoadIssue{}
+	for i := range results {
+		if results[i].issue != nil {
+			issues = append(issues, *results[i].issue)
+			continue
+		}
+		documents = append(documents, results[i].item)
 	}
 
 	sort.Slice(documents, func(i, j int) bool { return documents[i].Path < documents[j].Path })
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Path < issues[j].Path })
 
 	return documents, issues, nil
+}
+
+// LoadDocumentReadModel loads one document in full and every other document as
+// a metadata-only projection (identity, links, timestamps — no decoded body).
+//
+// A single-document read needs only the requested document's body: inline
+// reference resolution and the symmetric note-graph view read identity fields
+// from every other document. Decoding all bodies for one read was the dominant
+// cost of opening a document (and of the save response, which reloads the
+// document). The returned slice holds the fully decoded document in place of
+// its metadata projection, so reference and link resolution see the same
+// workspace as LoadDocumentsBestEffort. Records that cannot decode or normalize
+// are skipped, matching that best-effort behavior.
+func LoadDocumentReadModel(flowPath string, documentID string) (markdown.WorkspaceDocument, []markdown.WorkspaceDocument, bool, error) {
+	database, err := openFlowStore(flowPath)
+	if err != nil {
+		return markdown.WorkspaceDocument{}, nil, false, err
+	}
+	defer func() { _ = database.Close() }()
+
+	records, err := database.ListDocuments(store.DocumentFilter{})
+	if err != nil {
+		return markdown.WorkspaceDocument{}, nil, false, err
+	}
+
+	type decodedRecord struct {
+		item markdown.WorkspaceDocument
+		skip bool
+	}
+	results := make([]decodedRecord, len(records))
+	core.ParallelFor(len(records), func(i int) {
+		record := records[i]
+		isTarget := record.ID == documentID
+		var document markdown.Document
+		var decodeErr error
+		if isTarget {
+			document, decodeErr = core.MarkdownDocumentFromStore(record)
+		} else {
+			document, decodeErr = core.MarkdownDocumentMetadataFromStore(record)
+		}
+		if decodeErr != nil {
+			results[i].skip = true
+			return
+		}
+
+		item := markdown.WorkspaceDocument{Path: workspacePathFromStorePath(record.Path), Document: document}
+		if record.Path != "" {
+			normalized, normalizeErr := markdown.NormalizeWorkspaceDocument(item)
+			if normalizeErr != nil {
+				results[i].skip = true
+				return
+			}
+			item = normalized
+		}
+
+		if isTarget {
+			item.BlocksJSON = record.BodyJSON
+			if !record.UpdatedAt.IsZero() {
+				item.StoreUpdatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
+			}
+		}
+		results[i].item = item
+	})
+
+	documents := make([]markdown.WorkspaceDocument, 0, len(records))
+	matched := markdown.WorkspaceDocument{}
+	found := false
+	for i := range results {
+		if results[i].skip {
+			continue
+		}
+		if records[i].ID == documentID {
+			matched = results[i].item
+			found = true
+		}
+		documents = append(documents, results[i].item)
+	}
+
+	sort.Slice(documents, func(i, j int) bool { return documents[i].Path < documents[j].Path })
+
+	return matched, documents, found, nil
 }
 
 // readStoreDocument loads one stored document selected by canonical relative
@@ -217,7 +315,11 @@ func LoadHomeDocument(root Root) (markdown.HomeDocument, error) {
 // block JSON to persist as the document body instead of re-deriving it from
 // markdown. failIfExists rejects the write when another document already
 // occupies relativePath.
-func persistDocument(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool) error {
+//
+// The returned bool reports whether the store actually wrote a row: a save whose
+// payload matches the stored row is a store-level no-op, and a caller that
+// refreshes a projection derived from the store can skip that work entirely.
+func persistDocument(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool) (bool, error) {
 	return persistDocumentWithBase(flowPath, relativePath, previousID, document, blocksJSON, failIfExists, time.Time{})
 }
 
@@ -229,27 +331,33 @@ func persistDocument(flowPath string, relativePath string, previousID string, do
 //
 // The zero time declares no precondition, so the write always wins — that is
 // what creates, imports, migrations, and repairs need.
-func persistDocumentWithBase(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool, baseUpdatedAt time.Time) error {
+//
+// The returned bool reports whether the store wrote a row: an update whose
+// payload matches the stored row writes nothing (see
+// store.UpdateDocumentReportingChange), while a rename or a create always does.
+// That signal is what lets the mutation path skip rebuilding the derived index
+// for a save that changed nothing.
+func persistDocumentWithBase(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool, baseUpdatedAt time.Time) (bool, error) {
 	storePath := storePathFromWorkspacePath(relativePath)
 	record, err := storeRecordFromDocument(storePath, document, blocksJSON)
 	if err != nil {
-		return err
+		return false, err
 	}
 	record.BaseUpdatedAt = baseUpdatedAt
 
 	database, err := openFlowStore(flowPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = database.Close() }()
 
 	if failIfExists {
 		existing, found, err := findStoreRecordByPath(database, storePath)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if found && existing.ID != record.ID {
-			return InvalidMutationError{Err: fmt.Errorf("document already exists at %s", relativePath)}
+			return false, InvalidMutationError{Err: fmt.Errorf("document already exists at %s", relativePath)}
 		}
 	}
 
@@ -258,22 +366,22 @@ func persistDocumentWithBase(flowPath string, relativePath string, previousID st
 		// an interrupted write can never leave the document missing (and its
 		// revision history is carried over instead of being dropped).
 		if _, found, err := findStoreRecordByID(database, previousID); err != nil {
-			return err
+			return false, err
 		} else if found {
 			_, err := database.RenameDocument(previousID, record)
-			return err
+			return true, err
 		}
 	}
 
 	if _, found, err := findStoreRecordByID(database, record.ID); err != nil {
-		return err
+		return false, err
 	} else if found {
-		_, err = database.UpdateDocument(record)
-		return err
+		_, changed, err := database.UpdateDocumentReportingChange(record)
+		return changed, err
 	}
 
 	_, err = database.CreateDocument(record)
-	return err
+	return true, err
 }
 
 // parseDeclaredBase converts a caller-declared base timestamp into the store's

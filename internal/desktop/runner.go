@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lex/flow/internal/httpapi"
 	"github.com/lex/flow/internal/logging"
@@ -83,7 +84,14 @@ func Run(options Options) error {
 		}
 		addr := fmt.Sprintf("127.0.0.1:%d", port)
 		fmt.Printf("flow desktop fallback: serving %s workspace at http://%s\n", runtimeContext.Root.Scope, addr)
-		server := &http.Server{Addr: addr, Handler: handler} //nolint:gosec
+		// Same connection bounds as the managed GUI server. No WriteTimeout:
+		// command-run SSE responses stay open for the run's lifetime.
+		server := &http.Server{ //nolint:gosec
+			Addr:              addr,
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+		}
 		RegisterDesktopShutdown(func() {
 			_ = server.Shutdown(context.Background())
 		})

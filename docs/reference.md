@@ -11,7 +11,7 @@ This document keeps the detailed workspace, storage, and development reference m
 
 - `.flow/data/home.md` — workspace home document
 - `.flow/data/content/<graph>/` — graph-backed documents; canonical roots are `design/` and `development/`
-- `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal
+- `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync --service jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal
 - `.flow/flow.db` — canonical workspace configuration, including the GUI port/panel widths/appearance, graph directory colors and canvas flags, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
 
 `flow init` creates this baseline workspace structure:

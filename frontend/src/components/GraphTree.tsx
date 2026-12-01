@@ -1,5 +1,5 @@
 import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
   DropdownMenu,
@@ -244,10 +244,10 @@ function FileTreeRowComponent({
 
   return (
     <>
-      {isReorderTarget && <div className="graph-drop-indicator" aria-hidden="true" style={{ marginLeft: `${depth * 0.75}rem` }} />}
+      {isReorderTarget && <div className="graph-drop-indicator" aria-hidden="true" style={{ marginLeft: `${depth * 0.5}rem` }} />}
       <SidebarMenuSubItem
         className={`graph-tree-row group ${graphColorStyle ? "graph-tree-row-colored" : ""}${isDropTarget ? " graph-tree-row-drop-target" : ""}`}
-        style={{ paddingLeft: `${depth * 0.75}rem`, ...graphColorStyle }}
+        style={{ paddingLeft: `${depth * 0.5}rem`, ...graphColorStyle }}
         data-graph-path={node.data.graphPath}
         draggable
         onDragStart={(event) => {
@@ -334,24 +334,12 @@ function FileTreeRowComponent({
           type="button"
         >
           <span className="graph-button-labels">
-            <strong>{node.data.displayName}</strong>
-            <span className="graph-path">{node.data.countLabel}</span>
+            <strong title={node.data.displayName}>{node.data.displayName}</strong>
+            <span className="graph-path" title={node.data.countLabel}>{node.data.countLabel}</span>
           </span>
           {canvasDisabled && <EyeOff size={11} className="graph-canvas-disabled-icon" aria-label="Canvas view disabled" />}
         </SidebarMenuSubButton>
         <GraphViolationBadge graph={node.data} onOpenViolations={() => onOpenGraphViolations(node.data.graphPath)} />
-        <button
-          type="button"
-          className={`graph-fav-toggle ${isFav ? "graph-fav-toggle-active" : ""}`}
-          onClick={() => toggleFavorite(node.data.graphPath)}
-          aria-label={
-            isFav
-              ? `Remove ${node.data.displayName} from favorites`
-              : `Add ${node.data.displayName} to favorites`
-          }
-        >
-          <Star size={14} className={isFav ? "fill-amber-500 text-amber-500" : ""} />
-        </button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -363,6 +351,11 @@ function FileTreeRowComponent({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" side="right">
+            <DropdownMenuItem onClick={() => { toggleFavorite(node.data.graphPath); }}>
+              <Star size={12} className={isFav ? "fill-amber-500 text-amber-500" : ""} />
+              {isFav ? "Remove from favorites" : "Add to favorites"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => { onRenameGraph(node.data.graphPath); }}>
               <Pencil size={12} />
               Rename
@@ -438,7 +431,7 @@ function FileTreeRowComponent({
         </DropdownMenu>
       </SidebarMenuSubItem>
       {addingSubdir && (
-        <li className="graph-add-form" style={{ paddingLeft: `${depth * 0.75 + 0.5}rem` }}>
+        <li className="graph-add-form" style={{ paddingLeft: `${depth * 0.5 + 0.5}rem` }}>
           <input
             ref={subdirInputRef}
             className="graph-add-input"
@@ -490,12 +483,12 @@ function FileTreeRowComponent({
                 <div
                   className="graph-drop-indicator"
                   aria-hidden="true"
-                  style={{ marginLeft: `${depth * 0.75 + 1.85}rem` }}
+                  style={{ marginLeft: `${depth * 0.5 + 1.7}rem` }}
                 />
               )}
               <SidebarMenuSubItem
                 className={`graph-file-row group${draggedItem?.kind === "file" && draggedItem.file.id === file.id ? " graph-file-row-dragging" : ""}`}
-                style={{ paddingLeft: `${depth * 0.75 + 1.85}rem` }}
+                style={{ paddingLeft: `${depth * 0.5 + 1.7}rem` }}
                 draggable
                 onDragStart={(event) => {
                   event.dataTransfer.effectAllowed = "move";
@@ -548,7 +541,7 @@ function FileTreeRowComponent({
               type="button"
             >
               <span className="graph-button-labels">
-                <strong>{file.fileName}</strong>
+                <strong title={file.fileName}>{file.fileName}</strong>
               </span>
             </SidebarMenuSubButton>
             <DropdownMenu>
@@ -683,9 +676,11 @@ type GraphTreeProps = {
   /** When set, expands the graph (and its ancestors) and scrolls it into view; cleared via onGraphRevealed. */
   revealGraphPath?: string;
   onGraphRevealed?: () => void;
+  /** Identity of the workspace the tree belongs to; expansion memory is per workspace. */
+  workspacePath?: string;
 };
 
-export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed }: GraphTreeProps) {
+export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
   const { toggleFavorite, isFavorite } = useFavorites();
   const [contentExpanded, setContentExpanded] = useState(true);
   const [favoritesExpanded, setFavoritesExpanded] = useState(true);
@@ -715,15 +710,54 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
   const favoriteGraphs = useMemo(() => allGraphs.filter((g) => isFavorite(g.graphPath)), [allGraphs, isFavorite]);
   const fileTree = useMemo(() => buildFileTree(allGraphs), [allGraphs]);
 
-  // Collapse all graphs on initial load so the sidebar starts tidy.
-  // Uses a ref to ensure this only runs once, even if allGraphs changes.
-  const collapsedInitializedRef = useRef(false);
+  // Graphs start collapsed. Expansion is remembered per workspace, so switching
+  // workspaces collapses the new tree instead of inheriting the previous
+  // workspace's collapsed paths (which would leave every new graph expanded),
+  // and returning to a workspace restores the graphs the writer had opened.
+  const expandedGraphsByWorkspaceRef = useRef(new Map<string, Set<string>>());
+  const initializedWorkspaceRef = useRef<string | null>(null);
+  const knownGraphPathsRef = useRef(new Set<string>());
+
+  const rememberGraphExpansion = useCallback((path: string, expanded: boolean): void => {
+    const expandedGraphs = new Set(expandedGraphsByWorkspaceRef.current.get(workspacePath) ?? []);
+    if (expanded) expandedGraphs.add(path);
+    else expandedGraphs.delete(path);
+    expandedGraphsByWorkspaceRef.current.set(workspacePath, expandedGraphs);
+  }, [workspacePath]);
+
   useEffect(() => {
-    if (collapsedInitializedRef.current) return;
     if (allGraphs.length === 0) return;
-    collapsedInitializedRef.current = true;
-    setCollapsed(new Set(allGraphs.map((g) => g.graphPath)));
-  }, [allGraphs]);
+
+    const workspaceChanged = initializedWorkspaceRef.current !== workspacePath;
+    if (workspaceChanged) {
+      initializedWorkspaceRef.current = workspacePath;
+      knownGraphPathsRef.current = new Set();
+    }
+
+    const expandedGraphs = expandedGraphsByWorkspaceRef.current.get(workspacePath) ?? new Set<string>();
+    const newlyCollapsed: string[] = [];
+    for (const graph of allGraphs) {
+      if (knownGraphPathsRef.current.has(graph.graphPath)) continue;
+      knownGraphPathsRef.current.add(graph.graphPath);
+      if (!expandedGraphs.has(graph.graphPath)) newlyCollapsed.push(graph.graphPath);
+    }
+
+    if (workspaceChanged) {
+      // Rebuild from this workspace's own memory: paths collapsed in the
+      // previous workspace must not decide the new tree's default.
+      setCollapsed(new Set(allGraphs.map((graph) => graph.graphPath).filter((path) => !expandedGraphs.has(path))));
+      return;
+    }
+
+    if (newlyCollapsed.length > 0) {
+      // Graphs added after the tree was loaded start collapsed too.
+      setCollapsed((prev) => {
+        const next = new Set(prev);
+        for (const path of newlyCollapsed) next.add(path);
+        return next;
+      });
+    }
+  }, [allGraphs, workspacePath]);
 
   // Reveal request (e.g. from the TOC back link or a favorites click): expand
   // the target graph and every ancestor, then scroll its row into view once
@@ -731,13 +765,18 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
   // is not replayed.
   useEffect(() => {
     if (activeRevealGraphPath === "") return;
+    const segments = activeRevealGraphPath.split("/");
+    let prefix = "";
+    for (const segment of segments) {
+      prefix = prefix === "" ? segment : `${prefix}/${segment}`;
+      rememberGraphExpansion(prefix, true);
+    }
     setCollapsed((prev) => {
-      const segments = activeRevealGraphPath.split("/");
       const next = new Set(prev);
-      let prefix = "";
+      let revealPrefix = "";
       for (const segment of segments) {
-        prefix = prefix === "" ? segment : `${prefix}/${segment}`;
-        next.delete(prefix);
+        revealPrefix = revealPrefix === "" ? segment : `${revealPrefix}/${segment}`;
+        next.delete(revealPrefix);
       }
       return next.size === prev.size ? prev : next;
     });
@@ -758,15 +797,17 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
       cancelled = true;
       cancelAnimationFrame(outerFrame);
     };
-  }, [activeRevealGraphPath, onGraphRevealed]);
+  }, [activeRevealGraphPath, onGraphRevealed, rememberGraphExpansion]);
 
   function handleToggleCollapse(path: string) {
+    const expanded = collapsed.has(path);
     setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
+      if (expanded) next.delete(path);
       else next.add(path);
       return next;
     });
+    rememberGraphExpansion(path, expanded);
   }
 
   function ensureExpanded(path: string): void {
@@ -778,6 +819,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
       next.delete(path);
       return next;
     });
+    rememberGraphExpansion(path, true);
   }
 
   function handleDragStartFile(file: GraphTreeFileData, sourceGraphPath: string): void {
@@ -841,7 +883,6 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                 favoriteGraphs.map((graph) => {
                   const isActive =
                     activeSurface.kind === "graph" && activeSurface.graphPath === graph.graphPath;
-                  const isFav = isFavorite(graph.graphPath);
                   const graphColorStyle = graphRowStyle(graph.color);
                   return (
                     <SidebarMenuSubItem key={graph.graphPath} className={`graph-tree-row group ${graphColorStyle ? "graph-tree-row-colored" : ""}`} style={graphColorStyle}>
@@ -857,23 +898,28 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                         type="button"
                       >
                         <span className="graph-button-labels">
-                          <strong>{graph.displayName}</strong>
-                          <span className="graph-path">{graph.countLabel}</span>
+                          <strong title={graph.displayName}>{graph.displayName}</strong>
+                          <span className="graph-path" title={graph.countLabel}>{graph.countLabel}</span>
                         </span>
                       </SidebarMenuSubButton>
                       <GraphViolationBadge graph={graph} contextLabel="in Favorites" onOpenViolations={() => onOpenGraphViolations(graph.graphPath)} />
-                      <button
-                        type="button"
-                        className={`graph-fav-toggle ${isFav ? "graph-fav-toggle-active" : ""}`}
-                        onClick={() => toggleFavorite(graph.graphPath)}
-                        aria-label={
-                          isFav
-                            ? `Remove ${graph.displayName} from favorites`
-                            : `Add ${graph.displayName} to favorites`
-                        }
-                      >
-                        <Star size={14} className={isFav ? "fill-amber-500 text-amber-500" : ""} />
-                      </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="graph-row-menu-btn"
+                            aria-label={`More actions for ${graph.displayName} in Favorites`}
+                          >
+                            <MoreHorizontal size={14} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" side="right">
+                          <DropdownMenuItem onClick={() => { toggleFavorite(graph.graphPath); }}>
+                            <Star size={12} className="fill-amber-500 text-amber-500" />
+                            Remove from favorites
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </SidebarMenuSubItem>
                   );
                 })

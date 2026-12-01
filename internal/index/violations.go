@@ -53,11 +53,11 @@ func insertGraphEdgeViolations(transaction *sql.Tx, violations []markdown.EdgeTy
 // ReadGraphEdgeViolations returns the persisted edge-type validation results for
 // the whole workspace, ordered deterministically so API responses are stable.
 func ReadGraphEdgeViolations(indexPath string) ([]markdown.EdgeTypeViolation, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	rows, err := database.Query(`SELECT path, graph, from_id, from_type, to_id, to_type, relationship, severity, message, fix_tags_json
 		FROM graph_edge_violations ORDER BY path, from_id, to_id, relationship`)

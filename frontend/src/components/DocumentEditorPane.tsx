@@ -225,7 +225,6 @@ function DocumentEditorPaneComponent({
 									referenceLookupGraph={selectedDocument.graph}
 									ref={rightRailDocumentEditorRef}
 									onScrollCompleted={actions.clearEditorScrollTarget}
-									placeholder="Edit the Taskfile YAML in the code block"
 									scrollToHeadingSlug={editorScrollTarget}
 									value={commandTaskfileInSection(formState.body)}
 									searchQuery={searchQuery}
@@ -253,7 +252,6 @@ function DocumentEditorPaneComponent({
 									referenceLookupGraph={selectedDocument.graph}
 									ref={rightRailDocumentEditorRef}
 									onScrollCompleted={actions.clearEditorScrollTarget}
-									placeholder="Type / for headings, lists, quotes, links, and highlights"
 									scrollToHeadingSlug={editorScrollTarget}
 									value={formState.body}
 									searchQuery={searchQuery}

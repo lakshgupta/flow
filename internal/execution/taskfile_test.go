@@ -450,6 +450,28 @@ func TestActiveRunForCommandTracksRunningTask(t *testing.T) {
 	}
 }
 
+func TestRunRegistryPrunesOldTerminalRuns(t *testing.T) {
+	t.Parallel()
+
+	registry := NewRunRegistry()
+	var newest string
+	for index := 0; index < maxTerminalRunsRetained+8; index++ {
+		record, id := registry.start("cmd-retention", "default", 0)
+		registry.finish(record, TaskRunStatusSuccess, 0, nil, TaskRunOptions{})
+		newest = id
+	}
+
+	registry.mu.Lock()
+	retained := len(registry.runs)
+	registry.mu.Unlock()
+	if retained != maxTerminalRunsRetained {
+		t.Fatalf("retained runs = %d, want %d", retained, maxTerminalRunsRetained)
+	}
+	if _, ok := registry.Snapshot(newest); !ok {
+		t.Fatalf("newest terminal run %s was pruned", newest)
+	}
+}
+
 func TestRunTaskfileTaskInvokesOnComplete(t *testing.T) {
 	t.Parallel()
 

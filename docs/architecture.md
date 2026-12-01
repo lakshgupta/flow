@@ -73,9 +73,10 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
 
 ### Platform notes
 
-* **Linux:** needs `libwebkit2gtk-4.1-dev` + `build-essential`; build tags `wails,production,webkit2_41`.
+* **Linux:** needs `libwebkit2gtk-4.1-dev` + `build-essential`; build tags `wails,production,gtk3` (Wails v3; without `gtk3` it targets GTK4/WebKitGTK 6.0).
 * **macOS:** WebKit is system-provided; tags `wails,production` + `UniformTypeIdentifiers` framework.
-* **Windows:** CLI-only cross-compile from Linux (`CGO_ENABLED=0`, `production` only, no Wails) → `flow.exe`. Avoids `mingw` while keeping service/CLI.
+* **Windows:** desktop cross-compile from Linux (`wails,production`, `CGO_ENABLED=0`) → `flow.exe`. Wails v3 on Windows is pure Go (`go-webview2`), so no `mingw`/cgo cross toolchain is needed; the installed WebView2 runtime supplies the loader DLL.
+* **Cross-compiling:** Linux and Windows binaries can be built from any host with the right stack (Linux needs cgo + `libwebkit2gtk-4.1-dev`). macOS desktop builds need the Apple SDK, so they must run on a macOS host (`macos-latest` in CI); there is no Linux→darwin cross build without `osxcross`.
 * **CI:** `build-frontend` builds assets once → `build-binary` matrix (5 targets: Linux on `ubuntu-latest`, macOS on `macos-latest`, Windows on `ubuntu-latest`) → `publish-release` via `softprops/action-gh-release`. Validation workflow dry-runs all targets.
 
 > Legacy `packaging/linux/nfpm.yaml`, `packaging/macos/Info.plist`, `scripts/build-package-*.sh` stay in-repo for experiments only — not used by CI.
@@ -191,7 +192,7 @@ At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending s
 * **CLI:** `flow init`, `flow create/update/delete`, `flow search`, `flow node ...`, `flow run`, `flow service [stop]`, `flow desktop [stop]`, `flow skill ...`, `flow roadmap`, `flow sync` (tracker mirrors).
 * **HTTP API** (`internal/httpapi`): workspace/home/document/graph CRUD, canvas & layout persistence, search/node views, reference lookups, UI controls. Used by both web and desktop — no direct frontend filesystem access.
 * **Installer:** `curl -fsSL .../flow-install.sh | bash` (latest) or `bash flow-install.sh 0.10.2`. Env: `FLOW_INSTALL_DIR`, `FLOW_RELEASE_REPO`, `FLOW_RELEASE_BASE_URL`, `FLOW_TARGET_OS`/`ARCH`, `FLOW_INSTALL_DRY_RUN`.
-* **Sync:** `flow sync --service jira --alias <alias>` / `flow sync jira` (legacy) mirrors to `external/jira/<PROJECT>/`. Host/projects live in the workspace store (`flow.db`) per workspace; tokens live in `.flow/config/credentials` (0600, per-workspace, `jira:<alias>` → `email`/`token`), with env override `FLOW_JIRA_API_TOKEN` / `FLOW_JIRA_API_TOKEN_<ALIAS>` / `FLOW_JIRA_EMAIL`. Global vs local: `flow sync` uses local workspace, `flow -g sync` uses global workspace — each has its own `flow.db` + `credentials`. Configure via `flow sync configure --service jira --alias j1` (interactive like `aws configure`: prompts for host, email, hidden token, projects; `--host`/`--email`/`--token`/`--project` for non-interactive) or legacy `flow configure --jira-host` (default alias).
+* **Sync:** `flow sync --service jira --alias <alias>` mirrors to `external/jira/<PROJECT>/`. Host/projects live in the workspace store (`flow.db`) per workspace; tokens live in `.flow/config/credentials` (0600, per-workspace, `jira:<alias>` → `email`/`token`), with env override `FLOW_JIRA_API_TOKEN` / `FLOW_JIRA_API_TOKEN_<ALIAS>` / `FLOW_JIRA_EMAIL`. Global vs local: `flow sync` uses local workspace, `flow -g sync` uses global workspace — each has its own `flow.db` + `credentials`. Configure via `flow sync configure --service jira --alias j1` (interactive like `aws configure`: prompts for host, email, hidden token, projects; `--host`/`--email`/`--token`/`--project` for non-interactive) or legacy `flow configure --jira-host` (default alias).
 
 ---
 
@@ -201,7 +202,7 @@ All three share `internal/core`.
 
 * **CLI:** direct command execution.
 * **Service:** `flow service` spawns `--serve-internal` child, allocates per-workspace loopback port, opens browser. `flow service stop` shuts it down.
-* **Desktop:** `flow desktop` resolves local/global scope via `internal/workspace`, bootstraps the store (importing legacy Markdown once), builds `desktop.Backend` context. `runner_stub.go` returns a friendly error unless built with `wails`; `runner_wails.go` reuses `httpapi.NewMux` as the Wails `AssetServer.Handler` so the React app is unchanged.
+* **Desktop:** `flow desktop` resolves local/global scope via `internal/workspace`, bootstraps the store (importing legacy Markdown once), builds `desktop.Backend` context. `runner_stub.go` returns a friendly error unless built with `wails`; `runner_wails.go` reuses `httpapi.NewMux` as the Wails v3 `Assets.Handler` so the React app is unchanged. Bound Go methods reach the frontend through `frontend/src/lib/wailsBindings.ts`, which calls them by fully qualified name via `Call.ByName` on the runtime served at `/wails/runtime.js`.
 
 **Workspace switching:** opens the selected workspace's store and projects its derived index before returning workspace/graph data, so both service and desktop reflect the canonical DB immediately. A `Loading workspace...` indicator covers the switch.
 

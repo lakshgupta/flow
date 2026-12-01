@@ -204,7 +204,7 @@ func agentsGuideForMode(mode string) string {
 
 - Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for notes plus externally tracked work. Guidance lives in .agents/skills/flow/SKILL.md.
-- Nodes under external/ are read-only mirrors of tracker tickets; refresh them with flow sync jira, never by hand.
+- Nodes under external/ are read-only mirrors of tracker tickets; refresh them with flow sync --service jira, never by hand.
 - Link mirrored tickets into plans with context-rich edges instead of copying their content.`
 	default:
 		return ""

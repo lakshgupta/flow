@@ -239,30 +239,51 @@ func (s *Store) GetDocumentByPath(path string) (Document, error) {
 // transient SQLite lock contention, so an overlapping save waits instead of
 // failing with SQLITE_BUSY.
 func (s *Store) UpdateDocument(doc Document) (Document, error) {
+	updated, _, err := s.UpdateDocumentReportingChange(doc)
+	return updated, err
+}
+
+// UpdateDocumentReportingChange is UpdateDocument plus the one thing a caller
+// that maintains derived state cannot infer from the result: whether the write
+// actually changed the row. It reports false for the no-op case above — the row
+// was not rewritten, updated_at did not move, and no revision was appended — so
+// a caller refreshing a projection derived from the store can skip the work
+// instead of rebuilding a projection that cannot differ. A stale-base rejection
+// still fails, so the reporting caller sees the same conflict semantics.
+func (s *Store) UpdateDocumentReportingChange(doc Document) (Document, bool, error) {
 	lock := writeLockFor(s.path)
 	lock.Lock()
 	defer lock.Unlock()
 
-	return retryWrite(func() (Document, error) { return s.updateDocument(doc) })
+	// retryWrite carries one value, so the document and the flag travel together.
+	type writeResult struct {
+		document Document
+		changed  bool
+	}
+	result, err := retryWrite(func() (writeResult, error) {
+		document, changed, err := s.updateDocument(doc)
+		return writeResult{document: document, changed: changed}, err
+	})
+	return result.document, result.changed, err
 }
 
-func (s *Store) updateDocument(doc Document) (Document, error) {
+func (s *Store) updateDocument(doc Document) (Document, bool, error) {
 	transaction, err := s.db.Begin()
 	if err != nil {
-		return Document{}, fmt.Errorf("store: begin update: %w", err)
+		return Document{}, false, fmt.Errorf("store: begin update: %w", err)
 	}
 	defer func() { _ = transaction.Rollback() }()
 
-	updated, err := updateDocumentTx(transaction, doc)
+	updated, changed, err := updateDocumentTx(transaction, doc)
 	if err != nil {
-		return Document{}, err
+		return Document{}, false, err
 	}
 
 	if err := transaction.Commit(); err != nil {
-		return Document{}, fmt.Errorf("store: commit update: %w", err)
+		return Document{}, false, fmt.Errorf("store: commit update: %w", err)
 	}
 
-	return updated, nil
+	return updated, changed, nil
 }
 
 // updateDocumentTx replaces a document's fields inside an existing transaction,
@@ -278,9 +299,12 @@ func (s *Store) updateDocument(doc Document) (Document, error) {
 // update or addition — a redundant save must not look like a commit or
 // invalidate another writer's base snapshot. The comparison is exact string
 // equality over normalized values, so anything unequal still writes.
-func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
+//
+// The returned bool reports whether the row was written, so a caller that keeps
+// a projection derived from the store can skip refreshing it for a no-op.
+func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error) {
 	if strings.TrimSpace(doc.ID) == "" {
-		return Document{}, fmt.Errorf("store: document id must not be empty")
+		return Document{}, false, fmt.Errorf("store: document id must not be empty")
 	}
 
 	doc = normalizeDocument(doc)
@@ -300,19 +324,19 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 		&existingStatus, &existingCommandName, &existingCommandRun, &existingPath, &existingFrontmatter,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Document{}, ErrNotFound
+		return Document{}, false, ErrNotFound
 	}
 	if err != nil {
-		return Document{}, fmt.Errorf("store: read document %s: %w", doc.ID, err)
+		return Document{}, false, fmt.Errorf("store: read document %s: %w", doc.ID, err)
 	}
 
 	if err := checkBaseSnapshot(doc.ID, doc.BaseUpdatedAt, existingUpdated); err != nil {
-		return Document{}, err
+		return Document{}, false, err
 	}
 
 	tagsJSON, err := encodeTags(doc.Tags)
 	if err != nil {
-		return Document{}, err
+		return Document{}, false, err
 	}
 
 	doc.CreatedAt = parseTime(existingCreated)
@@ -334,7 +358,7 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 		// Nothing differs from the stored row: leave it untouched. The base
 		// snapshot check above already ran, so conflict semantics are unchanged.
 		doc.UpdatedAt = parseTime(existingUpdated)
-		return doc, nil
+		return doc, false, nil
 	}
 
 	doc.UpdatedAt = time.Now().UTC()
@@ -353,24 +377,24 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 		doc.FrontmatterJSON, doc.ID,
 	)
 	if err != nil {
-		return Document{}, fmt.Errorf("store: update document %s: %w", doc.ID, err)
+		return Document{}, false, fmt.Errorf("store: update document %s: %w", doc.ID, err)
 	}
 
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return Document{}, fmt.Errorf("store: update document %s: %w", doc.ID, err)
+		return Document{}, false, fmt.Errorf("store: update document %s: %w", doc.ID, err)
 	}
 	if affected == 0 {
-		return Document{}, ErrNotFound
+		return Document{}, false, ErrNotFound
 	}
 
 	if bodyChanged {
 		if err := insertRevision(transaction, doc); err != nil {
-			return Document{}, err
+			return Document{}, false, err
 		}
 	}
 
-	return doc, nil
+	return doc, true, nil
 }
 
 // RenameDocument changes a document's id in place within a single transaction,
@@ -397,7 +421,8 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 		return Document{}, fmt.Errorf("store: document id must not be empty")
 	}
 	if previousID == doc.ID {
-		return s.updateDocument(doc)
+		updated, _, err := s.updateDocument(doc)
+		return updated, err
 	}
 
 	doc = normalizeDocument(doc)
@@ -536,7 +561,7 @@ func (s *Store) applyUpdatesAndDelete(documentIDs []string, updates []Document) 
 	defer func() { _ = transaction.Rollback() }()
 
 	for _, update := range updates {
-		if _, err := updateDocumentTx(transaction, update); err != nil {
+		if _, _, err := updateDocumentTx(transaction, update); err != nil {
 			return fmt.Errorf("store: apply document update %s: %w", update.ID, err)
 		}
 	}
@@ -607,7 +632,7 @@ func (s *Store) importDocuments(documents []Document) (int, error) {
 		}
 
 		if exists {
-			if _, err := updateDocumentTx(transaction, doc); err != nil {
+			if _, _, err := updateDocumentTx(transaction, doc); err != nil {
 				return 0, fmt.Errorf("store: import %s: %w", doc.ID, err)
 			}
 		} else {

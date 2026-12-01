@@ -62,18 +62,24 @@ pushd "$ROOT_DIR" >/dev/null
 		BINARY_NAME="flow"
 	fi
 
-	# Desktop mode (Wails) requires CGO and platform-specific WebView libraries.
-	# - Linux: webkit2gtk-4.1 (install libwebkit2gtk-4.1-dev before building)
-	# - macOS: WebKit.framework is always available; no extra install needed
-	# - Windows: WebView2 + mingw required for Wails; CLI-only build ships without Wails on Windows to avoid CGO toolchain
-	# The webkit2_41 tag switches Wails from webkit2gtk-4.0 to webkit2gtk-4.1,
-	# required on Ubuntu 24.04+ and other modern distros.
+	# Desktop mode (Wails v3) is built for every target. The WebView stack differs:
+	# - Linux: cgo + webkit2gtk-4.1 (install libwebkit2gtk-4.1-dev before building)
+	# - macOS: cgo + system WebKit.framework; must be built on a macOS host
+	#   (cross-compiling to darwin needs the Apple SDK, so CI uses macos-latest)
+	# - Windows: pure Go (go-webview2 + the installed WebView2 runtime), so
+	#   CGO_ENABLED=0 cross-compiles from Linux/macOS without mingw or a C toolchain
+	# Wails v3 defaults to GTK4/WebKitGTK 6.0; the gtk3 tag keeps the
+	# GTK3 + webkit2gtk-4.1 stack required on Ubuntu 24.04+ and other modern
+	# distros (libwebkit2gtk-4.1-dev pulls in the GTK3 headers it needs).
 	if [[ "$TARGET_OS" == "linux" ]]; then
-		WAILS_TAGS="wails,production,webkit2_41"
+		WAILS_TAGS="wails,production,gtk3"
+		CGO_VALUE=1
 	elif [[ "$TARGET_OS" == "windows" ]]; then
-		WAILS_TAGS="production"
+		WAILS_TAGS="wails,production"
+		CGO_VALUE=0
 	else
 		WAILS_TAGS="wails,production"
+		CGO_VALUE=1
 	fi
 
 	# UniformTypeIdentifiers (UTType) requires macOS 11+.
@@ -90,22 +96,12 @@ pushd "$ROOT_DIR" >/dev/null
 		export CGO_LDFLAGS="-framework UniformTypeIdentifiers"
 	fi
 
-	if [[ "$TARGET_OS" == "windows" ]]; then
-		# Windows: CLI-only, no CGO/Wails to allow cross-compile from Linux without mingw.
-		CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build \
-			-tags="$WAILS_TAGS" \
-			-trimpath \
-			-ldflags "-s -w -X main.version=${VERSION}" \
-			-o "$STAGING_DIR/$BINARY_NAME" \
-			./cmd/flow
-	else
-		CGO_ENABLED=1 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build \
-			-tags="$WAILS_TAGS" \
-			-trimpath \
-			-ldflags "-s -w -X main.version=${VERSION}" \
-			-o "$STAGING_DIR/$BINARY_NAME" \
-			./cmd/flow
-	fi
+	CGO_ENABLED="$CGO_VALUE" GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build \
+		-tags="$WAILS_TAGS" \
+		-trimpath \
+		-ldflags "-s -w -X main.version=${VERSION}" \
+		-o "$STAGING_DIR/$BINARY_NAME" \
+		./cmd/flow
 popd >/dev/null
 
 cp "$ROOT_DIR/LICENSE" "$STAGING_DIR/LICENSE"

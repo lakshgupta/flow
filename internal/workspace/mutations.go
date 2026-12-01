@@ -230,7 +230,9 @@ func RenameGraph(root Root, currentName string, nextName string) error {
 	// a directory that already moved. Reachability of the content never depends on
 	// the on-disk layout.
 	for _, pathValue := range writeOrder {
-		if err := persistDocument(root.FlowPath, pathValue, "", writesByPath[pathValue], "", false); err != nil {
+		// A graph rename always writes rows (paths change), so the result is
+		// deliberately ignored rather than threaded into a skip.
+		if _, err := persistDocument(root.FlowPath, pathValue, "", writesByPath[pathValue], "", false); err != nil {
 			return err
 		}
 	}
@@ -428,6 +430,75 @@ func rebuildIndex(root Root) error {
 	return core.RebuildIndex(core.RebuildIndexRequest{IndexPath: root.IndexPath, FlowPath: root.FlowPath})
 }
 
+// rebuildIndexIfChanged refreshes the derived index only when the mutation
+// actually wrote to the store.
+//
+// The index is derived purely from store rows, so a mutation whose every store
+// write was a no-op cannot change any projection. Skipping the rebuild there is
+// not an approximation: it is the same index the rebuild would have produced,
+// minus a full decode of every document and a full rewrite of the index file —
+// which is what made an unchanged save (an autosave that had nothing to write, a
+// CLI update repeating the stored values, a retried request) as expensive as a
+// real one.
+//
+// A missing index is still rebuilt, so a save can never be the reason the
+// derived cache is absent; the skip only applies to an index that already
+// matches the unchanged store.
+func rebuildIndexIfChanged(root Root, changed bool) error {
+	if !changed {
+		if _, err := os.Stat(root.IndexPath); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("stat derived index: %w", err)
+		}
+	}
+
+	return rebuildIndex(root)
+}
+
+// refreshIndexAfterUpdate refreshes the derived index after an update that wrote
+// `written` to the store for the document selected by documentID, while
+// sideEffectWriteCount other documents were written by the same mutation.
+//
+//   - Nothing written: no projection can differ, so an existing index is left
+//     alone (a missing one is still built, so a save never leaves it absent).
+//   - Only this document written: the in-place refresh, which replaces that
+//     document's rows instead of re-decoding and rewriting the whole projection.
+//     It declines — and the full rebuild runs — when the change is outside its
+//     scope (a new, renamed, moved, retitled, or previously unparseable document)
+//     or when it fails, so the index is never less fresh than a rebuild leaves it.
+//   - Other documents written too (reference rewrites after a move or rename):
+//     the full rebuild, because more than one document's rows changed.
+func refreshIndexAfterUpdate(root Root, documentID string, sideEffectWriteCount int, written bool) error {
+	if !written {
+		return rebuildIndexIfChanged(root, false)
+	}
+	if sideEffectWriteCount > 0 {
+		return rebuildIndex(root)
+	}
+
+	handled, refreshErr := core.RefreshIndexDocument(core.RefreshIndexDocumentRequest{
+		IndexPath:  root.IndexPath,
+		FlowPath:   root.FlowPath,
+		DocumentID: documentID,
+	})
+	if handled && refreshErr == nil {
+		return nil
+	}
+
+	// The rebuild is authoritative and correct for both a decline and a failed
+	// refresh. A failed refresh is reported alongside a failed rebuild so it is
+	// never lost, but it never fails a save on its own: the index is an optional
+	// optimization here, not the thing being saved.
+	if err := rebuildIndex(root); err != nil {
+		if refreshErr != nil {
+			return fmt.Errorf("rebuild derived index after a failed in-place refresh (%v): %w", refreshErr, err)
+		}
+		return err
+	}
+	return nil
+}
+
 // stripDeletedReferences removes hard links and inline references to any of the
 // deleted ids from one surviving document, reporting whether it changed.
 func stripDeletedReferences(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, deletedIDs map[string]struct{}) (markdown.WorkspaceDocument, bool) {
@@ -468,7 +539,7 @@ func CreateDocument(root Root, input CreateDocumentInput) (markdown.WorkspaceDoc
 		return markdown.WorkspaceDocument{}, err
 	}
 
-	if err := persistDocument(root.FlowPath, relativePath, "", document, input.Blocks, true); err != nil {
+	if _, err := persistDocument(root.FlowPath, relativePath, "", document, input.Blocks, true); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
@@ -520,10 +591,11 @@ func SaveHomeDocument(root Root, input HomeUpdateInput) (markdown.WorkspaceDocum
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
-	if err := persistDocumentWithBase(root.FlowPath, relativePath, "home", home, input.Blocks, false, baseUpdatedAt); err != nil {
+	written, err := persistDocumentWithBase(root.FlowPath, relativePath, "home", home, input.Blocks, false, baseUpdatedAt)
+	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
-	if err := rebuildIndex(root); err != nil {
+	if err := rebuildIndexIfChanged(root, written); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
@@ -615,19 +687,22 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	}
 
 	failIfExists := targetRelativePath != relativePath
-	if err := persistDocumentWithBase(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists, baseUpdatedAt); err != nil {
+	written, err := persistDocumentWithBase(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists, baseUpdatedAt)
+	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 	if err := repathDocumentAttachments(root.FlowPath, assetMoves); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 	for _, pathValue := range sortedDocumentPaths(sideEffectWrites) {
-		if err := persistDocument(root.FlowPath, pathValue, "", sideEffectWrites[pathValue], "", false); err != nil {
+		sideEffectWritten, err := persistDocument(root.FlowPath, pathValue, "", sideEffectWrites[pathValue], "", false)
+		if err != nil {
 			return markdown.WorkspaceDocument{}, err
 		}
+		written = written || sideEffectWritten
 	}
 
-	if err := rebuildIndex(root); err != nil {
+	if err := refreshIndexAfterUpdate(root, updatedDocument.ID(), len(sideEffectWrites), written); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
@@ -636,12 +711,42 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 
 // UpdateDocumentByID updates an existing document selected by document ID.
 func UpdateDocumentByID(root Root, documentID string, patch DocumentPatch) (markdown.WorkspaceDocument, error) {
-	workspaceDocument, err := findDocumentByID(root.FlowPath, documentID)
+	relativePath, err := documentPathByID(root.FlowPath, documentID)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
 
-	return UpdateDocumentByPath(root, workspaceDocument.Path, patch)
+	return UpdateDocumentByPath(root, relativePath, patch)
+}
+
+// documentPathByID resolves a document id to its canonical `.flow`-relative
+// path from the store row itself.
+//
+// The id-to-path mapping lives in the `documents` table, so resolving it is an
+// indexed primary-key read. Decoding every document to find one of them was the
+// cost of the id-based update path that every editor save takes, and it bought
+// nothing: the path is a stored column, not a derived value.
+func documentPathByID(flowPath string, documentID string) (string, error) {
+	trimmedID := strings.TrimSpace(documentID)
+	if trimmedID == "" {
+		return "", InvalidMutationError{Err: errors.New("document id must not be empty")}
+	}
+
+	database, err := openFlowStore(flowPath)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = database.Close() }()
+
+	record, found, err := findStoreRecordByID(database, trimmedID)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", DocumentNotFoundError{Selector: trimmedID}
+	}
+
+	return workspacePathFromStorePath(record.Path), nil
 }
 
 // DeleteDocumentByPath deletes an existing document selected by canonical relative path.

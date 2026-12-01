@@ -363,7 +363,7 @@ func TestFlowSubcommandHelpOptions(t *testing.T) {
 		{name: "update", args: []string{"update", "--help"}, wantSnippet: "Usage: flow update --path <relative-path> [field options]"},
 		{name: "delete", args: []string{"delete", "--help"}, wantSnippet: "Usage: flow delete --path <relative-path>"},
 		{name: "skill", args: []string{"skill", "--help"}, wantSnippet: "Usage: flow skill <subcommand> [options]"},
-		{name: "skill-content", args: []string{"skill", "content", "--help"}, wantSnippet: "Usage: flow skill content [--graph <graph>]"},
+		{name: "skill-content", args: []string{"skill", "content", "--help"}, wantSnippet: "Usage: flow skill content [--skill <name>]"},
 		{name: "node", args: []string{"node", "--help"}, wantSnippet: "Usage: flow node <subcommand> [options]"},
 		{name: "node-read", args: []string{"node", "read", "--help"}, wantSnippet: "Usage: flow node read --id <node-id> [--graph <graph>] [--format <json|markdown>]"},
 		{name: "search", args: []string{"search", "--help"}, wantSnippet: "Usage: flow search [query] [--limit <n>]"},
@@ -957,17 +957,6 @@ func TestFlowSearchSupportsFiltersAndCompactOutput(t *testing.T) {
 
 func TestFlowSkillContentReturnsEmbeddedSkill(t *testing.T) {
 	stdout, stderr := runForTest(t, []string{"skill", "content"}, t.TempDir())
-	if stderr != "" {
-		t.Fatalf("stderr = %q, want empty", stderr)
-	}
-
-	if !strings.Contains(stdout, "# Skill: Flow — Complete Workspace Workflow") {
-		t.Fatalf("stdout missing embedded skill title, got %q", stdout)
-	}
-}
-
-func TestFlowSkillContentSupportsGraphOverride(t *testing.T) {
-	stdout, stderr := runForTest(t, []string{"skill", "content", "--graph", "delivery/parser"}, t.TempDir())
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}

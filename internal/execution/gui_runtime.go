@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/lex/flow/internal/workspace"
 )
@@ -100,7 +101,14 @@ func (runtime *GUIRuntime) Start(root workspace.Root, port int, handler http.Han
 		return GUIStartResult{}, fmt.Errorf("gui port %d is unavailable: %w", port, err)
 	}
 
-	server := &http.Server{Handler: handler}
+	// Bound connection setup and idle keep-alives: a leaked or stalled local
+	// client must not pin a connection (and its goroutine) forever. No
+	// WriteTimeout: the command-run SSE endpoint streams for the run's lifetime.
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
 	running := &runningGUIServer{
 		root:     root,
 		port:     port,

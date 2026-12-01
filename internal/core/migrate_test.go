@@ -779,3 +779,124 @@ func TestExportActivationFailureRestoresPreviousTree(t *testing.T) {
 		t.Fatalf("exported document does not hold the stored body: %s", string(exported))
 	}
 }
+
+// TestStoreDocumentEncodingRoundTripIsStable proves the property the store's
+// no-op detection depends on: reading a stored row back and re-encoding it
+// produces a row the store already holds, so saving it writes nothing. If any
+// persisted column is not idempotent under that round-trip, a save that changed
+// nothing still looks like a change — it rewrites the row, bumps updated_at,
+// invalidates other writers' declared base snapshots, and forces the derived
+// index to be rebuilt for nothing.
+//
+// Tags were the case that broke this: they are read back from the normalized
+// tags_json column (empty rather than null) but were re-encoded into the preserved
+// frontmatter as null, so every tagless document looked modified on its next save.
+//
+// The check runs through a real store rather than comparing two in-memory records,
+// because the asymmetry only appears once a row has been persisted and read back.
+func TestStoreDocumentEncodingRoundTripIsStable(t *testing.T) {
+	t.Parallel()
+
+	documents := []struct {
+		name         string
+		relativePath string
+		document     markdown.Document
+	}{
+		{
+			name:         "home without tags",
+			relativePath: "home.md",
+			document: markdown.HomeDocument{
+				Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType, Title: "Home"},
+				Body:     "# Home\n\nBody\n",
+			},
+		},
+		{
+			name:         "note without tags or links",
+			relativePath: "content/demo/notes/plain.md",
+			document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{CommonFields: markdown.CommonFields{ID: "note-plain", Type: markdown.NoteType, Title: "Plain"}},
+				Body:     "plain body\n",
+			},
+		},
+		{
+			name:         "note with tags and links",
+			relativePath: "content/demo/notes/linked.md",
+			document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "note-linked", Type: markdown.NoteType, Title: "Linked", Tags: []string{"implementation"}},
+					Links:        []markdown.NodeLink{{Node: "note-plain"}},
+				},
+				Body: "linked body\n",
+			},
+		},
+		{
+			name:         "task without tags",
+			relativePath: "content/demo/execution/task.md",
+			document: markdown.TaskDocument{
+				Metadata: markdown.TaskMetadata{CommonFields: markdown.CommonFields{ID: "task-1", Type: markdown.TaskType, Title: "Task"}, Status: "Ready"},
+				Body:     "task body\n",
+			},
+		},
+		{
+			name:         "command without tags or env",
+			relativePath: "content/demo/execution/command.md",
+			document: markdown.CommandDocument{
+				Metadata: markdown.CommandMetadata{CommonFields: markdown.CommonFields{ID: "command-1", Type: markdown.CommandType, Title: "Command"}, Name: "build", Run: "make"},
+				Body:     "command body\n",
+			},
+		},
+	}
+
+	for _, testCase := range documents {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			record, err := StoreDocumentFromMarkdown(testCase.relativePath, testCase.document)
+			if err != nil {
+				t.Fatalf("StoreDocumentFromMarkdown() error = %v", err)
+			}
+
+			database, err := store.Open(filepath.Join(t.TempDir(), "flow.db"))
+			if err != nil {
+				t.Fatalf("store.Open() error = %v", err)
+			}
+			defer func() { _ = database.Close() }()
+			if _, err := database.CreateDocument(record); err != nil {
+				t.Fatalf("CreateDocument() error = %v", err)
+			}
+
+			stored, err := database.GetDocument(record.ID)
+			if err != nil {
+				t.Fatalf("GetDocument() error = %v", err)
+			}
+			decoded, err := MarkdownDocumentFromStore(stored)
+			if err != nil {
+				t.Fatalf("MarkdownDocumentFromStore() error = %v", err)
+			}
+			reEncoded, err := StoreDocumentFromMarkdown(testCase.relativePath, decoded)
+			if err != nil {
+				t.Fatalf("StoreDocumentFromMarkdown(re-encoded) error = %v", err)
+			}
+
+			if stored.FrontmatterJSON != reEncoded.FrontmatterJSON {
+				t.Fatalf("frontmatter is not round-trip stable:\n stored = %s\n  saved = %s", stored.FrontmatterJSON, reEncoded.FrontmatterJSON)
+			}
+			if stored.BodyJSON != reEncoded.BodyJSON {
+				t.Fatalf("body is not round-trip stable:\n stored = %s\n  saved = %s", stored.BodyJSON, reEncoded.BodyJSON)
+			}
+			if !reflect.DeepEqual(stored.Tags, reEncoded.Tags) {
+				t.Fatalf("tags are not round-trip stable: %v -> %v", stored.Tags, reEncoded.Tags)
+			}
+
+			// The point of the round-trip: writing back what was read must be a
+			// no-op, so nothing derived from the row has to be refreshed.
+			reEncoded.BaseUpdatedAt = stored.UpdatedAt
+			if _, written, err := database.UpdateDocumentReportingChange(reEncoded); err != nil {
+				t.Fatalf("UpdateDocumentReportingChange(re-encoded) error = %v", err)
+			} else if written {
+				t.Fatalf("re-saving a %s rewrote the row: stored = %+v\n  saved = %+v", testCase.name, stored, reEncoded)
+			}
+		})
+	}
+}

@@ -72,11 +72,18 @@ Linux amd64:
 bash ./scripts/build-release.sh linux amd64
 ```
 
-macOS amd64 and arm64 (run on macOS):
+macOS amd64 and arm64 (run on macOS — the desktop build needs the Apple SDK):
 
 ```bash
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin amd64
 FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh darwin arm64
+```
+
+Windows amd64 and arm64 (desktop build; cross-compiles from Linux or macOS without `mingw`):
+
+```bash
+FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh windows amd64
+FLOW_SKIP_FRONTEND_BUILD=1 bash ./scripts/build-release.sh windows arm64
 ```
 
 Notes:

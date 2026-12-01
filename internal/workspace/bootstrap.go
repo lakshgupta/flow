@@ -295,5 +295,6 @@ func ensureHomeDocument(root Root) error {
 		Metadata: markdown.CommonFields{ID: "home", Type: markdown.HomeType},
 		Body:     "# Home\n",
 	}
-	return persistDocument(root.FlowPath, homePath, "", home, "", true)
+	_, err = persistDocument(root.FlowPath, homePath, "", home, "", true)
+	return err
 }

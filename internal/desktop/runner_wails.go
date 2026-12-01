@@ -3,14 +3,10 @@
 package desktop
 
 import (
-	"context"
 	"runtime"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/linux"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/lex/flow/internal/httpapi"
 	"github.com/lex/flow/internal/workspace"
@@ -27,6 +23,12 @@ const WailsRuntimeAvailable = true
 func runDesktopMode(runtimeContext RuntimeContext) error {
 	app := NewApp(runtimeContext.Backend)
 
+	// Wails v3 creates the application before windows and event loops, but the
+	// asset handler is supplied at creation time while several HTTP callbacks
+	// need to reach the running app. The variable is captured by those
+	// closures and is assigned before any request can arrive.
+	var wailsApp *application.App
+
 	// Build the HTTP handler that serves both the embedded frontend assets and
 	// the /api/* routes. This is identical to what the server mode uses, which
 	// means the React app runs without any code changes in the desktop window.
@@ -39,11 +41,12 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 		// launch-time root after a workspace switch.
 		OnRootChanged: func(root workspace.Root) {
 			app.backend.SetRoot(root)
-		}, // Stop quits the Wails window from within the HTTP API (e.g. when the
+		},
+		// Stop quits the Wails window from within the HTTP API (e.g. when the
 		// user selects a different workspace and the app needs to restart).
 		Stop: func() error {
-			if app.ctx != nil {
-				wailsruntime.Quit(app.ctx)
+			if wailsApp != nil {
+				wailsApp.Quit()
 			}
 			return nil
 		},
@@ -52,54 +55,62 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 		return err
 	}
 
-	// Expose the window quit to non-HTTP callers (the CLI child's signal
-	// handler) so SIGTERM triggers a graceful quit and deferred cleanup runs.
-	RegisterDesktopShutdown(func() {
-		if app.ctx != nil {
-			wailsruntime.Quit(app.ctx)
-		}
-	})
-
 	if runtime.GOOS == "linux" {
 		// GNOME/Wayland often resolves taskbar icons from .desktop metadata.
 		// Best-effort local desktop integration keeps command-line launches branded.
 		_ = ensureLinuxDesktopIntegration(linuxWindowIcon())
 	}
 
-	return wails.Run(&options.App{
+	wailsApp = application.New(application.Options{
+		Name:        "Flow",
+		Description: "Flow workspace tool",
+		// Linux window managers and taskbars read the branded icon from here.
+		// macOS and Windows keep using their bundle/manifest icons.
+		Icon: linuxWindowIcon(),
+		// Bind exposes App methods to the frontend via the Wails JS bridge.
+		// The React app uses HTTP calls for most reads, but file uploads and
+		// document/graph mutations go through these bindings.
+		Services: []application.Service{application.NewService(&app)},
+		Assets: application.AssetOptions{
+			// The httpapi handler serves both the SPA assets and /api/* routes,
+			// so Wails acts purely as the window host.
+			Handler: apiHandler,
+		},
+		Linux: application.LinuxOptions{
+			// ProgramName helps GNOME/KDE match window grouping and launcher icons.
+			ProgramName: "flow",
+		},
+		Mac: application.MacOptions{
+			// Closing the Flow window ends desktop mode instead of leaving a
+			// headless process running.
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+	})
+
+	// Set the macOS Dock / window-switcher icon from the embedded PNG once the
+	// application has started. This is required when the app runs as a raw
+	// binary (not a .app bundle), where macOS has no Info.plist / .icns to
+	// source the icon from. It is harmless when running inside a bundle — the
+	// bundle icon remains the canonical source and this just reinforces it.
+	wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		applyMacOSDockIcon()
+	})
+
+	// Expose the window quit to non-HTTP callers (the CLI child's signal
+	// handler) so SIGTERM triggers a graceful quit and deferred cleanup runs.
+	RegisterDesktopShutdown(func() {
+		wailsApp.Quit()
+	})
+
+	// The asset server serves the SPA at "/" and the /api/* routes, so the
+	// window needs no explicit URL.
+	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Flow",
 		Width:     1280,
 		Height:    800,
 		MinWidth:  800,
 		MinHeight: 600,
-		AssetServer: &assetserver.Options{
-			// The httpapi handler serves both the SPA assets and /api/* routes,
-			// so Wails acts purely as the window host.
-			Handler: apiHandler,
-		},
-		// OnStartup stores the Wails context so the App can emit events back to
-		// the frontend once the window is ready.
-		OnStartup: func(ctx context.Context) {
-			app.startup(ctx)
-			// Set the macOS Dock / window-switcher icon from the embedded PNG.
-			// This is required when the app runs as a raw binary (not a .app
-			// bundle), where macOS has no Info.plist / .icns to source the icon
-			// from. It is harmless when running inside a bundle — the bundle
-			// icon remains the canonical source and this call just reinforces it.
-			applyMacOSDockIcon()
-		},
-		// Bind exposes App methods to the frontend via the Wails JS bridge.
-		// The React app currently uses HTTP calls exclusively, but binding App
-		// here future-proofs for native Wails RPC if needed.
-		Bind: []interface{}{&app},
-		Linux: &linux.Options{
-			// Provide a branded app icon for Ubuntu/Linux window managers.
-			Icon: linuxWindowIcon(),
-			// ProgramName helps GNOME/KDE match window grouping and launcher icons.
-			ProgramName: "flow",
-			// OnDemand avoids GPU driver issues on headless CI while still
-			// using hardware acceleration on real desktops.
-			WebviewGpuPolicy: linux.WebviewGpuPolicyOnDemand,
-		},
 	})
+
+	return wailsApp.Run()
 }

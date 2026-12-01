@@ -2,6 +2,7 @@ import { ThemeProvider } from "./lib/theme";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetWailsBindings, stubWailsBindings } from "./test/wailsRuntime";
 import type { DocumentResponse } from "./types";
 
 // The real editor (Editor.js) needs layout/selection APIs jsdom lacks, so
@@ -274,6 +275,7 @@ describe("App graph canvas flows", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    resetWailsBindings();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -1968,7 +1970,7 @@ describe("App graph canvas flows", () => {
     };
 
     const wailsUpdate = vi.fn(async (_request: { documentID: string; patch: Record<string, unknown> }) => updatedDocumentResponse);
-    vi.stubGlobal("go", { desktop: { App: { UpdateDocument: wailsUpdate } } });
+    stubWailsBindings({ UpdateDocument: wailsUpdate });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2049,7 +2051,7 @@ describe("App graph canvas flows", () => {
     };
 
     const wailsUpdate = vi.fn(async (_request: { documentID: string; patch: Record<string, unknown> }) => updatedDocumentResponse);
-    vi.stubGlobal("go", { desktop: { App: { UpdateDocument: wailsUpdate } } });
+    stubWailsBindings({ UpdateDocument: wailsUpdate });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2120,7 +2122,7 @@ describe("App graph canvas flows", () => {
     };
 
     const wailsUpdate = vi.fn(async () => documentResponse);
-    vi.stubGlobal("go", { desktop: { App: { UpdateDocument: wailsUpdate } } });
+    stubWailsBindings({ UpdateDocument: wailsUpdate });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2407,7 +2409,7 @@ describe("App graph canvas flows", () => {
       body: "Updated Home body\n",
     };
     const wailsUpdateHome = vi.fn(async (_request: { title: string; description: string; body: string }) => updatedHomeResponse);
-    vi.stubGlobal("go", { desktop: { App: { UpdateHome: wailsUpdateHome } } });
+    stubWailsBindings({ UpdateHome: wailsUpdateHome });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2451,7 +2453,7 @@ describe("App graph canvas flows", () => {
       body: "# Local workspace home\n\nHello from home",
     };
     const wailsUpdateHome = vi.fn(async (_request: { title: string; description: string; body: string }) => updatedHomeResponse);
-    vi.stubGlobal("go", { desktop: { App: { UpdateHome: wailsUpdateHome } } });
+    stubWailsBindings({ UpdateHome: wailsUpdateHome });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2489,7 +2491,7 @@ describe("App graph canvas flows", () => {
 
   it("creates a graph through the Wails CreateGraph binding when running inside the desktop app", async () => {
     const wailsCreateGraph = vi.fn(async () => ({ name: "execution/archived" }));
-    vi.stubGlobal("go", { desktop: { App: { CreateGraph: wailsCreateGraph } } });
+    stubWailsBindings({ CreateGraph: wailsCreateGraph });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2528,7 +2530,7 @@ describe("App graph canvas flows", () => {
 
   it("deletes a graph through the Wails DeleteGraph binding when running inside the desktop app", async () => {
     const wailsDeleteGraph = vi.fn(async () => ({ deleted: true, name: "execution" }));
-    vi.stubGlobal("go", { desktop: { App: { DeleteGraph: wailsDeleteGraph } } });
+    stubWailsBindings({ DeleteGraph: wailsDeleteGraph });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2564,7 +2566,7 @@ describe("App graph canvas flows", () => {
 
   it("toggles the canvas view through the Wails binding when running inside the desktop app", async () => {
     const wailsToggleCanvas = vi.fn(async () => ({ name: "execution", canvasDisabled: true }));
-    vi.stubGlobal("go", { desktop: { App: { UpdateGraphCanvasDisabled: wailsToggleCanvas } } });
+    stubWailsBindings({ UpdateGraphCanvasDisabled: wailsToggleCanvas });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -2599,7 +2601,7 @@ describe("App graph canvas flows", () => {
 
   it("sets a graph color through the Wails binding when running inside the desktop app", async () => {
     const wailsSetGraphColor = vi.fn(async () => ({ name: "execution", color: "rose" }));
-    vi.stubGlobal("go", { desktop: { App: { UpdateGraphColor: wailsSetGraphColor } } });
+    stubWailsBindings({ UpdateGraphColor: wailsSetGraphColor });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -3515,10 +3517,18 @@ describe("App graph canvas flows", () => {
                 ...graphTreeResponse.graphs[0],
                 graphPath: "operations",
                 displayName: "Operations",
-                files: [],
-                directCount: 0,
-                totalCount: 0,
-                countLabel: "0 direct / 0 total",
+                files: [
+                  {
+                    id: "note-local-1",
+                    type: "note",
+                    title: "Local note",
+                    path: "data/graphs/operations/local-note.md",
+                    fileName: "local-note.md",
+                  },
+                ],
+                directCount: 1,
+                totalCount: 1,
+                countLabel: "1 direct / 1 total",
               },
             ],
           };
@@ -3570,6 +3580,14 @@ describe("App graph canvas flows", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Home body editor").textContent ?? "").toContain("Local workspace home");
     });
+
+    // The new workspace's tree starts collapsed instead of inheriting the
+    // previous workspace's expansion state.
+    const operationsRow = screen.getByText("Operations").closest("li");
+    if (operationsRow === null) {
+      throw new Error("missing operations graph row");
+    }
+    expect(within(operationsRow).getByRole("button", { name: "Expand" })).toBeInTheDocument();
 
     const operationsButton = screen.getByText("Operations").closest('[data-sidebar="menu-sub-button"]');
     if (operationsButton === null) {
@@ -4023,7 +4041,7 @@ describe("App graph canvas flows", () => {
       };
       return { path: "data/content/execution/overview.md", strippedReferences: ["data/content/notes/reference.md"] };
     });
-    vi.stubGlobal("go", { desktop: { App: { DeleteDocument: wailsDelete } } });
+    stubWailsBindings({ DeleteDocument: wailsDelete });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -4085,7 +4103,7 @@ describe("App graph canvas flows", () => {
       links: [],
       relatedNoteIds: [],
     }));
-    vi.stubGlobal("go", { desktop: { App: { CreateDocument: wailsCreate } } });
+    stubWailsBindings({ CreateDocument: wailsCreate });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -4185,7 +4203,7 @@ describe("App graph canvas flows", () => {
       relatedNoteIds: [],
     };
     const wailsMerge = vi.fn(async () => mergedDocumentResponse);
-    vi.stubGlobal("go", { desktop: { App: { MergeDocuments: wailsMerge } } });
+    stubWailsBindings({ MergeDocuments: wailsMerge });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -4258,7 +4276,7 @@ describe("App graph canvas flows", () => {
 
   it("renames a graph through the Wails binding when running inside the desktop app", async () => {
     const wailsRenameGraph = vi.fn(async () => ({ name: "Shipping" }));
-    vi.stubGlobal("go", { desktop: { App: { RenameGraph: wailsRenameGraph } } });
+    stubWailsBindings({ RenameGraph: wailsRenameGraph });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -4302,7 +4320,7 @@ describe("App graph canvas flows", () => {
     const wailsRenameGraph = vi.fn(async () => {
       throw new Error("graph directory rename failed");
     });
-    vi.stubGlobal("go", { desktop: { App: { RenameGraph: wailsRenameGraph } } });
+    stubWailsBindings({ RenameGraph: wailsRenameGraph });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -4354,7 +4372,7 @@ describe("App graph canvas flows", () => {
       links: [],
       relatedNoteIds: [],
     }));
-    vi.stubGlobal("go", { desktop: { App: { UpdateDocument: wailsUpdate } } });
+    stubWailsBindings({ UpdateDocument: wailsUpdate });
 
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -5683,6 +5701,65 @@ describe("App graph canvas flows", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("react-flow-mock")).not.toBeInTheDocument();
     });
+  });
+
+  it("leaves Home in a single editor when the center surface takes it over", async () => {
+    installFetchMock((url) => {
+      if (url === "/api/workspace") return workspaceResponse;
+      if (url === "/api/graphs") return graphTreeResponse;
+      if (url === "/api/graphs/note") return noteGraphs("execution");
+      if (url === "/api/graphs/task") return emptyGraphLists.tasks;
+      if (url === "/api/graphs/command") return emptyGraphLists.commands;
+      if (url === "/api/graph-canvas?graph=execution") {
+        return {
+          selectedGraph: "execution",
+          availableGraphs: ["execution"],
+          layerGuidance: { magneticThresholdPx: 18, guides: [] },
+          nodes: [
+            {
+              id: "note-1",
+              type: "note",
+              graph: "execution",
+              title: "Overview",
+              description: "",
+              path: "data/graphs/execution/overview.md",
+              featureSlug: "execution",
+              position: { x: 140, y: 120 },
+              positionPersisted: false,
+            },
+          ],
+          edges: [],
+        };
+      }
+      throw new Error(`Unhandled request: GET ${url}`);
+    });
+
+    const user = userEvent.setup();
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Content");
+
+    const executionButton = (await screen.findByText("Execution")).closest('[data-sidebar="menu-sub-button"]');
+    if (executionButton === null) {
+      throw new Error("missing execution graph button");
+    }
+    await user.click(executionButton);
+    await screen.findByTestId("flow-node-note-1");
+
+    // Open the Home tab in the right rail while a graph fills the center.
+    await user.click(screen.getByRole("button", { name: "Navigate to Home" }));
+    await waitFor(() => {
+      expect(screen.getAllByLabelText("Home body editor")).toHaveLength(2);
+    });
+
+    // Navigating the center to Home closes the rail tab: two live editors for
+    // the same document would both own the Home handle and autosave it.
+    await user.click(screen.getByRole("button", { name: /^Home$/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText("Home body editor")).toHaveLength(1);
+    });
+    expect(document.querySelector(".app-right-sidebar")?.getAttribute("data-open")).toBe("false");
   });
 
   it("shows a fresh-workspace guide instead of looking empty on first load", async () => {

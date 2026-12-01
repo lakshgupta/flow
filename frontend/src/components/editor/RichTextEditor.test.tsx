@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { resetWailsBindings, stubWailsBindings } from '@/test/wailsRuntime'
 import { DOC_CHANGE_EMIT_DELAY_MS, RichTextEditor, type RichTextEditorHandle } from './RichTextEditor'
 
 vi.mock('@/components/ui/calendar', () => ({ Calendar: () => null }))
@@ -42,8 +43,20 @@ const { FakeEditorJS, fakeEditorInstances, fakeEditorBehavior } = vi.hoisted(() 
     // editorjs-undo reads editor.configuration.holder (real EditorJS API shape).
     configuration: { holder: unknown }
     private exposeBlocks: (() => void) | null = null
+    /** Caret API calls: the shell places the caret when a document opens. */
+    caretCalls: Array<{ blockIndex: number; position: string; offset: number }> = []
+    caret = {
+      setToBlock: (blockIndex: number, position: string, offset: number): boolean => {
+        this.caretCalls.push({ blockIndex, position, offset })
+        return true
+      },
+      setToFirstBlock: (position: string): boolean => {
+        this.caretCalls.push({ blockIndex: 0, position, offset: 0 })
+        return true
+      },
+    }
 
-    constructor(config: { onChange?: () => void; placeholder?: string; holder?: unknown }) {
+    constructor(config: { onChange?: () => void; holder?: unknown }) {
       this.onChange = config.onChange ?? null
       this.configuration = { holder: config.holder ?? {} }
       fakeEditorInstances.push(this as unknown as InstanceType<typeof FakeEditorJSImpl>)
@@ -80,7 +93,22 @@ const { FakeEditorJS, fakeEditorInstances, fakeEditorBehavior } = vi.hoisted(() 
     async render(output: { blocks: FakeSavedBlock[] }): Promise<void> {
       this.savedBlocks = output.blocks
       // Editor.js render() does not invoke onChange; matches real behavior so
-      // pushes don't self-trigger emits.
+      // pushes don't self-trigger emits. A minimal DOM is rendered so DOM
+      // passes (TOC navigation, highlighting) have real heading elements.
+      const holder = this.configuration.holder as HTMLElement | undefined
+      if (holder !== undefined) {
+        holder.innerHTML = output.blocks
+          .map((block) => {
+            const data = block.data as { text?: unknown; level?: unknown }
+            const text = typeof data.text === 'string' ? data.text.replace(/<[^>]*>/g, '') : ''
+            if (block.type === 'header') {
+              const level = typeof data.level === 'number' ? data.level : 2
+              return `<div class="ce-block"><h${level}>${text}</h${level}></div>`
+            }
+            return `<div class="ce-block"><div>${text}</div></div>`
+          })
+          .join('')
+      }
     }
 
     async save(): Promise<{ blocks: FakeSavedBlock[] }> {
@@ -152,7 +180,7 @@ function dropFileURI(container: HTMLElement, uriList: string): void {
 
 /** Install the Wails binding the URI-drop path uploads through. */
 function stubWailsURIUpload(upload: (uri: string, documentPath: string) => Promise<string>): void {
-  ;(window as unknown as { go: unknown }).go = { desktop: { App: { UploadFileFromLocalPath: upload } } }
+  stubWailsBindings({ UploadFileFromLocalPath: upload })
 }
 
 function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {}) {
@@ -163,7 +191,6 @@ function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {})
       ref={ref}
       value={props.value ?? ''}
       onChange={props.onChange ?? onChange}
-      placeholder={props.placeholder}
       ariaLabel={props.ariaLabel}
       documentPath={props.documentPath}
       searchQuery={props.searchQuery}
@@ -173,6 +200,54 @@ function renderEditor(props: Partial<Parameters<typeof RichTextEditor>[0]> = {})
   return { onChange: props.onChange ?? onChange, ref, view }
 }
 
+describe('caret on open', () => {
+  it('scrolls to the heading a table-of-contents item names', async () => {
+    const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => undefined)
+    const onScrollCompleted = vi.fn()
+    try {
+      const { rerender } = render(
+        <RichTextEditor value={'# Getting Started\n\n## Next Steps'} onChange={vi.fn()} onScrollCompleted={onScrollCompleted} />,
+      )
+      await makeReady()
+
+      rerender(
+        <RichTextEditor
+          value={'# Getting Started\n\n## Next Steps'}
+          onChange={vi.fn()}
+          onScrollCompleted={onScrollCompleted}
+          scrollToHeadingSlug="getting-started"
+        />,
+      )
+
+      // The TOC id is a lowercase slug; the heading is `Getting Started`.
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      const scrolled = scrollSpy.mock.instances[0] as unknown as HTMLElement
+      expect(scrolled.tagName).toBe('H1')
+      expect(scrolled.textContent).toBe('Getting Started')
+      expect(onScrollCompleted).toHaveBeenCalledTimes(1)
+    } finally {
+      scrollSpy.mockRestore()
+    }
+  })
+
+  it('opens an empty page at the start of its first block instead of a hint', async () => {
+    // jsdom has no layout, and the shell only takes focus on a visible surface.
+    const rects = vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue({ length: 1 } as unknown as DOMRectList)
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    try {
+      const { view } = renderEditor({ value: '' })
+      await makeReady()
+
+      // The old empty-document hint is gone; the blinking caret is the cue.
+      expect(view.queryByText('Start writing…')).toBeNull()
+      const caretCalls = fakeEditorInstances[0]?.caretCalls ?? []
+      expect(caretCalls[caretCalls.length - 1]).toEqual({ blockIndex: 0, position: 'default', offset: 0 })
+    } finally {
+      rects.mockRestore()
+    }
+  })
+})
+
 beforeEach(() => {
   fakeEditorInstances.length = 0
   fakeEditorBehavior.deferStart = false
@@ -180,7 +255,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  delete (window as unknown as { go?: unknown }).go
+  resetWailsBindings()
   vi.runOnlyPendingTimers()
   vi.useRealTimers()
 })
@@ -360,19 +435,6 @@ describe('RichTextEditor (Editor.js shell)', () => {
     expect(instance.savedBlocks).toEqual([{ type: 'paragraph', data: { text: 'second doc' } }])
     // No self-emit: an external push does not trigger onChange.
     expect(onChange).not.toHaveBeenCalled()
-  })
-
-  it('shows the placeholder only while the document is empty', async () => {
-    const { view } = renderEditor({ value: '', placeholder: 'Type here…' })
-    await makeReady()
-    expect(view.container.querySelector('.flow-editor-placeholder')?.textContent).toBe('Type here…')
-
-    const instance = fakeEditorInstances[0]
-    instance.simulateUserEdit([{ type: 'paragraph', data: { text: 'now populated' } }])
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(DOC_CHANGE_EMIT_DELAY_MS + 10)
-    })
-    expect(view.container.querySelector('.flow-editor-placeholder')).toBeNull()
   })
 
   it('inserts a Wails URI drop as an image block and emits it', async () => {

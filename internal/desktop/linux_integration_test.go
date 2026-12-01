@@ -60,7 +60,7 @@ func TestWriteLinuxDesktopIntegrationWritesDesktopEntryAndIcon(t *testing.T) {
 		t.Fatalf("read desktop entry: %v", err)
 	}
 
-	if !strings.Contains(string(desktopData), "Exec=/tmp/flow-desktop --mode desktop") {
+	if !strings.Contains(string(desktopData), "Exec=/tmp/flow-desktop desktop") {
 		t.Fatalf("desktop entry missing executable command: %q", string(desktopData))
 	}
 	if !strings.Contains(string(desktopData), "StartupWMClass=flow") {
@@ -130,7 +130,7 @@ func TestWriteLinuxDesktopIntegrationEscapesSpacesInExecPath(t *testing.T) {
 		t.Fatalf("read desktop entry: %v", err)
 	}
 
-	if !strings.Contains(string(desktopData), `Exec=/tmp/Flow\ Desktop/flow --mode desktop`) {
+	if !strings.Contains(string(desktopData), `Exec=/tmp/Flow\ Desktop/flow desktop`) {
 		t.Fatalf("desktop entry did not escape executable path spaces: %q", string(desktopData))
 	}
 }

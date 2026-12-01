@@ -14,6 +14,13 @@ import (
 	"github.com/lex/flow/internal/markdown"
 )
 
+// maxInlineReferenceWorkers bounds the goroutines that resolve inline
+// references during a rebuild. Resolution is CPU-bound and each worker builds
+// its own resolved-reference slice, so oversubscribing cores (the previous
+// NumCPU*2) only added scheduler churn and peak memory without shortening the
+// rebuild.
+const maxInlineReferenceWorkers = 4
+
 const schemaSQL = `
 CREATE TABLE documents (
 	id TEXT PRIMARY KEY,
@@ -315,7 +322,10 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 				jobs <- item
 			}
 			close(jobs)
-			workerCount := runtime.NumCPU() * 2
+			workerCount := runtime.NumCPU()
+			if workerCount > maxInlineReferenceWorkers {
+				workerCount = maxInlineReferenceWorkers
+			}
 			if workerCount > len(workspaceDocuments) {
 				workerCount = len(workspaceDocuments)
 			}
@@ -403,6 +413,11 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 		return fmt.Errorf("replace index file: %w", err)
 	}
 	swapped = true
+
+	// Readers that already had the index open are now holding the replaced
+	// (unlinked) file, so drop the pooled handle and let the next read open the
+	// new projection.
+	invalidateIndexDB(indexPath)
 
 	return nil
 }
@@ -757,11 +772,11 @@ func buildGraphProjection(documents []indexedDocument, parseFailures []indexedPa
 
 // ReadGraphNodes returns the graph projection derived in the SQLite index.
 func ReadGraphNodes(indexPath string) ([]GraphNode, error) {
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	rows, err := database.Query(`SELECT graph_path, display_name, direct_count, total_count, has_children FROM graph_nodes ORDER BY graph_path`)
 	if err != nil {

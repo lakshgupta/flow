@@ -490,4 +490,62 @@ test.describe('Graph editor navigation with real backend', () => {
       await rm(workspacePath, { recursive: true, force: true })
     }
   })
+
+  test('scrolls the editor to the section a sidebar table-of-contents item names', async ({ page }) => {
+    test.setTimeout(180_000)
+
+    const binaryPath = await ensureFlowBinary()
+    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'flow-toc-nav-'))
+    const port = await getFreePort()
+    const url = `http://127.0.0.1:${port}`
+
+    let server: StartedProcess | null = null
+
+    try {
+      await runFlow(binaryPath, workspacePath, ['init'])
+      await runFlow(binaryPath, workspacePath, ['configure', '--gui-port', String(port)])
+
+      const filler = Array.from(
+        { length: 40 },
+        (_, index) => `Paragraph ${index + 1} with enough text to fill a line and push the next heading far below the fold.`,
+      ).join('\n\n')
+      await createNote(binaryPath, workspacePath, {
+        file: 'toc-navigation',
+        graph: 'graph1',
+        title: 'TOC Navigation',
+        description: 'Table-of-contents navigation probe',
+        body: `# Getting Started\n\n${filler}\n\n## Deep Section\n\nFinal paragraph.\n`,
+      })
+
+      server = startProcess(binaryPath, workspacePath)
+      await waitForServer(url, server)
+
+      await page.setViewportSize({ width: 1400, height: 800 })
+      await page.goto(url)
+      await openDocumentFromTree(page, 'graph1', 'toc-navigation')
+
+      // Opening a document swaps the left sidebar to its table of contents.
+      const toc = page.getByTestId('sidebar-toc-view')
+      await expect(toc).toBeVisible({ timeout: 20_000 })
+
+      const wrapper = page.locator('.codex-editor-wrapper').first()
+      const deepHeading = page.locator('.codex-editor-wrapper h2', { hasText: 'Deep Section' }).first()
+      await expect(deepHeading).toBeAttached({ timeout: 20_000 })
+      // The heading starts below the fold. TOC ids are lowercase slugs
+      // (`deep-section`), so a click must resolve them against the rendered
+      // heading's case-preserving text and scroll that heading into view.
+      await expect(deepHeading).not.toBeInViewport()
+
+      await toc.getByRole('button', { name: 'Deep Section', exact: true }).click()
+
+      await expect(deepHeading).toBeInViewport({ ratio: 0.9, timeout: 10_000 })
+      await expect.poll(() => wrapper.evaluate((element) => element.scrollTop), { timeout: 10_000 }).toBeGreaterThan(0)
+    } finally {
+      if (server !== null) {
+        await server.stop()
+      }
+
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
 })

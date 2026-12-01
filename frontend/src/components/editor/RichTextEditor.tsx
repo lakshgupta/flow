@@ -16,6 +16,7 @@ import { embedBlockForFile, imageBlockData } from './blocktools/embedBlock'
 import { DropDiagBanner } from './ui/drop-diag-banner'
 import type { DropDiagEntry } from './ui/drop-diag-banner'
 import { markdownToBlocks, blocksToMarkdown, type FlowBlock } from '../../blockEditor/markdownCodec'
+import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
@@ -124,7 +125,6 @@ export interface RichTextEditorProps {
   /** Receives the derived markdown and the canonical block JSON for every
    *  edit, so callers can persist block JSON without a markdown round-trip. */
   onChange: (markdown: string, blocks: FlowBlock[]) => void
-  placeholder?: string
   ariaLabel?: string
   className?: string
   inlineReferences?: InlineReference[]
@@ -178,21 +178,96 @@ function createInlineReferenceRenderKey(inlineReferences?: InlineReference[]): s
     .join('\u0002')
 }
 
-/** True when a block list represents an empty document (no visible content). */
-function isDocumentEmpty(blocks: FlowBlock[]): boolean {
-  if (blocks.length === 0) return true
-  if (blocks.length === 1) {
-    const data = blocks[0].data
-    const text = typeof data.text === 'string' ? data.text : undefined
-    if (text !== undefined) return text.replace(/<[^>]*>/g, '').trim() === ''
-    const source = typeof data.source === 'string' ? data.source : undefined
-    if (source !== undefined) return source.trim() === ''
+/**
+ * Caret stashes for "where the writer left": the caret position last seen in
+ * each document, remembered for this app session only (Home has no path, so it
+ * gets a stable key shared by its center, rail and thread editors).
+ */
+const HOME_CARET_KEY = '__flow-home__'
+const lastCaretByDocument = new Map<string, { blockIndex: number; offset: number }>()
+// Bound the session cache: a large workspace can produce one entry per document
+// opened, and only recently visited documents are worth restoring. Oldest
+// entries fall out once the cap is reached.
+const MAX_REMEMBERED_CARETS = 256
+
+function rememberCaretPosition(key: string, caret: { blockIndex: number; offset: number }): void {
+  lastCaretByDocument.delete(key)
+  lastCaretByDocument.set(key, caret)
+  if (lastCaretByDocument.size <= MAX_REMEMBERED_CARETS) return
+  const oldest = lastCaretByDocument.keys().next().value
+  if (oldest !== undefined) lastCaretByDocument.delete(oldest)
+}
+
+function caretKeyForDocument(documentPath: string | undefined): string {
+  return documentPath ?? HOME_CARET_KEY
+}
+
+/**
+ * The caret the selection is sitting on, in editor coordinates: which block
+ * (index among `.ce-block`s) and how many characters into its text. Null when
+ * the selection is collapsed outside the editor or is not a plain caret (a
+ * highlight keeps the stashed position untouched).
+ */
+function readCaretPosition(holder: HTMLElement): { blockIndex: number; offset: number } | null {
+  const selection = window.getSelection()
+  if (selection === null || selection.rangeCount === 0 || !selection.isCollapsed) return null
+  const range = selection.getRangeAt(0)
+  const node = range.startContainer
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
+  const block = element?.closest?.('.ce-block')
+  if (!(block instanceof HTMLElement) || !holder.contains(block)) return null
+  const blocks = Array.from(holder.querySelectorAll<HTMLElement>('.ce-block'))
+  const blockIndex = blocks.indexOf(block)
+  if (blockIndex < 0) return null
+  const before = document.createRange()
+  before.selectNodeContents(block)
+  before.setEnd(range.startContainer, range.startOffset)
+  return { blockIndex, offset: before.toString().length }
+}
+
+/**
+ * Whether this editor can take focus without interrupting another writer.
+ * Panes mount in batches (a restoring thread stack, the hidden center Home
+ * while a graph is on screen), and none of them may pull the caret out of the
+ * field the user is already in.
+ */
+function canTakeEditorFocus(holder: HTMLElement): boolean {
+  if (holder.getClientRects().length === 0) return false
+  const active = document.activeElement
+  if (active === null || active === document.body) return true
+  if (holder.contains(active)) return true
+  if (active instanceof HTMLElement) {
+    if (active.isContentEditable) return false
+    const tag = active.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false
+    if (active.closest('[role="dialog"]') !== null) return false
   }
-  return false
+  return true
+}
+
+/**
+ * Put DOM focus on the input that now holds the caret, so the native caret is
+ * actually drawn (Editor.js's caret API selects a range but leaves focus where
+ * it was). Scrolling stays with the surrounding pane: the caret was already
+ * scrolled into view by Editor.js, and `preventScroll` keeps the browser from
+ * jumping the whole document instead.
+ */
+function focusCaretEditable(): void {
+  const selection = window.getSelection()
+  const node = selection?.anchorNode ?? null
+  const element = node === null
+    ? null
+    : node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement
+  const editable = element?.closest<HTMLElement>('[contenteditable="true"], textarea, input') ?? null
+  if (editable === null) return
+  if (document.activeElement !== editable) editable.focus({ preventScroll: true })
+  if (typeof editable.scrollIntoView === 'function') editable.scrollIntoView({ block: 'nearest' })
 }
 
 export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
-  { value, blocks, onChange, placeholder, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
+  { value, blocks, onChange, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
   ref,
 ) {
   const [datePickerOpen, setDatePickerOpen] = useState(false)
@@ -204,7 +279,11 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const [selectedAssetForToolbar, setSelectedAssetForToolbar] = useState<{ href: string; name: string; left: number; top: number } | null>(null)
   const [editorReady, setEditorReady] = useState(false)
   const initialBlocksRef = useRef<FlowBlock[]>(blocks ?? markdownToBlocks(value))
-  const [isEmpty, setIsEmpty] = useState(() => isDocumentEmpty(initialBlocksRef.current))
+  // The document whose caret this instance has already placed, and the count of
+  // content renders in flight (a placement must never target the blocks of the
+  // document that is being replaced).
+  const caretPlacedKeyRef = useRef<string | null>(null)
+  const contentRenderingRef = useRef(0)
 
   // Stable refs for the latest props so the one-time editor creation and the
   // emit path never read stale values.
@@ -288,6 +367,109 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     }
   }, [])
 
+  /**
+   * Serialize every content render through one chain.
+   *
+   * Editor.js's `Blocks.render()` is asynchronous and destructive: it disables
+   * change observation, awaits `BlockManager.clear()`, then inserts the new
+   * blocks. Two `render()` calls that overlap therefore interleave their
+   * clear/insert phases and every block is inserted twice — which is exactly
+   * what happened on load, where the external-push effect (blocks arrived) and
+   * the inline-reference effect (references resolved) both rendered the same
+   * content in the same commit. The chain makes each render wait for the
+   * previous one, and an identical queued render is dropped (the same content
+   * and reference set would render the same DOM).
+   */
+  const renderChainRef = useRef<Promise<void>>(Promise.resolve())
+  const lastRenderKeyRef = useRef<string | null>(null)
+  const lastRenderInstanceRef = useRef<EditorJS | null>(null)
+
+  /**
+   * Put the caret where the writer left this document, or at the start of the
+   * page when they have not written in it yet.
+   *
+   * Runs at most once per document per editor instance (a later autosave echo
+   * must not yank the caret back), only after that document's blocks have
+   * rendered, and only when the editor can take focus without interrupting
+   * another writer. `force` re-places the caret after a render that replaced
+   * the blocks under a focused writer (Home loads empty, then its stored blocks
+   * arrive): the caret must not vanish with the DOM.
+   *
+   * This is what replaces the old empty-document hint: an empty page shows a
+   * blinking caret at the first block instead of gray text.
+   */
+  const placeCaretForCurrentDocument = useCallback((editorInstance: EditorJS | null, force = false) => {
+    if (editorInstance === null) return
+    const holder = editorHolderRef.current
+    if (holder === null || contentRenderingRef.current > 0) return
+    const key = caretKeyForDocument(documentPathRef.current)
+    if (!force && caretPlacedKeyRef.current === key) return
+    // Navigation owns the viewport: a TOC jump or an active search highlights
+    // and scrolls the document itself, so placing the caret would fight it.
+    if (searchStateRef.current.searchQuery.trim() !== '') return
+    if (scrollToStateRef.current.scrollToHeadingSlug) return
+    if (!canTakeEditorFocus(holder)) return
+
+    caretPlacedKeyRef.current = key
+    const target = lastCaretByDocument.get(key) ?? { blockIndex: 0, offset: 0 }
+    // Focus the target block's input first: Editor.js's caret API selects a
+    // range but leaves focus where it was, and a range inside an unfocused
+    // contenteditable draws no caret.
+    const block = holder.querySelectorAll<HTMLElement>('.ce-block')[target.blockIndex]
+    const input = block?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input') ?? null
+    if (input !== null && document.activeElement !== input) input.focus({ preventScroll: true })
+    try {
+      // `default` carries the offset; `start` would reset it to the block start.
+      const placed = editorInstance.caret.setToBlock(target.blockIndex, 'default', target.offset)
+      if (!placed) editorInstance.caret.setToFirstBlock('start')
+    } catch {
+      try {
+        editorInstance.caret.setToFirstBlock('start')
+      } catch {
+        // A block without an editable root (an image-only page) has no caret.
+      }
+    }
+    focusCaretEditable()
+  }, [])
+
+  const renderIntoEditor = useCallback((editorInstance: EditorJS, nextBlocks: FlowBlock[]): Promise<void> => {
+    const run = async (): Promise<void> => {
+      // A queued render outlives its editor when the host remounts or tears
+      // down; rendering into a destroyed instance throws (`Can't find a Block
+      // to remove`). Only the live instance may render.
+      if (editorRef.current !== editorInstance) return
+      // Reference changes are part of the rendered result, so they belong in
+      // the identity: same blocks plus the same resolved references is a no-op.
+      const key = `${serializeBlocks(nextBlocks)}::${inlineReferenceRenderKeyRef.current}`
+      // A remount (StrictMode runs effects twice; a pane can remount too) makes
+      // a brand-new Editor.js instance whose holder is empty — the previous
+      // instance's key must never suppress its first render.
+      if (editorInstance === lastRenderInstanceRef.current && key === lastRenderKeyRef.current) return
+      lastRenderInstanceRef.current = editorInstance
+      lastRenderKeyRef.current = key
+      const holder = editorHolderRef.current
+      const hadFocus = holder !== null
+        && document.activeElement !== null
+        && holder.contains(document.activeElement)
+      contentRenderingRef.current += 1
+      try {
+        await editorInstance.render({
+          time: Date.now(),
+          blocks: resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current),
+        } as never)
+      } finally {
+        contentRenderingRef.current -= 1
+      }
+      // The new document is in the DOM: this is the moment its remembered caret
+      // (or its first block) can be addressed. A render that replaced the blocks
+      // while the writer was focused gets the caret back.
+      placeCaretForCurrentDocument(editorInstance, hadFocus)
+    }
+    const next = renderChainRef.current.then(run, run)
+    renderChainRef.current = next.catch(() => {})
+    return next
+  }, [placeCaretForCurrentDocument])
+
 /**
  * Markdown files in this workspace conventionally end with a newline; the
  * ProseKit-era serializer appended one and consumers (diffs, CLI) rely on it.
@@ -309,7 +491,6 @@ function withTrailingNewline(markdown: string): string {
       lastGoodMarkdownRef.current = markdown
       lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
       lastGoodBlocksRef.current = savedBlocks
-      setIsEmpty(isDocumentEmpty(savedBlocks))
       onChangeRef.current(markdown, savedBlocks)
     }).catch(() => {
       // Serialization failure: keep the parent at last-good markdown and
@@ -428,7 +609,6 @@ function withTrailingNewline(markdown: string): string {
       const savedBlocks = canonicalizeSavedBlocks(saved)
       lastGoodBlocksRef.current = savedBlocks
       lastGoodMarkdownRef.current = withTrailingNewline(blocksToMarkdown(savedBlocks))
-      setIsEmpty(isDocumentEmpty(savedBlocks))
     }).catch(() => {
       // Serialization failed: last-good stays authoritative; nothing is lost.
     })
@@ -500,7 +680,10 @@ function withTrailingNewline(markdown: string): string {
         if (emitTimerRef.current !== null) return
         emitTimerRef.current = window.setTimeout(() => flushPendingEmit(current), DOC_CHANGE_EMIT_DELAY_MS)
       },
-      placeholder: placeholder ?? '',
+      // No placeholder: an empty page shows the caret, and Editor.js only knows
+      // how to put a hint on the first block (which collided with the block
+      // controls and read as content).
+      placeholder: '',
       minHeight: 40,
     })
 
@@ -519,7 +702,7 @@ function withTrailingNewline(markdown: string): string {
       lastRenderedValueRef.current = value
       lastRenderedBlocksRef.current = serializeBlocks(initialBlocks)
       suppressEmitRef.current = true
-      void instance.render({ time: Date.now(), blocks: resolveReferenceBlocks(initialBlocks, inlineReferencesRef.current) } as never).then(() => {
+      void renderIntoEditor(instance, initialBlocks).then(() => {
         // Re-arm user edits: everything until now was programmatic.
         suppressEmitRef.current = false
         setEditorReady(true)
@@ -542,6 +725,11 @@ function withTrailingNewline(markdown: string): string {
       listRunSelector.detach(holder)
       removeExecCommandFanOut()
       editorRef.current = null
+      // The next mount creates a fresh instance whose holder is empty; keep the
+      // render chain from carrying this instance's state across the remount.
+      renderChainRef.current = Promise.resolve()
+      lastRenderKeyRef.current = null
+      lastRenderInstanceRef.current = null
       setEditorReady(false)
       // destroy() is async-safe in Editor.js 2.31; swallow teardown errors
       // that fire when the holder is already detached.
@@ -580,9 +768,8 @@ function withTrailingNewline(markdown: string): string {
       lastEmittedRef.current = value
       lastGoodMarkdownRef.current = value
       suppressEmitRef.current = true
-      void editorInstance.render({ time: Date.now(), blocks: resolveReferenceBlocks(blocks, inlineReferencesRef.current) } as never).then(() => {
+      void renderIntoEditor(editorInstance, blocks).then(() => {
         suppressEmitRef.current = false
-        setIsEmpty(isDocumentEmpty(blocks))
       })
       return
     }
@@ -597,11 +784,10 @@ function withTrailingNewline(markdown: string): string {
     lastEmittedRef.current = value
     lastGoodMarkdownRef.current = value
     suppressEmitRef.current = true
-    void editorInstance.render({ time: Date.now(), blocks: resolveReferenceBlocks(markdownToBlocks(value), inlineReferencesRef.current) } as never).then(() => {
+    void renderIntoEditor(editorInstance, markdownToBlocks(value)).then(() => {
       suppressEmitRef.current = false
-      setIsEmpty(isDocumentEmpty(markdownToBlocks(value)))
     })
-  }, [blocks, value, editorReady, cancelPendingEmit])
+  }, [blocks, value, editorReady, cancelPendingEmit, renderIntoEditor])
 
   // Re-resolve reference links when the resolved reference set changes while
   // the same content is on screen: Home renders its blocks before the graph
@@ -620,15 +806,44 @@ function withTrailingNewline(markdown: string): string {
     if (serializeBlocks(current) !== lastEmittedBlocksRef.current) return
 
     suppressEmitRef.current = true
-    void editorInstance.render({
-      time: Date.now(),
-      blocks: resolveReferenceBlocks(current, inlineReferencesRef.current),
-    } as never).then(() => {
+    void renderIntoEditor(editorInstance, current).then(() => {
       suppressEmitRef.current = false
     }).catch(() => {
       suppressEmitRef.current = false
     })
-  }, [inlineReferenceRenderKey, editorReady])
+  }, [inlineReferenceRenderKey, editorReady, renderIntoEditor])
+
+  // A document switch whose content is identical to the previous document's is
+  // dropped by the render identity check above, so its caret placement would
+  // never run. Cover that case once the switch settles; the per-document guard
+  // in the placement makes this a no-op everywhere else.
+  useEffect(() => {
+    if (!editorReady) return
+    const timer = window.setTimeout(() => placeCaretForCurrentDocument(editorRef.current), 0)
+    return () => window.clearTimeout(timer)
+  }, [editorReady, documentPath, placeCaretForCurrentDocument])
+
+  // Remember where the writer leaves the caret. Reopening the document in this
+  // session (a pane remount, a switch away and back) restores it instead of
+  // jumping to the top every time.
+  useEffect(() => {
+    if (!editorReady) return
+    const holder = editorHolderRef.current
+    if (holder === null) return
+    const rememberCaret = () => {
+      const caret = readCaretPosition(holder)
+      if (caret !== null) {
+        rememberCaretPosition(caretKeyForDocument(documentPathRef.current), caret)
+      }
+    }
+    document.addEventListener('selectionchange', rememberCaret)
+    holder.addEventListener('focusout', rememberCaret)
+    return () => {
+      rememberCaret()
+      document.removeEventListener('selectionchange', rememberCaret)
+      holder.removeEventListener('focusout', rememberCaret)
+    }
+  }, [editorReady])
 
   // Cancel any pending emit on unmount. Navigation flush paths already read
   // getMarkdown() (which also cancels) before switching documents, so a
@@ -645,14 +860,19 @@ function withTrailingNewline(markdown: string): string {
     if (!slug) return
     const dom = editorHolderRef.current
     if (!dom) return
-    const headings = dom.querySelectorAll('h1, h2, h3, h4, h5, h6')
-    for (const heading of headings) {
-      if ((heading.textContent ?? '').trim() === slug.replace(/-/g, ' ')) {
-        heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        completed?.()
-        break
-      }
+    // TOC ids are slugs of the heading text (`hello-flow-world`), while the
+    // rendered heading keeps its case and punctuation (`Hello, Flow World!`).
+    // Comparing the two directly meant no heading ever matched and the click
+    // did nothing — run both through the same slug helper instead.
+    const headings = Array.from(dom.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
+    const target = headings.find((heading) => headingIdFromText(heading.textContent ?? '') === slug)
+    if (target !== undefined) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
+    // Acknowledge the request even when the heading is gone (renamed/deleted):
+    // a stale target would otherwise pin the editor's scroll state for the
+    // next TOC click.
+    completed?.()
   }, [editorReady, scrollToHeadingSlug])
 
   // ---------------------------------------------------------------------------
@@ -1035,7 +1255,6 @@ function withTrailingNewline(markdown: string): string {
       lastGoodBlocksRef.current = savedBlocks
       lastEmittedRef.current = markdown
       lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
-      setIsEmpty(isDocumentEmpty(savedBlocks))
       onChangeRef.current(markdown, savedBlocks)
       return { markdown, blocks: savedBlocks }
     } catch {
@@ -1105,11 +1324,6 @@ function withTrailingNewline(markdown: string): string {
         className="relative w-full flex-1 box-border overflow-y-auto codex-editor-wrapper"
         onClickCapture={handleEditorClickCapture}
       >
-        {isEmpty && placeholder ? (
-          <div className="flow-editor-placeholder pointer-events-none absolute left-4 top-4 text-sm text-muted-foreground select-none" aria-hidden="true">
-            {placeholder}
-          </div>
-        ) : null}
         <div
           ref={editorHolderRef}
           aria-label={ariaLabel}

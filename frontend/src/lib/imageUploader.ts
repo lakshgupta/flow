@@ -1,4 +1,5 @@
 import type { CreateDocumentPayload, DocumentResponse, HomeResponse, NodeLink } from '../types'
+import { appBinding } from './wailsBindings'
 
 /** Minimal uploader contract for editor image tools:
  *  receives the selected file plus a progress callback reporting byte counts,
@@ -26,39 +27,23 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 /**
- * Access the Wails `window.go.desktop.App` object. Returns null when the
- * frontend is not running inside a Wails v2 webview.
- */
-function getWailsApp(): Record<string, unknown> | null {
-  if (typeof window === 'undefined') return null
-  const go = (window as unknown as Record<string, unknown>).go as Record<string, unknown> | undefined
-  const app = go?.desktop as Record<string, unknown> | undefined
-  const wailsApp = app?.App as Record<string, unknown> | undefined
-  return wailsApp ?? null
-}
-
-/**
  * Access the Wails Go binding for the App.UploadFile method. Returns null when
- * the frontend is not running inside a Wails v2 webview.
+ * the frontend is not running inside the Wails desktop window.
  */
 export function getWailsUpload(): ((fileName: string, content: string, documentPath: string) => Promise<string>) | null {
-  const app = getWailsApp()
-  const upload = app?.UploadFile as ((fileName: string, content: string, documentPath: string) => Promise<string>) | undefined
-  return upload ?? null
+  return appBinding<((fileName: string, content: string, documentPath: string) => Promise<string>)>('UploadFile')
 }
 
 /**
  * Access the Wails Go binding for the App.UploadFileFromLocalPath method.
- * Returns null when the frontend is not running inside a Wails v2 webview.
- * This method reads a file directly from disk (by file:// URI) instead of
- * accepting pre-read content. It is used for drag-and-drop on Linux where
+ * Returns null when the frontend is not running inside the Wails desktop
+ * window. This method reads a file directly from disk (by file:// URI) instead
+ * of accepting pre-read content. It is used for drag-and-drop on Linux where
  * WebKitGTK delivers file URIs via text/uri-list instead of populating
  * dataTransfer.files.
  */
 export function getWailsUploadFromPath(): ((localURI: string, documentPath: string) => Promise<string>) | null {
-  const app = getWailsApp()
-  const upload = app?.UploadFileFromLocalPath as ((localURI: string, documentPath: string) => Promise<string>) | undefined
-  return upload ?? null
+  return appBinding<((localURI: string, documentPath: string) => Promise<string>)>('UploadFileFromLocalPath')
 }
 
 export interface WailsGraphFileNoteResponse {
@@ -82,27 +67,23 @@ export interface WailsDeleteDocumentResult {
 
 /**
  * Access the Wails Go binding for the App.DeleteDocument method. Returns null
- * when the frontend is not running inside a Wails v2 webview. In the desktop
- * app deletes bypass the HTTP layer and call the Go binding directly, which
- * carries the stripped-referencer paths back to the frontend.
+ * when the frontend is not running inside the Wails desktop window. In the
+ * desktop app deletes bypass the HTTP layer and call the Go binding directly,
+ * which carries the stripped-referencer paths back to the frontend.
  */
 export function getWailsDelete(): ((request: WailsDeleteDocumentRequest) => Promise<WailsDeleteDocumentResult>) | null {
-  const app = getWailsApp()
-  const del = app?.DeleteDocument as ((request: WailsDeleteDocumentRequest) => Promise<WailsDeleteDocumentResult>) | undefined
-  return del ?? null
+  return appBinding<((request: WailsDeleteDocumentRequest) => Promise<WailsDeleteDocumentResult>)>('DeleteDocument')
 }
 
 /**
  * Access the Wails Go binding for the App.CreateDocument method. Returns null
- * when the frontend is not running inside a Wails v2 webview. In the desktop
- * app node creation bypasses the HTTP layer and calls the Go binding directly,
- * which returns the full document view-model in the same JSON shape as the
- * HTTP API response.
+ * when the frontend is not running inside the Wails desktop window. In the
+ * desktop app node creation bypasses the HTTP layer and calls the Go binding
+ * directly, which returns the full document view-model in the same JSON shape
+ * as the HTTP API response.
  */
 export function getWailsCreate(): ((request: CreateDocumentPayload) => Promise<DocumentResponse>) | null {
-  const app = getWailsApp()
-  const create = app?.CreateDocument as ((request: CreateDocumentPayload) => Promise<DocumentResponse>) | undefined
-  return create ?? null
+  return appBinding<((request: CreateDocumentPayload) => Promise<DocumentResponse>)>('CreateDocument')
 }
 
 /**
@@ -140,13 +121,11 @@ export interface WailsUpdateDocumentRequest {
 
 /**
  * Access the Wails Go binding for the App.UpdateDocument method. Returns null
- * when the frontend is not running inside a Wails v2 webview. Used by rename
- * (and potentially autosave) mutations in the desktop app.
+ * when the frontend is not running inside the Wails desktop window. Used by
+ * rename (and potentially autosave) mutations in the desktop app.
  */
 export function getWailsUpdate(): ((request: WailsUpdateDocumentRequest) => Promise<DocumentResponse>) | null {
-  const app = getWailsApp()
-  const update = app?.UpdateDocument as ((request: WailsUpdateDocumentRequest) => Promise<DocumentResponse>) | undefined
-  return update ?? null
+  return appBinding<((request: WailsUpdateDocumentRequest) => Promise<DocumentResponse>)>('UpdateDocument')
 }
 
 export interface WailsMergeDocumentsRequest {
@@ -155,14 +134,12 @@ export interface WailsMergeDocumentsRequest {
 
 /**
  * Access the Wails Go binding for the App.MergeDocuments method. Returns null
- * when the frontend is not running inside a Wails v2 webview. The binding
- * returns the merged document view-model in the same shape as the HTTP merge
- * response.
+ * when the frontend is not running inside the Wails desktop window. The
+ * binding returns the merged document view-model in the same shape as the HTTP
+ * merge response.
  */
 export function getWailsMerge(): ((request: WailsMergeDocumentsRequest) => Promise<DocumentResponse>) | null {
-  const app = getWailsApp()
-  const merge = app?.MergeDocuments as ((request: WailsMergeDocumentsRequest) => Promise<DocumentResponse>) | undefined
-  return merge ?? null
+  return appBinding<((request: WailsMergeDocumentsRequest) => Promise<DocumentResponse>)>('MergeDocuments')
 }
 
 export interface WailsRenameGraphRequest {
@@ -176,12 +153,10 @@ export interface WailsRenameGraphResult {
 
 /**
  * Access the Wails Go binding for the App.RenameGraph method. Returns null
- * when the frontend is not running inside a Wails v2 webview.
+ * when the frontend is not running inside the Wails desktop window.
  */
 export function getWailsRenameGraph(): ((request: WailsRenameGraphRequest) => Promise<WailsRenameGraphResult>) | null {
-  const app = getWailsApp()
-  const rename = app?.RenameGraph as ((request: WailsRenameGraphRequest) => Promise<WailsRenameGraphResult>) | undefined
-  return rename ?? null
+  return appBinding<((request: WailsRenameGraphRequest) => Promise<WailsRenameGraphResult>)>('RenameGraph')
 }
 
 export interface WailsUpdateHomeRequest {
@@ -197,14 +172,12 @@ export interface WailsUpdateHomeRequest {
 
 /**
  * Access the Wails Go binding for the App.UpdateHome method. Returns null when
- * the frontend is not running inside a Wails v2 webview. The binding returns
- * the reloaded home view-model in the same shape as the HTTP update-home
- * response.
+ * the frontend is not running inside the Wails desktop window. The binding
+ * returns the reloaded home view-model in the same shape as the HTTP
+ * update-home response.
  */
 export function getWailsUpdateHome(): ((request: WailsUpdateHomeRequest) => Promise<HomeResponse>) | null {
-  const app = getWailsApp()
-  const update = app?.UpdateHome as ((request: WailsUpdateHomeRequest) => Promise<HomeResponse>) | undefined
-  return update ?? null
+  return appBinding<((request: WailsUpdateHomeRequest) => Promise<HomeResponse>)>('UpdateHome')
 }
 
 export interface WailsCreateGraphRequest {
@@ -217,12 +190,10 @@ export interface WailsCreateGraphResult {
 
 /**
  * Access the Wails Go binding for the App.CreateGraph method. Returns null
- * when the frontend is not running inside a Wails v2 webview.
+ * when the frontend is not running inside the Wails desktop window.
  */
 export function getWailsCreateGraph(): ((request: WailsCreateGraphRequest) => Promise<WailsCreateGraphResult>) | null {
-  const app = getWailsApp()
-  const create = app?.CreateGraph as ((request: WailsCreateGraphRequest) => Promise<WailsCreateGraphResult>) | undefined
-  return create ?? null
+  return appBinding<((request: WailsCreateGraphRequest) => Promise<WailsCreateGraphResult>)>('CreateGraph')
 }
 
 export interface WailsDeleteGraphRequest {
@@ -236,12 +207,10 @@ export interface WailsDeleteGraphResult {
 
 /**
  * Access the Wails Go binding for the App.DeleteGraph method. Returns null
- * when the frontend is not running inside a Wails v2 webview.
+ * when the frontend is not running inside the Wails desktop window.
  */
 export function getWailsDeleteGraph(): ((request: WailsDeleteGraphRequest) => Promise<WailsDeleteGraphResult>) | null {
-  const app = getWailsApp()
-  const del = app?.DeleteGraph as ((request: WailsDeleteGraphRequest) => Promise<WailsDeleteGraphResult>) | undefined
-  return del ?? null
+  return appBinding<((request: WailsDeleteGraphRequest) => Promise<WailsDeleteGraphResult>)>('DeleteGraph')
 }
 
 export interface WailsUpdateGraphColorRequest {
@@ -256,12 +225,10 @@ export interface WailsUpdateGraphColorResult {
 
 /**
  * Access the Wails Go binding for the App.UpdateGraphColor method. Returns
- * null when the frontend is not running inside a Wails v2 webview.
+ * null when the frontend is not running inside the Wails desktop window.
  */
 export function getWailsUpdateGraphColor(): ((request: WailsUpdateGraphColorRequest) => Promise<WailsUpdateGraphColorResult>) | null {
-  const app = getWailsApp()
-  const update = app?.UpdateGraphColor as ((request: WailsUpdateGraphColorRequest) => Promise<WailsUpdateGraphColorResult>) | undefined
-  return update ?? null
+  return appBinding<((request: WailsUpdateGraphColorRequest) => Promise<WailsUpdateGraphColorResult>)>('UpdateGraphColor')
 }
 
 export interface WailsUpdateGraphCanvasDisabledRequest {
@@ -276,30 +243,27 @@ export interface WailsUpdateGraphCanvasDisabledResult {
 
 /**
  * Access the Wails Go binding for the App.UpdateGraphCanvasDisabled method.
- * Returns null when the frontend is not running inside a Wails v2 webview.
+ * Returns null when the frontend is not running inside the Wails desktop
+ * window.
  */
 export function getWailsUpdateGraphCanvasDisabled(): ((request: WailsUpdateGraphCanvasDisabledRequest) => Promise<WailsUpdateGraphCanvasDisabledResult>) | null {
-  const app = getWailsApp()
-  const update = app?.UpdateGraphCanvasDisabled as ((request: WailsUpdateGraphCanvasDisabledRequest) => Promise<WailsUpdateGraphCanvasDisabledResult>) | undefined
-  return update ?? null
+  return appBinding<((request: WailsUpdateGraphCanvasDisabledRequest) => Promise<WailsUpdateGraphCanvasDisabledResult>)>('UpdateGraphCanvasDisabled')
 }
 
 /**
  * Access the Wails Go binding for the App.CreateGraphFileNoteFromPath method.
- * Returns null when the frontend is not running inside a Wails v2 webview.
- * This method reads a file from a local file:// URI, saves it to the graph
- * directory, and creates a note document with the file embedded.
+ * Returns null when the frontend is not running inside the Wails desktop
+ * window. This method reads a file from a local file:// URI, saves it to the
+ * graph directory, and creates a note document with the file embedded.
  */
 export function getWailsCreateGraphFileNote(): ((localURI: string, graphPath: string) => Promise<WailsGraphFileNoteResponse>) | null {
-  const app = getWailsApp()
-  const create = app?.CreateGraphFileNoteFromPath as ((localURI: string, graphPath: string) => Promise<WailsGraphFileNoteResponse>) | undefined
-  return create ?? null
+  return appBinding<((localURI: string, graphPath: string) => Promise<WailsGraphFileNoteResponse>)>('CreateGraphFileNoteFromPath')
 }
 
 /**
  * Uploads a file via the Wails Go-JS binding. This bypasses the HTTP layer and
  * calls the Go Backend.UploadFile method directly, which is necessary because
- * Wails v2's asset server does not properly handle multipart form data POST
+ * the Wails asset server does not properly handle multipart form data POST
  * requests.
  */
 function uploadViaWailsBinding(

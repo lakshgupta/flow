@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditableThreadDocumentPanel, type ThreadPanelActions } from "./ThreadPanels";
-import { loadCommandTasks, startCommandRun, loadCommandRunStatus, streamCommandRunStatus, cancelCommandRun } from "../lib/api";
+import { loadCommandTasks, startCommandRun, loadCommandRunStatus, streamCommandRunStatus, cancelCommandRun, type CommandRunStatus } from "../lib/api";
 import type { DocumentFormState, DocumentResponse } from "../types";
 
 vi.mock("../lib/api", () => ({
@@ -379,6 +379,69 @@ describe("EditableThreadDocumentPanel command documents", () => {
     await waitFor(() => {
       expect(screen.getByText((_, element) => element?.textContent === "streaming chunk\n")).toBeDefined();
     });
+  });
+
+  it("keeps one stream subscription while snapshots keep arriving", async () => {
+    renderPanel(YAML_BODY);
+
+    const pushes: Array<(status: CommandRunStatus) => void> = [];
+    mockedStreamStatus.mockImplementation((_runId, onUpdate) => {
+      pushes.push(onUpdate);
+      queueMicrotask(() => onUpdate({
+        runId: "run-single",
+        commandId: "cmd-1",
+        taskName: "default",
+        status: "running",
+        exitCode: 0,
+        error: "",
+        output: "first chunk\n",
+        startedAt: new Date().toISOString(),
+        finishedAt: "",
+        durationMs: 0,
+      }));
+      return () => {};
+    });
+    mockedStartRun.mockResolvedValue({ runId: "run-single" });
+    mockedRunStatus.mockResolvedValue({
+      runId: "run-single",
+      commandId: "cmd-1",
+      taskName: "default",
+      status: "running",
+      exitCode: 0,
+      error: "",
+      output: "",
+      startedAt: new Date().toISOString(),
+      finishedAt: "",
+      durationMs: 0,
+    });
+
+    fireEvent.click(await screen.findByLabelText("Run default"));
+
+    await waitFor(() => expect(pushes.length).toBe(1));
+    await waitFor(() => {
+      expect(screen.getByText((_, element) => element?.textContent === "first chunk\n")).toBeDefined();
+    });
+
+    // A second pushed snapshot updates the pane without reopening the stream.
+    await act(async () => {
+      pushes[0]({
+        runId: "run-single",
+        commandId: "cmd-1",
+        taskName: "default",
+        status: "running",
+        exitCode: 0,
+        error: "",
+        output: "second chunk\n",
+        startedAt: new Date().toISOString(),
+        finishedAt: "",
+        durationMs: 0,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText((_, element) => element?.textContent === "second chunk\n")).toBeDefined();
+    });
+    expect(mockedStreamStatus).toHaveBeenCalledTimes(1);
   });
 
   it("shows a run failure from the status endpoint", async () => {

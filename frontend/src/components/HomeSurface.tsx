@@ -77,7 +77,6 @@ function HomeSurfaceComponent({
             onDateOpen={actions.openDate}
             onAssetOpenInThread={actions.openThreadAsset}
             onScrollCompleted={actions.clearEditorScrollTarget}
-            placeholder="Start writing…"
             scrollToHeadingSlug={editorScrollTarget}
             value={homeFormState.body}
             searchQuery={searchQuery}

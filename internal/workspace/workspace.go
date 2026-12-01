@@ -18,7 +18,7 @@ const (
 	DataDirName = "data"
 	// ConfigFileName is the persisted workspace configuration file name.
 	ConfigFileName = "flow.yaml"
-	// IndexFileName is the legacy derived index file name.
+	// IndexFileName is the derived SQLite index file name, rebuilt from the store.
 	IndexFileName = "flow.index"
 	// DatabaseFileName is the canonical workspace database file name.
 	DatabaseFileName = "flow.db"

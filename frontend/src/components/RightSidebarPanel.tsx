@@ -154,7 +154,6 @@ function RightSidebarPanelComponent({
                   onReferenceOpen={homeSurfaceActions.openInlineReference}
                   onDateOpen={homeSurfaceActions.openDate}
                   onAssetOpenInThread={homeSurfaceActions.openThreadAsset}
-                  placeholder="Start writing…"
                   value={homeFormState.body}
                 />
               </div>

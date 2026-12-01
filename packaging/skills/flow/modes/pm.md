@@ -18,7 +18,7 @@ Everything in the Notes mode applies: free-form naming, note-first record keepin
 
 ### Synced External Nodes — Read-Only Discipline
 
-Nodes under `external/` graphs (for example `external/jira/<PROJECT>/`) are **mirrors** of tracker records. They are refreshed by `flow sync jira`, never by hand:
+Nodes under `external/` graphs (for example `external/jira/<PROJECT>/`) are **mirrors** of tracker records. They are refreshed by `flow sync --service jira`, never by hand:
 
 - **Never edit** a mirrored node's body, title, or tags manually. Manual edits are silently overwritten on the next sync.
 - **Never delete** mirrored nodes. When a ticket is deleted in the tracker, sync marks its node with an archived-source tag instead — the node and its edges stay intact.

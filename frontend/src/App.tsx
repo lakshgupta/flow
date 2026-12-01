@@ -5,10 +5,9 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Rows3, X } from "lucide-react";
-import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { AppSidebar } from "./components/AppSidebar";
-import { DocumentEditorPane } from "./components/DocumentEditorPane";
 import { GraphEmptyState } from "./components/GraphEmptyState";
 import type { GraphCanvasSurfaceLazyEntry } from "./components/GraphCanvasSurface";
 import { HomeSurface } from "./components/HomeSurface";
@@ -441,6 +440,10 @@ function FlowApp() {
   const graphCanvasShellRef = useRef<HTMLDivElement | null>(null);
   const centerDocumentEditorRef = useRef<RichTextEditorHandle | null>(null);
   const homeDocumentEditorRef = useRef<RichTextEditorHandle | null>(null);
+  // The right-rail Home tab mounts its own Editor.js instance for the same
+  // document as the center HomeSurface. It gets a separate handle ref so
+  // unmounting either editor can never clear a ref the other still owns.
+  const rightRailHomeEditorRef = useRef<RichTextEditorHandle | null>(null);
   const rightRailDocumentEditorRef = useRef<RichTextEditorHandle | null>(null);
   const connectingTargetRef = useRef<string | null>(null);
   const homeFormStateRef = useRef<HomeFormState>(emptyHomeFormState);
@@ -642,6 +645,33 @@ function FlowApp() {
     current.classList.add("local-search-match-current");
     current.scrollIntoView({ block: "center", behavior: "smooth" });
   }, []);
+  const handleLocalSearchQueryChange = useCallback((value: string) => {
+    setLocalSearchQuery(value);
+    setLocalSearchIndex(0);
+  }, []);
+  const handleLocalSearchPrev = useCallback(() => {
+    setLocalSearchIndex((prev) => {
+      if (localSearchCount === 0) return prev;
+      const next = (prev - 1 + localSearchCount) % localSearchCount;
+      setLocalSearchCurrent(next);
+      return next;
+    });
+  }, [localSearchCount, setLocalSearchCurrent]);
+  const handleLocalSearchNext = useCallback(() => {
+    setLocalSearchIndex((prev) => {
+      if (localSearchCount === 0) return prev;
+      const next = (prev + 1) % localSearchCount;
+      setLocalSearchCurrent(next);
+      return next;
+    });
+  }, [localSearchCount, setLocalSearchCurrent]);
+  const handleLocalSearchClose = useCallback(() => {
+    setLocalSearchOpen(false);
+    setLocalSearchQuery("");
+    clearLocalSearchHighlights();
+    setLocalSearchCount(0);
+    setLocalSearchIndex(0);
+  }, [clearLocalSearchHighlights]);
   const [sidebarView, setSidebarView] = useState<SidebarView>("content");
   // Set when returning to the content tree from the TOC view: the tree expands
   // and scrolls to this graph so the user does not have to hunt for it again.
@@ -649,13 +679,59 @@ function FlowApp() {
 
   // Back link from the sidebar TOC: return to the content tree scrolled to and
   // expanded on the graph that owns the currently open document.
-  function handleBackToContentTree(): void {
+  const handleBackToContentTree = useCallback((): void => {
     setSidebarView("content");
     const graphPath = selectedDocumentRef.current?.graph ?? "";
     if (graphPath !== "") {
       setTreeRevealGraphPath(graphPath);
     }
-  }
+  }, []);
+
+  // Stable identities for GraphTreePanel: the panel is memoized, but inline
+  // callbacks here re-created them on every App render, so its memo boundary
+  // never held and unrelated state changes re-rendered the whole tree.
+  const handleReorderGraph = useCallback((sourceGraphPath: string, targetGraphPath: string): void => {
+    setGraphTree((prev) => {
+      if (prev === null) return prev;
+      const graphs = [...prev.graphs];
+      const fromIdx = graphs.findIndex((g) => g.graphPath === sourceGraphPath);
+      const toIdx = graphs.findIndex((g) => g.graphPath === targetGraphPath);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const parent = (p: string) => {
+        const i = p.lastIndexOf("/");
+        return i === -1 ? "" : p.slice(0, i);
+      };
+      if (parent(graphs[fromIdx].graphPath) !== parent(graphs[toIdx].graphPath)) return prev;
+      const [moved] = graphs.splice(fromIdx, 1);
+      graphs.splice(toIdx, 0, moved);
+      return { ...prev, graphs };
+    });
+  }, []);
+
+  const handleReorderFile = useCallback((graphPath: string, sourceFileId: string, targetFileId: string): void => {
+    setGraphTree((prev) => {
+      if (prev === null) return prev;
+      const graphs = prev.graphs.map((g) => {
+        if (g.graphPath !== graphPath) return g;
+        const files = [...(g.files ?? [])];
+        const fromIdx = files.findIndex((f) => f.id === sourceFileId);
+        const toIdx = files.findIndex((f) => f.id === targetFileId);
+        if (fromIdx === -1 || toIdx === -1) return g;
+        const [moved] = files.splice(fromIdx, 1);
+        files.splice(toIdx, 0, moved);
+        return { ...g, files };
+      });
+      return { ...prev, graphs };
+    });
+  }, []);
+
+  const handleShowSidebarTOC = useCallback((): void => {
+    setSidebarView("toc");
+  }, []);
+
+  const handleGraphRevealed = useCallback((): void => {
+    setTreeRevealGraphPath("");
+  }, []);
   const [editorScrollTarget, setEditorScrollTarget] = useState<string | null>(null);
 
   const graphDirectoryColorsByPath = useMemo(() => {
@@ -806,13 +882,13 @@ function FlowApp() {
         const readEditorCount = (): number => {
           try {
             if (activeThreadDocumentId === HOME_THREAD_DOCUMENT_ID) {
-              const c = (homeDocumentEditorRef.current as any)?.getSearchCount?.();
+              const c = (activeHomeEditorRef().current as any)?.getSearchCount?.();
               if (typeof c === "number") return c;
             } else if (isCenterDocumentOpen || isThreadStackOpen) {
               const c = (centerDocumentEditorRef.current as any)?.getSearchCount?.();
               if (typeof c === "number") return c;
             } else if (isHomeVisible) {
-              const c = (homeDocumentEditorRef.current as any)?.getSearchCount?.();
+              const c = (activeHomeEditorRef().current as any)?.getSearchCount?.();
               if (typeof c === "number") return c;
             }
           } catch {}
@@ -1287,22 +1363,39 @@ function FlowApp() {
     return applyDocumentBodySnapshot(snapshot.markdown, nextBlocks);
   }
 
+  /** The Home editor the user can currently type into.
+   *
+   *  The right-rail Home tab and the center HomeSurface are separate Editor.js
+   *  instances over the same document. When the rail is showing Home it masks
+   *  the center surface, so it owns the live editor; otherwise the center
+   *  HomeSurface (or the Home thread panel) does. Flushes must read the one on
+   *  screen or a pending edit made in the rail would be dropped when the rail
+   *  collapses. */
+  function activeHomeEditorRef(): RefObject<RichTextEditorHandle | null> {
+    if (rightPanelTab === "home" && !rightRailCollapsed) {
+      return rightRailHomeEditorRef;
+    }
+    return homeDocumentEditorRef;
+  }
+
   async function syncHomeBodyFromEditor(): Promise<boolean> {
-    if (homeDocumentEditorRef.current === null) {
+    const editor = activeHomeEditorRef().current;
+    if (editor === null) {
       return false;
     }
 
-    const live = await readLiveEditorContent(homeDocumentEditorRef.current);
+    const live = await readLiveEditorContent(editor);
     return applyHomeBodySnapshot(normalizeHomeBodyForSave(live.markdown), live.blocks);
   }
 
   /** Snapshot-only Home capture, for paths that must stay synchronous. */
   function syncHomeBodyFromEditorSync(): boolean {
-    if (homeDocumentEditorRef.current === null) {
+    const editor = activeHomeEditorRef().current;
+    if (editor === null) {
       return false;
     }
 
-    const snapshot = readEditorSnapshot(homeDocumentEditorRef.current);
+    const snapshot = readEditorSnapshot(editor);
     return applyHomeBodySnapshot(normalizeHomeBodyForSave(snapshot.markdown), snapshot.blocks);
   }
 
@@ -1575,6 +1668,19 @@ function FlowApp() {
     }
   }
 
+  /** Close the right rail when it is showing the Home tab as the center is (or
+   *  becomes) Home. Leaving it open would mount a second live editor for the
+   *  same document — two autosave timers racing on one row — so Home is shown
+   *  in exactly one place. Mirrors
+   *  collapseDocumentRightRailIfOpen for the document tab. */
+  async function collapseHomeRightRailIfOpen(): Promise<void> {
+    if (rightPanelTab === "home" && !rightRailCollapsed) {
+      await flushPendingHomeSave();
+      setRightPanelTab("search");
+      setRightRailCollapsed(true);
+    }
+  }
+
   function syncCenterThreadSelection(documentId: string, canvasNodeId: string, document: DocumentResponse | null): void {
     setSidebarView("toc");
     setSelectedDocumentOpenMode("center");
@@ -1731,6 +1837,7 @@ function FlowApp() {
         setActiveSurface({ kind: "home" });
       });
       await collapseDocumentRightRailIfOpen();
+      await collapseHomeRightRailIfOpen();
       return;
     }
 
@@ -1792,7 +1899,6 @@ function FlowApp() {
   }
 
   async function toggleRightRailMaximized(): Promise<void> {
-    await flushAllPendingSaves();
     if (rightRailCollapsed) {
       return;
     }
@@ -1801,11 +1907,18 @@ function FlowApp() {
     if (selectedDocumentOpenMode === "right-rail" && rightPanelTab === "document" && selectedDocumentId !== "") {
       const graphPath = resolveDocumentGraphPath(selectedDocumentId, selectedGraphPath);
       if (graphPath !== "") {
+        // openDocumentInCenter flushes the active editor and every thread panel
+        // this open tears down, so flushing again here only added a second
+        // animation-frame wait plus another save round-trip before the center
+        // thread could mount — the bulk of the perceived expand delay.
         void openDocumentInCenter(selectedDocumentId, graphPath);
       }
       return;
     }
 
+    // Maximizing the rail itself remounts its editor in the center shell, so
+    // the pending save still has to land before the state flip.
+    await flushAllPendingSaves();
     setRightRailMaximized((current) => !current);
   }
 
@@ -2122,7 +2235,7 @@ function FlowApp() {
     if (
       !workspaceChanged &&
       !forceReload &&
-      homeDocumentEditorRef.current !== null &&
+      activeHomeEditorRef().current !== null &&
       homeFormStateRef.current.body !== "" &&
       homeFormStateRef.current.body !== next.body
     ) {
@@ -2960,6 +3073,11 @@ function FlowApp() {
       setActiveSurface({ kind: "home" });
     });
 
+    // The center now shows Home, so the rail's Home tab would be a second live
+    // editor for the same document. Close it (its pending edits were captured
+    // by the flush above, while it was still the active Home editor).
+    await collapseHomeRightRailIfOpen();
+
     // Fire saves in the background — don't block navigation.
     if (pendingDocSave !== null) {
       void pendingDocSave;
@@ -3415,9 +3533,9 @@ function FlowApp() {
    * (applyNodeChanges is xyflow runtime code) and hands back the resulting
    * position map; App keeps that map as the source of truth for node building.
    */
-  function handleGraphCanvasNodesApplied(positions: Record<string, GraphCanvasPosition>): void {
+  const handleGraphCanvasNodesApplied = useCallback((positions: Record<string, GraphCanvasPosition>): void => {
     setGraphCanvasPositions(positions);
-  }
+  }, []);
 
   function handleSelectDocument(documentId: string, graphPath: string): void {
     if (sidebarView === "content" && selectedDocumentId === documentId) {
@@ -3471,7 +3589,7 @@ function FlowApp() {
     openDocumentInRightRailRef.current(document.id, document.graph);
   }, []);
 
-  function handleTOCNavigate(itemId: string): void {
+  const handleTOCNavigate = useCallback((itemId: string): void => {
     if (activeSurface.kind === "home" || selectedDocument !== null) {
       setEditorScrollTarget(itemId);
       return;
@@ -3481,7 +3599,7 @@ function FlowApp() {
     if (element) {
       element.scrollIntoView({ behavior: "smooth" });
     }
-  }
+  }, [activeSurface, selectedDocument]);
 
   async function updateWorkspaceSettings(payload: {
     appearance?: "light" | "dark" | "system";
@@ -5619,39 +5737,10 @@ function FlowApp() {
     };
   }, []);
 
-  if (loading) {
-    return (
-      <main className="app-shell app-shell-loading">
-        <Card className="loading-card shell-loading-card">
-          <CardHeader>
-            <p className="eyebrow">Flow GUI</p>
-            <h1 className="shell-loading-title">Loading workspace state</h1>
-          </CardHeader>
-          <CardContent>
-            <p>Fetching the Home surface, graph tree, split-pane ratios, and contextual document state.</p>
-          </CardContent>
-        </Card>
-      </main>
-    );
-  }
-
-  if (error !== "" && workspace === null) {
-    return (
-      <main className="app-shell app-shell-loading">
-        <Card className="loading-card loading-card-error shell-loading-card">
-          <CardHeader>
-            <p className="eyebrow">Flow GUI</p>
-            <h1 className="shell-loading-title">Workspace load failed</h1>
-          </CardHeader>
-          <CardContent>
-            <p>{error}</p>
-          </CardContent>
-        </Card>
-      </main>
-    );
-  }
-
-  const renderCenterDocumentShell = (isMaximizedRightRail: boolean) => (
+  // Stable identity for the center/right document shells: MiddleContent and
+  // RightSidebarPanel are memoized, but this was rebuilt inline every render,
+  // so those boundaries never held and any App state change re-rendered them.
+  const renderCenterDocumentShell = useCallback((isMaximizedRightRail: boolean) => (
     <ThreadPanelStack
       panelError={panelError}
       mutationError={mutationError}
@@ -5693,7 +5782,76 @@ function FlowApp() {
       searchIndex={editorLocalSearchIndex}
       threadFormStates={threadFormStates}
     />
-  );
+  ), [
+    panelError,
+    mutationError,
+    mutationSuccess,
+    rightRailCollapsed,
+    threadExpanded,
+    panelExpandModes,
+    threadPanels,
+    threadDocumentsById,
+    activeThreadPanelIndex,
+    threadStackRef,
+    threadPanelWidths,
+    graphDirectoryColorsByPath,
+    threadAssetsById,
+    homeDocumentEditorRef,
+    homeFormState,
+    graphTree,
+    formState,
+    selectedDocument,
+    selectedDocumentId,
+    isSelectedDocumentLoading,
+    savingHome,
+    savingDocument,
+    centerDocumentEditorRef,
+    centerDocumentSidePanelMode,
+    showCenterDocumentSidePanel,
+    centerDocumentSidePanelLabel,
+    centerDocumentSidePanelTitle,
+    centerDocumentSidePanelDescription,
+    selectedDocumentLinks,
+    editableOutgoingLinks,
+    availableLinkTargets,
+    editorScrollTarget,
+    threadPanelActions,
+    editorSearchQuery,
+    editorLocalSearchIndex,
+    threadFormStates,
+  ]);
+
+  if (loading) {
+    return (
+      <main className="app-shell app-shell-loading">
+        <Card className="loading-card shell-loading-card">
+          <CardHeader>
+            <p className="eyebrow">Flow GUI</p>
+            <h1 className="shell-loading-title">Loading workspace state</h1>
+          </CardHeader>
+          <CardContent>
+            <p>Fetching the Home surface, graph tree, split-pane ratios, and contextual document state.</p>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (error !== "" && workspace === null) {
+    return (
+      <main className="app-shell app-shell-loading">
+        <Card className="loading-card loading-card-error shell-loading-card">
+          <CardHeader>
+            <p className="eyebrow">Flow GUI</p>
+            <h1 className="shell-loading-title">Workspace load failed</h1>
+          </CardHeader>
+          <CardContent>
+            <p>{error}</p>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
 
   return (
     <SidebarProvider
@@ -5716,48 +5874,18 @@ function FlowApp() {
             activeSurface={activeSurface}
             selectedDocumentId={selectedDocumentId}
             actions={sidebarNavigationActions}
-            onReorderGraph={(sourceGraphPath, targetGraphPath) => {
-              setGraphTree((prev) => {
-                if (prev === null) return prev;
-                const graphs = [...prev.graphs];
-                const fromIdx = graphs.findIndex((g) => g.graphPath === sourceGraphPath);
-                const toIdx = graphs.findIndex((g) => g.graphPath === targetGraphPath);
-                if (fromIdx === -1 || toIdx === -1) return prev;
-                const parent = (p: string) => {
-                  const i = p.lastIndexOf("/");
-                  return i === -1 ? "" : p.slice(0, i);
-                };
-                if (parent(graphs[fromIdx].graphPath) !== parent(graphs[toIdx].graphPath)) return prev;
-                const [moved] = graphs.splice(fromIdx, 1);
-                graphs.splice(toIdx, 0, moved);
-                return { ...prev, graphs };
-              });
-            }}
-            onReorderFile={(graphPath, sourceFileId, targetFileId) => {
-              setGraphTree((prev) => {
-                if (prev === null) return prev;
-                const graphs = prev.graphs.map((g) => {
-                  if (g.graphPath !== graphPath) return g;
-                  const files = [...(g.files ?? [])];
-                  const fromIdx = files.findIndex((f) => f.id === sourceFileId);
-                  const toIdx = files.findIndex((f) => f.id === targetFileId);
-                  if (fromIdx === -1 || toIdx === -1) return g;
-                  const [moved] = files.splice(fromIdx, 1);
-                  files.splice(toIdx, 0, moved);
-                  return { ...g, files };
-                });
-                return { ...prev, graphs };
-              });
-            }}
+            onReorderGraph={handleReorderGraph}
+            onReorderFile={handleReorderFile}
             sidebarView={sidebarView}
             tocTitle={sidebarTOCTitle}
             tocItems={tocItems}
             onBackToContent={handleBackToContentTree}
             onNavigateTOC={handleTOCNavigate}
             showTOCButton={activeSurface.kind === "home" || selectedDocumentId !== ""}
-            onShowTOC={() => setSidebarView("toc")}
+            onShowTOC={handleShowSidebarTOC}
             revealGraphPath={treeRevealGraphPath}
-            onGraphRevealed={() => setTreeRevealGraphPath("")}
+            onGraphRevealed={handleGraphRevealed}
+            workspacePath={workspace?.workspacePath ?? ""}
           />
         }
 
@@ -5802,35 +5930,12 @@ function FlowApp() {
           <LocalSearchBar
             open={localSearchOpen}
             query={localSearchQuery}
-            onQueryChange={(value) => {
-              setLocalSearchQuery(value);
-              setLocalSearchIndex(0);
-            }}
+            onQueryChange={handleLocalSearchQueryChange}
             matchCount={localSearchCount}
             currentIndex={localSearchIndex}
-            onPrev={() => {
-              setLocalSearchIndex((prev) => {
-                if (localSearchCount === 0) return prev;
-                const next = (prev - 1 + localSearchCount) % localSearchCount;
-                setLocalSearchCurrent(next);
-                return next;
-              });
-            }}
-            onNext={() => {
-              setLocalSearchIndex((prev) => {
-                if (localSearchCount === 0) return prev;
-                const next = (prev + 1) % localSearchCount;
-                setLocalSearchCurrent(next);
-                return next;
-              });
-            }}
-            onClose={() => {
-              setLocalSearchOpen(false);
-              setLocalSearchQuery("");
-              clearLocalSearchHighlights();
-              setLocalSearchCount(0);
-              setLocalSearchIndex(0);
-            }}
+            onPrev={handleLocalSearchPrev}
+            onNext={handleLocalSearchNext}
+            onClose={handleLocalSearchClose}
           />
           <div ref={localSearchRootRef} className="local-search-root">
             <MiddleContent
@@ -5881,7 +5986,7 @@ function FlowApp() {
           isResizingRight={isResizingRight}
           handleRightSidebarMouseDown={handleRightSidebarMouseDown}
           graphTree={graphTree}
-          homeDocumentEditorRef={homeDocumentEditorRef}
+          homeDocumentEditorRef={rightRailHomeEditorRef}
           homeFormState={homeFormState}
           homeInlineReferences={graphTree?.home.inlineReferences}
           homeSurfaceActions={homeSurfaceActions}

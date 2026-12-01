@@ -60,11 +60,11 @@ func ReadNodeView(indexPath, id, graph string) (NodeView, error) {
 		return NodeView{}, fmt.Errorf("node id must not be empty")
 	}
 
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return NodeView{}, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	trimmedGraph := strings.TrimSpace(graph)
 
@@ -120,11 +120,11 @@ func ReadAllNodeViews(indexPath, graph string) ([]NodeView, error) {
 		return nil, fmt.Errorf("graph must not be empty")
 	}
 
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	return queryAllNodeViews(database, trimmedGraph)
 }
@@ -137,11 +137,11 @@ func ReadNodeSummariesByIDs(indexPath string, ids []string) ([]NodeSummary, erro
 		return []NodeSummary{}, nil
 	}
 
-	database, err := openIndexDB(indexPath)
+	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
 		return nil, fmt.Errorf("open index database: %w", err)
 	}
-	defer database.Close()
+	defer release()
 
 	seen := make(map[string]bool, len(ids))
 	var summaries []NodeSummary

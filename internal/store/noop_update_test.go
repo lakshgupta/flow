@@ -97,3 +97,56 @@ func TestUpdateDocumentIdenticalPayloadLeavesRowUntouched(t *testing.T) {
 			len(revisionsBefore), len(revisionsFinal))
 	}
 }
+
+// TestUpdateDocumentReportingChangeDistinguishesNoopFromRealWrite covers the
+// signal the mutation path uses to decide whether the derived index has to be
+// rebuilt: a caller cannot tell a no-op from a real write by looking at the
+// returned document alone, so the store reports it explicitly. A false report on
+// a real write would silently leave the derived index stale, and a true report on
+// a no-op would put the whole full-workspace rebuild back on the save path.
+func TestUpdateDocumentReportingChangeDistinguishesNoopFromRealWrite(t *testing.T) {
+	s, _ := openTestStore(t)
+
+	if _, err := s.CreateDocument(newNote("doc-reporting", "demo")); err != nil {
+		t.Fatalf("CreateDocument() error = %v", err)
+	}
+	stored, err := s.GetDocument("doc-reporting")
+	if err != nil {
+		t.Fatalf("GetDocument() error = %v", err)
+	}
+
+	identical := stored
+	identical.BaseUpdatedAt = stored.UpdatedAt
+	updated, written, err := s.UpdateDocumentReportingChange(identical)
+	if err != nil {
+		t.Fatalf("UpdateDocumentReportingChange(identical) error = %v", err)
+	}
+	if written {
+		t.Fatal("UpdateDocumentReportingChange(identical) reported a write for a payload the row already held")
+	}
+	if formatTime(updated.UpdatedAt) != formatTime(stored.UpdatedAt) {
+		t.Fatalf("identical write moved updated_at: %s -> %s", formatTime(stored.UpdatedAt), formatTime(updated.UpdatedAt))
+	}
+
+	changed := stored
+	changed.BaseUpdatedAt = stored.UpdatedAt
+	changed.Description = "A real change"
+	_, written, err = s.UpdateDocumentReportingChange(changed)
+	if err != nil {
+		t.Fatalf("UpdateDocumentReportingChange(description change) error = %v", err)
+	}
+	if !written {
+		t.Fatal("UpdateDocumentReportingChange(description change) reported no write for a real change")
+	}
+
+	// The wrapper keeps the old two-value shape and must still succeed on a
+	// payload the row already holds.
+	afterChange, err := s.GetDocument("doc-reporting")
+	if err != nil {
+		t.Fatalf("GetDocument(after change) error = %v", err)
+	}
+	afterChange.BaseUpdatedAt = afterChange.UpdatedAt
+	if _, err := s.UpdateDocument(afterChange); err != nil {
+		t.Fatalf("UpdateDocument(identical after a change) error = %v", err)
+	}
+}

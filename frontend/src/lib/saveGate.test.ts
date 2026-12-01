@@ -74,6 +74,52 @@ describe("documentPayloadDiffers", () => {
     })).toBe(true);
   });
 
+  it("ignores Editor.js block ids, which are not content", () => {
+    // The store keeps block JSON verbatim: a document imported from markdown
+    // has no block ids, while the same document after one editor save has one
+    // per block. Merely opening (and serializing) it must not read as dirty, or
+    // closing/expanding an untouched node fires a save and a full index rebuild.
+    const stored: FlowBlock[] = [
+      { type: "paragraph", data: { text: "one" } },
+      { type: "header", data: { level: 1, text: "two" } },
+    ];
+    const serialized = [
+      { id: "caeS6__MbM", type: "paragraph", data: { text: "one" } },
+      { id: "drX9lVKPqi", type: "header", data: { level: 1, text: "two" } },
+    ] as unknown as FlowBlock[];
+
+    const doc: DocumentResponse = { ...baseDoc, blocks: stored };
+    expect(differs(doc, (state) => { state.blocks = serialized; })).toBe(false);
+
+    // Block data key order is not stable between the store's JSON and the
+    // editor's re-serialization, so order alone must not read as a change.
+    const reordered = [
+      { id: "A", type: "paragraph", data: { text: "one" } },
+      { id: "B", type: "header", data: { text: "two", level: 1 } },
+    ] as unknown as FlowBlock[];
+    expect(differs(doc, (state) => { state.blocks = reordered; })).toBe(false);
+
+    // Regenerated ids on every render stay clean too.
+    const reSerialized = [
+      { id: "ZZZZZZZZZZ", type: "paragraph", data: { text: "one" } },
+      { id: "YYYYYYYYYY", type: "header", data: { level: 1, text: "two" } },
+    ] as unknown as FlowBlock[];
+    expect(differs(doc, (state) => { state.blocks = reSerialized; })).toBe(false);
+
+    // Real content still reads as dirty: text, order, type, and count.
+    expect(differs(doc, (state) => {
+      state.blocks = [{ id: "A", type: "paragraph", data: { text: "edited" } }, serialized[1]!] as unknown as FlowBlock[];
+    })).toBe(true);
+    expect(differs(doc, (state) => {
+      state.blocks = [serialized[1]!, serialized[0]!] as unknown as FlowBlock[];
+    })).toBe(true);
+    expect(differs(doc, (state) => { state.blocks = [serialized[0]!] as unknown as FlowBlock[]; })).toBe(true);
+    const singleBlock: DocumentResponse = { ...baseDoc, blocks: [stored[0]!] };
+    expect(differs(singleBlock, (state) => {
+      state.blocks = [{ id: "A", type: "quote", data: { text: "one" } }] as unknown as FlowBlock[];
+    })).toBe(true);
+  });
+
   it("reads link edits of every kind as dirty and an untouched panel as clean", () => {
     const withLinks: DocumentResponse = {
       ...baseDoc,

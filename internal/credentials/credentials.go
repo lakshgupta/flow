@@ -18,9 +18,6 @@ const (
 // DefaultAlias is used when no alias is specified.
 const DefaultAlias = "default"
 
-// DefaultServiceAlias is an alias for DefaultAlias for Jira/Aha configs (kept for compatibility with config package).
-const DefaultServiceAlias = DefaultAlias
-
 // Store holds per-service, per-alias credentials.
 // YAML shape:
 //
@@ -45,8 +42,9 @@ type ServiceCredentials struct {
 	Token string `yaml:"token,omitempty"`
 }
 
-// Path returns the legacy global credentials file path: $XDG_CONFIG_HOME/flow/credentials
-// (UserConfigDir/flow/credentials). Prefer PathForWorkspace for per-workspace storage.
+// Path returns the user-level credentials file path: $XDG_CONFIG_HOME/flow/credentials
+// (UserConfigDir/flow/credentials). It is only used when no workspace config
+// directory is available; prefer PathForWorkspace.
 func Path() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -71,7 +69,8 @@ func PathForWorkspace(configDir string, env []string) string {
 	return p
 }
 
-// PathForTest allows overriding the path in tests via env.
+// pathForEnv resolves the credentials path for an explicit env slice, honoring
+// FLOW_CREDENTIALS_PATH so tests can redirect storage.
 func pathForEnv(env []string) string {
 	if p, ok := envOverride(env); ok {
 		return p
@@ -227,9 +226,6 @@ func (s *Store) Get(service, alias string) (ServiceCredentials, bool) {
 // Set stores credentials for service/alias.
 func (s *Store) Set(service, alias, email, token string) {
 	alias = normalizeAlias(alias)
-	if alias == "" {
-		alias = DefaultServiceAlias
-	}
 	cred := ServiceCredentials{Email: strings.TrimSpace(email), Token: strings.TrimSpace(token)}
 	if m, ok := serviceMap(s, service, true); ok {
 		m[alias] = cred

@@ -306,7 +306,6 @@ const ActiveHomePanel = memo(function ActiveHomePanel({
               actions.openThreadAsset(homeThreadDocumentId, "", assetHref, assetName, kind);
             }}
             onScrollCompleted={actions.clearEditorScrollTarget}
-            placeholder="Start writing…"
             scrollToHeadingSlug={editorScrollTarget}
             value={homeFormState.body}
           />
@@ -556,7 +555,6 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
                 }}
                 ref={setEditorHandle}
                 onScrollCompleted={actions.clearEditorScrollTarget}
-                placeholder="Edit the Taskfile YAML in the code block"
                 scrollToHeadingSlug={editorScrollTarget}
                 value={commandTaskfileInSection(formState.body)}
                 searchQuery={searchQuery}
@@ -582,7 +580,6 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
                 }}
                 ref={setEditorHandle}
                 onScrollCompleted={actions.clearEditorScrollTarget}
-                placeholder="Type / for headings, lists, quotes, links, and highlights"
                 scrollToHeadingSlug={editorScrollTarget}
                 value={formState.body}
                 searchQuery={searchQuery}

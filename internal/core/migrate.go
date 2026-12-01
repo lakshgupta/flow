@@ -1085,13 +1085,27 @@ func markdownBodyToBlocks(document markdown.Document) []blockjson.Block {
 // does not model as columns, so export can restore them.
 func encodeFrontmatter(document markdown.Document) (string, error) {
 	common := document.MetadataCommon()
+
+	// A document without tags encodes `[]`, the same canonical form the store's
+	// own tags_json column uses (see store.encodeTags). Rendering `null` here
+	// instead made the encoding depend on where the document came from: tags are
+	// decoded from the tags_json column, which turns no tags into an empty slice,
+	// so re-encoding a stored document produced `[]`. The two forms differ as
+	// bytes, so a save that changed nothing still rewrote the row and everything
+	// derived from it. Every other preserved field already round-trips: `links`
+	// and `env` decode through frontmatter and keep null distinct from empty.
+	tags := common.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+
 	fields := map[string]any{
 		"id":          common.ID,
 		"type":        string(common.Type),
 		"graph":       common.Graph,
 		"title":       common.Title,
 		"description": common.Description,
-		"tags":        common.Tags,
+		"tags":        tags,
 		"createdAt":   common.CreatedAt,
 		"updatedAt":   common.UpdatedAt,
 	}
@@ -1146,21 +1160,40 @@ func MarkdownFromBlockJSON(raw string) (string, error) {
 // MarkdownDocumentFromStore rebuilds a typed markdown document from a store
 // record, so store-backed readers return the same model the file reader did.
 func MarkdownDocumentFromStore(record store.Document) (markdown.Document, error) {
-	return markdownDocumentFromStore(record)
+	return markdownDocumentFromStoreRecord(record, true)
 }
 
-// markdownDocumentFromStore rebuilds a markdown document from a store record.
+// MarkdownDocumentMetadataFromStore rebuilds a typed document's identity from a
+// store record without decoding its body JSON. Callers that only need id, type,
+// graph, title, path and links — inline-reference resolution and the symmetric
+// note-graph view — avoid the per-document block-to-markdown conversion that
+// dominates a full workspace read.
+func MarkdownDocumentMetadataFromStore(record store.Document) (markdown.Document, error) {
+	return markdownDocumentFromStoreRecord(record, false)
+}
+
+// markdownDocumentFromStore is the full decode used by readers that need bodies.
 func markdownDocumentFromStore(record store.Document) (markdown.Document, error) {
-	var blocks []blockjson.Block
-	if strings.TrimSpace(record.BodyJSON) != "" {
-		if err := json.Unmarshal([]byte(record.BodyJSON), &blocks); err != nil {
-			return nil, fmt.Errorf("core: decode block json: %w", err)
+	return markdownDocumentFromStoreRecord(record, true)
+}
+
+// markdownDocumentFromStoreRecord rebuilds a markdown document from a store
+// record. decodeBody controls whether the block JSON is decoded into the body;
+// metadata-only callers leave it empty, which is all identity consumers read.
+func markdownDocumentFromStoreRecord(record store.Document, decodeBody bool) (markdown.Document, error) {
+	body := ""
+	if decodeBody {
+		var blocks []blockjson.Block
+		if strings.TrimSpace(record.BodyJSON) != "" {
+			if err := json.Unmarshal([]byte(record.BodyJSON), &blocks); err != nil {
+				return nil, fmt.Errorf("core: decode block json: %w", err)
+			}
 		}
-	}
-	body := blockjson.BlocksToMarkdown(blocks)
-	if body != "" && !strings.HasSuffix(body, "\n") {
-		// Markdown files end with a newline; the block codec drops it.
-		body += "\n"
+		body = blockjson.BlocksToMarkdown(blocks)
+		if body != "" && !strings.HasSuffix(body, "\n") {
+			// Markdown files end with a newline; the block codec drops it.
+			body += "\n"
+		}
 	}
 
 	fields := map[string]any{}

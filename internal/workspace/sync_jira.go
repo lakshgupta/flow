@@ -449,6 +449,6 @@ func jiraIssueBody(issue core.JiraIssue, syncedAt time.Time) string {
 	}
 	builder.WriteString(fmt.Sprintf("**Last synced:** %s\n\n", syncedAt.Format(time.RFC3339)))
 	builder.WriteString(strings.TrimSpace(issue.Description))
-	builder.WriteString("\n\n<!-- Mirrored from Jira by flow sync jira. Read-only: edits are overwritten on the next sync. -->\n")
+	builder.WriteString("\n\n<!-- Mirrored from Jira by flow sync --service jira. Read-only: edits are overwritten on the next sync. -->\n")
 	return builder.String()
 }
