@@ -3,7 +3,6 @@ package workspace
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lex/flow/internal/buildinfo"
@@ -69,7 +68,7 @@ func TestEnsureInitializedCreatesWorkspaceBaseline(t *testing.T) {
 	}
 }
 
-func TestEnsureInitializedSnapshotsBeforeVersionUpgrade(t *testing.T) {
+func TestEnsureInitializedDiscardsSnapshotAfterVersionUpgrade(t *testing.T) {
 	t.Parallel()
 
 	root, err := ResolveLocal(t.TempDir())
@@ -97,21 +96,10 @@ func TestEnsureInitializedSnapshotsBeforeVersionUpgrade(t *testing.T) {
 		t.Fatalf("EnsureInitialized() second run error = %v", err)
 	}
 
-	backupsDir := filepath.Join(root.ConfigDirPath, BackupsDirName)
-	entries, err := os.ReadDir(backupsDir)
-	if err != nil {
-		t.Fatalf("ReadDir(backups) error = %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("snapshot count = %d, want 1", len(entries))
-	}
-	if !strings.HasPrefix(entries[0].Name(), "0.0.1-") {
-		t.Fatalf("snapshot dir = %q, want a 0.0.1- prefix", entries[0].Name())
-	}
-
-	snapshotDir := filepath.Join(backupsDir, entries[0].Name())
-	if _, err := os.Stat(filepath.Join(snapshotDir, "flow.db")); err != nil {
-		t.Fatalf("snapshot database missing: %v", err)
+	// The snapshot is transient: it exists only through the migration, so a
+	// successful upgrade leaves no second copy of the database behind.
+	if entries := backupEntries(t, root); len(entries) != 0 {
+		t.Fatalf("snapshots after a successful upgrade = %v, want none", entries)
 	}
 
 	// The recorded version advances only after a successful initialization.
@@ -170,8 +158,9 @@ func TestVersionReadFallsBackToLegacyFileAndRecordRemovesIt(t *testing.T) {
 // TestEnsureInitializedMigratesUsingTheLegacyVersionFile covers the transition
 // end to end: a workspace whose store is still at the previous schema and whose
 // version is only in the legacy file reads that version without migrating,
-// snapshots the pre-migration database under that version, migrates, records
-// the running version in the store, and deletes the legacy file.
+// takes a pre-migration snapshot under that version, migrates, discards the
+// snapshot, records the running version in the store, and deletes the legacy
+// file.
 func TestEnsureInitializedMigratesUsingTheLegacyVersionFile(t *testing.T) {
 	t.Parallel()
 
@@ -229,20 +218,10 @@ func TestEnsureInitializedMigratesUsingTheLegacyVersionFile(t *testing.T) {
 		t.Fatalf("EnsureInitialized() error = %v", err)
 	}
 
-	// Exactly one snapshot, named after the version the legacy file recorded,
-	// and taken from the pre-migration database.
-	entries, err := os.ReadDir(filepath.Join(root.ConfigDirPath, BackupsDirName))
-	if err != nil {
-		t.Fatalf("ReadDir(backups) error = %v", err)
-	}
-	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "0.9.0-") {
-		t.Fatalf("snapshots = %v, want exactly one 0.9.0- snapshot", entries)
-	}
-	snapshotDatabase := filepath.Join(root.ConfigDirPath, BackupsDirName, entries[0].Name(), "flow.db")
-	if snapshotVersion, err := store.SchemaVersionAt(snapshotDatabase); err != nil {
-		t.Fatalf("SchemaVersionAt(snapshot) error = %v", err)
-	} else if snapshotVersion != 6 {
-		t.Fatalf("snapshot schema version = %d, want the pre-migration 6", snapshotVersion)
+	// The snapshot protected the migration and is discarded once the migration
+	// and version record succeed, so no duplicate database is left behind.
+	if entries := backupEntries(t, root); len(entries) != 0 {
+		t.Fatalf("snapshots after a successful migration = %v, want none", entries)
 	}
 
 	// The workspace store migrated, recorded the running version, and dropped

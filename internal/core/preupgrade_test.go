@@ -310,6 +310,51 @@ func TestRunPreUpgradeRestoresFromSnapshot(t *testing.T) {
 	}
 }
 
+func TestDiscardPreUpgradeSnapshotRemovesSnapshotAndEmptyBackupsDir(t *testing.T) {
+	t.Parallel()
+
+	backupsDir := filepath.Join(t.TempDir(), "backups")
+	snapshotDir := filepath.Join(backupsDir, "0.11.0-20260101T000000.000000000Z")
+	if err := os.MkdirAll(snapshotDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(snapshot) error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(snapshotDir, "flow.db"), []byte("db"), 0o644); err != nil {
+		t.Fatalf("WriteFile(snapshot database) error = %v", err)
+	}
+
+	if err := DiscardPreUpgradeSnapshot(""); err != nil {
+		t.Fatalf("DiscardPreUpgradeSnapshot(empty) error = %v, want a no-op", err)
+	}
+	if err := DiscardPreUpgradeSnapshot(snapshotDir); err != nil {
+		t.Fatalf("DiscardPreUpgradeSnapshot() error = %v", err)
+	}
+
+	if _, err := os.Stat(snapshotDir); !os.IsNotExist(err) {
+		t.Fatalf("snapshot still present after discard: %v", err)
+	}
+	// An empty backups directory is removed too, so a successful upgrade leaves
+	// no trace of the rollback copy.
+	if _, err := os.Stat(backupsDir); !os.IsNotExist(err) {
+		t.Fatalf("empty backups directory left behind: %v", err)
+	}
+}
+
+func TestDiscardPreUpgradeSnapshotRefusesPathOutsideABackupsDir(t *testing.T) {
+	t.Parallel()
+
+	directory := filepath.Join(t.TempDir(), "content")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+
+	if err := DiscardPreUpgradeSnapshot(directory); err == nil {
+		t.Fatal("DiscardPreUpgradeSnapshot(directory) error = nil, want a refusal")
+	}
+	if _, err := os.Stat(directory); err != nil {
+		t.Fatalf("refused path was removed: %v", err)
+	}
+}
+
 func TestRunPreUpgradeNoOpForFreshWorkspace(t *testing.T) {
 	t.Parallel()
 

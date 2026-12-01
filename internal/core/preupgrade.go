@@ -240,6 +240,41 @@ func preUpgradeReason(versionChanged bool, pendingMigration bool) string {
 	}
 }
 
+// DiscardPreUpgradeSnapshot removes a rollback snapshot once the upgrade it
+// guarded has completed successfully.
+//
+// A snapshot is only useful while the new binary is opening and migrating the
+// store: afterwards it duplicates content the canonical database already holds,
+// so keeping it grows the workspace by the size of its own database on every
+// upgrade. Callers therefore discard it on the success path and leave it in
+// place when the migration failed.
+//
+// The path must be a snapshot directory directly under a `backups` directory;
+// anything else is refused, so a bad result can never become an arbitrary
+// recursive delete. A missing snapshot is not an error, because a concurrent
+// run may already have discarded it.
+func DiscardPreUpgradeSnapshot(snapshotPath string) error {
+	trimmed := strings.TrimSpace(snapshotPath)
+	if trimmed == "" {
+		return nil
+	}
+
+	cleaned := filepath.Clean(trimmed)
+	if filepath.Base(filepath.Dir(cleaned)) != "backups" {
+		return fmt.Errorf("core: refuse to discard %q: not a snapshot under a backups directory", snapshotPath)
+	}
+
+	if err := os.RemoveAll(cleaned); err != nil {
+		return fmt.Errorf("core: discard pre-upgrade snapshot: %w", err)
+	}
+
+	// Drop the backups directory too when this was its last entry, so a
+	// successful upgrade leaves no empty shell behind. It stays when another
+	// snapshot or an archived legacy flow.yaml still lives there.
+	_ = os.Remove(filepath.Dir(cleaned))
+	return nil
+}
+
 // versionLabel renders a filesystem-safe snapshot prefix, defaulting to
 // "unknown" so an unrecorded prior version still produces a stable directory.
 func versionLabel(version string) string {

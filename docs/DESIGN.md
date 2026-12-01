@@ -1,78 +1,146 @@
 # Design — Visual Language & Styling Guide
 
-This document is the canonical source of truth for Flow's UI look and feel: palette, typography, spacing, surfaces, and component styling rules. Keep it in sync when the visual language changes. Design decisions are recorded in the Flow design graph (see [design/20260806-001-FEAT-ui-pastel-notion-lookfe](../.flow/data/content/design/20260806-001-FEAT-ui-pastel-notion-lookfe/)).
+This document is the canonical source of truth for Flow's UI look and feel: palette, typography, spacing, surfaces, and component styling rules. Keep it in sync when the visual language changes. Design decisions are recorded in the Flow design graph as `design/20260806-001-FEAT-ui-pastel-notion-lookfe` (in the workspace store; read it with `flow node list --graph design/20260806-001-FEAT-ui-pastel-notion-lookfe` or in the GUI).
 
 ## Design Direction
 
 Flow is a note-taking and planning app. The UI follows a **sleek, modern, pastel** aesthetic inspired by Notion and Evernote:
 
-- **Flat, quiet surfaces** — hairline borders over heavy shadows. Depth is expressed with tinted fills and layering, not drop shadows. Elevation is a contract, not a per-component choice: `--shadow-card: none` for every card/panel, and `--shadow-float` (whisper-soft) only for layers that truly float — menus, popovers, the editor bubble. Gradients and coloured glows are not used for chrome.
+- **Flat, quiet surfaces** — hairline borders instead of heavy shadows. Depth is expressed with tinted fills and layering. Elevation is a contract, not a per-component choice: `--shadow-card` is `none` for every card, menu, and dialog, and only genuinely floating layers get a whisper-soft shadow (see [Elevation](#elevation)). Gradients are reserved for the brand wordmark and the sidebar's constellation backdrop; chrome does not use gradients or coloured glows.
 - **Pastel palette** — soft, low-saturation colors; the primary color is a pastel indigo/lavender rather than a saturated one.
 - **No wasted space** — compact frames, slim headers, tight sidebar rows, contiguous panels. Every pixel either shows content or separates it.
 - **Focus on the writing surface** — the document editor is the hero; chrome is secondary.
 
 ## Palette
 
-All color tokens are defined as CSS custom properties in `frontend/src/styles.css` (`:root` for light, `.dark` for dark). Components must use the semantic tokens (`--background`, `--card`, `--primary`, `--muted`, ...), never raw hex values, so theme switching keeps working.
+All color tokens are CSS custom properties in `frontend/src/styles.css` (`:root` for light, `.dark` for dark). Components must use the semantic tokens, never raw hex values, so theme switching keeps working. The only hardcoded hex values are inside the token definitions themselves and the editor ink palette (which is mirrored from `frontend/src/lib/editorInkPalette.ts`).
 
-### Light theme
+### Light theme (`:root`)
 
 | Token | Value | Use |
 |---|---|---|
-| `--background` | warm off-white (e.g. `#faf9f7` family) | app canvas behind panels |
-| `--card` / `--popover` | white (`#ffffff`) | cards, popovers, dialogs |
-| `--primary` | pastel indigo ~`#7c8cf8` | primary buttons, active states, focus rings, graph edges |
-| `--primary-hover` | slightly deeper lavender | primary hover |
-| `--accent` | pastel tint (mint/lavender family) | selected/hover fills |
-| `--secondary` / `--muted` | soft neutral (`#f4f4f5` family) | secondary surfaces |
-| `--muted-foreground` | soft gray (`#71717a` family) | secondary text, icons, placeholders |
-| `--border` | hairline rgba black (~8%) | separators, card borders |
-| `--success` / `--warn` / `--destructive` | pastel-tinted greens/ambers/reds | status colors with matching soft backgrounds |
+| `--background` | `#faf9f7` | app canvas behind panels |
+| `--foreground` | `#18181b` | primary text |
+| `--card`, `--popover` | `#ffffff` | cards, popovers, dialogs |
+| `--primary` | `#7c8cf8` | primary buttons, active states, focus rings, graph edges |
+| `--primary-hover` | `#6a7cf5` | primary hover |
+| `--primary-foreground` | `#ffffff` | text on primary fills |
+| `--secondary`, `--muted` | `#f4f4f5` | secondary surfaces |
+| `--muted-foreground` | `#71717a` | secondary text, icons, placeholders |
+| `--accent` | `#e4e0f7` | selected/hover fills |
+| `--accent-foreground` | `#4c3f9e` | text on accent fills |
+| `--border` | `rgba(0, 0, 0, 0.08)` | separators, card borders |
+| `--input` | `rgba(0, 0, 0, 0.12)` | input outlines |
+| `--ring` | `#7c8cf8` | focus ring |
+| `--success` / `--warn` / `--destructive` | `#34c9a0` / `#f2a33b` / `#f2706b` | status colors, with `*-soft` tinted backgrounds |
+| `--badge-bg` / `--badge-fg` | `rgba(124, 140, 248, 0.12)` / `#6a7cf5` | badges and chips |
 
-Pastel accent family (used for graph directory colors, badges, charts):
+Chart palette: `--chart-1` `#7c8cf8`, `--chart-2` `#7fd1b9`, `--chart-3` `#f291b2`, `--chart-4` `#f2c14e`, `--chart-5` `#7ab8f5`.
 
-- Mint `#d7f2e6` / `#7fd1b9`
-- Sky `#dbeafe` / `#7ab8f5`
-- Lavender `#e4e0f7` / `#8b7cf8`
-- Blush `#fde2e8` / `#f291b2`
-- Butter `#fdf0d5` / `#f2c14e`
+Panel surfaces come from semantic aliases rather than ad-hoc colors: `--bg-paper` (content), `--bg-panel` (page), `--bg-rail` (sidebar), `--bg-accent`, `--bg-muted-soft`, plus the warm family (`--surface-warm`, `--surface-warm-soft`, `--surface-warm-alt`, `--surface-warm-glow`) and `--warm-border` used by the shell and sidebar.
 
-### Dark theme
+### Dark theme (`.dark`)
 
-Same structure under `.dark`, desaturated: near-black surfaces (`#141417` family), pastel accents used sparingly for emphasis (tinted borders, subtle fills), text `#fafafa`. Contrast on dark surfaces must remain readable — verify pastel accents against `#141417`.
+Same structure, desaturated: near-black page (`#0b0b0e`), raised surfaces `#141417`, text `#fafafa`. Contrast must stay readable — verify pastel accents against `#0b0b0e`/`#141417`.
+
+| Token | Value |
+|---|---|
+| `--background` | `#0b0b0e` |
+| `--foreground` | `#fafafa` |
+| `--card`, `--popover` | `#141417` |
+| `--primary` / `--primary-hover` | `#8b7cf8` / `#9c90fa` |
+| `--secondary`, `--muted` | `#27272a` |
+| `--muted-foreground` | `#a1a1aa` |
+| `--accent` / `--accent-foreground` | `rgba(124, 140, 248, 0.16)` / `#c9c2f7` |
+| `--border` / `--input` | `rgba(63, 63, 70, 0.5)` / `rgba(63, 63, 70, 0.7)` |
+| `--chart-1` … `--chart-5` | `#8b7cf8`, `#34c9a0`, `#f291b2`, `#f2c14e`, `#7ab8f5` |
+
+### Graph directory colors
+
+Graph tinting is a separate named palette in `frontend/src/lib/graphColors.ts` (`GRAPH_DIRECTORY_COLOR_OPTIONS`). It has nine ids; the same hex applies in both themes, and components pass it down as the `--graph-node-color` custom property.
+
+| Id | Label | Hex |
+|---|---|---|
+| `rose` | Rose | `#d8879d` |
+| `peach` | Peach | `#df9d78` |
+| `amber` | Amber | `#d7af63` |
+| `lemon` | Lemon | `#c0b75d` |
+| `mint` | Mint | `#78b592` |
+| `sage` | Sage | `#91ac78` |
+| `sky` | Sky | `#7baed1` |
+| `lilac` | Lilac | `#a48fd7` |
+| `blush` | Blush | `#d392aa` |
+
+Rules:
+
+- Set colors with `flow configure --graph-color <graph>=<color>` (validated against the nine ids) or the graph row menu in the GUI.
+- The nearest colored ancestor wins: `project` colored rose still tints `project/feature/auth` unless that path has its own color.
+- Tinted surfaces are derived from the hex at render time (`graph-canvas-node-tinted`, `graph-tree-row-colored`) — never paint a flat hex fill.
+- Graph edges: `--graph-edge` (`#7c8cf8`) with `--graph-edge-dim` / `--graph-edge-hover` for inactive and hovered states; reference edges use `--graph-reference-edge` (`#8b7cf8`).
+
+### Editor ink palette
+
+The inline text-color tool stores tones by name and renders them through tokens, so the stored value and the rendered color cannot drift:
+
+| Tone | Light | Dark |
+|---|---|---|
+| red | `#c0392b` | `#f87171` |
+| amber | `#a16207` | `#fbbf24` |
+| green | `#15803d` | `#4ade80` |
+| teal | `#0f766e` | `#2dd4bf` |
+| violet | `#6d28d9` | `#c4b5fd` |
+| slate | `#475569` | `#94a3b8` |
+
+Highlight is `--flow-highlight-bg`, a `color-mix` of `#f2c14e` at 55% (light) / 28% (dark). The tone list, variable names, and values live in `frontend/src/lib/editorInkPalette.ts`; the `:root`/`.dark` block mirrors it and `editorInkPalette.test.ts` asserts they match. The PDF export embeds the light-theme declarations from the same module.
+
+### Elevation
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--shadow-card` | `none` | `none` | every card, dialog, sheet, menu, command palette |
+| `--shadow-float` | `0 6px 18px rgba(24, 24, 27, 0.07)` | `0 8px 24px rgba(0, 0, 0, 0.35)` | menus, popovers, floating toolbars |
+| `--shadow-deep` | `0 6px 18px rgba(24, 24, 27, 0.07)` | `0 8px 24px rgba(0, 0, 0, 0.35)` | editor "Turn into"/ink bubble, hovered canvas quick-fix controls |
+
+The two float tokens carry the same value per theme; they are split by intent, not by depth. Do not add a new shadow value — pick the intent.
+
+### Radius and spacing
+
+- Radius: `--radius: 0.75rem` (cards, dialogs, menus), `--radius-sm: 4px`, `--radius-md: 12px`, `--radius-lg: 16px` (`--radius-xl` aliases it), `--radius-pill: 9999px` (chips, pills, pill buttons).
+- Spacing: 4px scale `--space-1` … `--space-6` = `0.25rem`, `0.5rem`, `0.75rem`, `1rem`, `1.25rem`, `1.5rem`.
+- Reading measure: `--reading-measure: 52rem`.
 
 ## Typography
 
-- **UI + body font:** Plus Jakarta Sans (loaded via Google Fonts in `frontend/index.html`). It is the app-wide font.
-- **Monospace:** IBM Plex Mono for code blocks and editor code.
-- **Brand wordmark:** Major Mono Display, used only for the "Flow" sidebar brand block. The wordmark is faux-bolded with a 1.25px text stroke (the typeface ships only a Regular weight) and sits in the sidebar hero over a **constellation backdrop** — a pastel SVG of connected graph nodes (nodes + edges + star sparkles) faded toward the bottom, echoing the graph canvas. The backdrop is a 560×88 tile painted at natural aspect (`auto 100%`, anchored left) — it fills the whole panel edge-to-edge at any width, reveals more sky as the panel is widened, and stays behind the wordmark; the hero fills the whole sidebar via a `minmax(0, 1fr)` header grid column. Light and dark variants tuned via `.shell-sidebar-brand-hero::before`.
-- Type scale and weights follow the existing conventions in `frontend/src/styles.css`; keep body text at a comfortable reading size with relaxed line-height in the editor.
+- **UI + body font:** Plus Jakarta Sans, self-hosted through `@fontsource/plus-jakarta-sans` (weights 300–700 plus italic 400, imported in `frontend/src/main.tsx`) and falling back to Inter and the system UI stack. There is no Google Fonts or other CDN request, so the web and desktop apps render offline.
+- **Monospace:** code blocks and editor code request IBM Plex Mono first, then `SFMono-Regular`/Menlo/monospace. No mono webfont ships, so most machines render the platform monospace.
+- **Brand wordmark:** Major Mono Display, loaded via a local `@font-face` from `frontend/src/assets/MajorMonoDisplay-Regular.ttf` and used only for the "Flow" sidebar brand block. It is faux-bolded with a 1.25px text stroke and clipped to a primary→lavender gradient (the typeface ships only a Regular weight). It sits in the sidebar hero over a **constellation backdrop** — a pastel SVG of connected graph nodes (nodes + edges + star sparkles) faded toward the bottom, echoing the graph canvas. The backdrop is a 560×88 tile painted at natural aspect (`auto 100%`, anchored left) so it fills the panel edge-to-edge at any width and reveals more sky as the panel widens; the hero spans the whole sidebar because `.shell-sidebar-header` is a single `minmax(0, 1fr)` grid column. Light and dark variants are tuned via `.shell-sidebar-brand-hero::before`.
+- Type scale and weights live in `frontend/src/styles.css`; keep body text at a comfortable reading size with relaxed line-height in the editor.
 
 ## Spacing & Layout
 
-- **App frame:** `.app-shell` outer padding is `0.5rem` (was `0.85rem`). Panels sit contiguous, separated by hairline borders, not floating cards.
-- **Header:** `.workspace-shell-header` min-height `2.6rem` (was `2.9rem`); flat, border-bottom only, ghost icon buttons.
-- **Sidebar rows:** `.ui-sidebar-menu-button` vertical padding ~`0.45rem`; active row = pastel-tinted fill + subtle left accent; flat (no shadow). The brand hero is a slim band (`4.25rem` min-height) and section headers keep `0.9rem` bottom spacing so the rail reads as one continuous list instead of stacked blocks.
-- **Cards:** borders yes, no shadow (`--shadow-card` is `none`). Remove nested card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
-- **Radius:** keep the existing token scale (`--radius`, `--radius-sm/md/lg`, `--radius-pill`). Pills are fine for buttons and chips.
-- **Editor:** the block and toolbar columns share one centred reading measure, `--reading-measure: 52rem` (Editor.js's own 650px cap is lifted — too narrow for tables, too wide to read — and replaced by this token). Per-graph pastel tint (`graphDirectoryColors`) applies to documents and graph canvas nodes.
+- **App frame:** `.app-shell` padding is `0.5rem`. Panels sit contiguous, separated by hairline borders, not floating cards.
+- **Header:** `.workspace-shell-header` min-height `2.6rem`, padding `0.36rem 0.9rem`; flat, `--surface-warm` background, border-bottom only, ghost icon buttons.
+- **Sidebar rows:** `.ui-sidebar-menu-button` padding `0.45rem 0.75rem`, radius `0.75rem`, transparent border. Hover = `--accent`-tinted fill plus a warm border. Active (`-active`) = `--surface-warm-glow` fill with a primary-tinted border and `box-shadow: none` — no left accent bar, no shadow.
+- **Brand hero:** `.shell-sidebar-brand-hero` min-height `4.25rem`, padding `0.85rem 1.1rem 0.5rem`. Section headers keep `0.9rem` bottom spacing so the rail reads as one continuous list instead of stacked blocks.
+- **Cards:** borders yes, shadow no (`--shadow-card: none`). Do not nest card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
+- **Editor:** the block and toolbar columns share one centred reading measure, `--reading-measure: 52rem` — `.flow-editor-content .ce-block__content` and `.ce-toolbar__content` both `max-width: var(--reading-measure)`, which lifts Editor.js's 650px cap (too narrow for tables, too wide to read). Per-graph pastel tint applies to graph tree rows and canvas nodes through `--graph-node-color`.
 
 ## Component Rules
 
-- Buttons: primary = pastel indigo fill, white text; secondary/ghost = transparent with border or soft neutral fill. Use pills (radius pill) as today.
-- Badges/chips: pastel-tinted backgrounds with matching foreground (e.g. `--badge-bg`/`--badge-fg` pattern).
-- Focus states: 2px `--ring` outline (pastel indigo), `outline-offset: 2px`.
-- Graph canvas nodes: soft pastel fills with tinted borders matching the node's graph directory color; edges colored but dimmed (`--graph-edge-dim`).
-- Menus/popovers: white (`--popover`) with a hairline border and `--shadow-float` — the only elevation token in the system; keep the existing `fadeIn` animation.
-- Overlays/modals: keep the existing backdrop blur; contents on `--popover` background.
+- Buttons: primary = pastel indigo fill with `--primary-foreground` text; secondary/ghost = transparent with a border or a soft neutral fill. Pills (`--radius-pill`) stay where they already are; cards and inputs use the radius scale.
+- Badges/chips: `--badge-bg` / `--badge-fg` pastel pair, or a `*-soft` status tint with matching foreground.
+- Focus states: 2px `--ring` outline, `outline-offset: 2px`.
+- Graph canvas nodes: soft pastel tint from the node's graph directory color (`--graph-node-color`, applied by `graph-canvas-node-tinted`); edges colored but dimmed (`--graph-edge-dim`), reference edges via `--graph-reference-edge-dim`.
+- Menus/popovers: `--popover` surface, hairline border, `--shadow-float`; keep the existing `fadeIn` animation. The editor bubble (`--shadow-deep`) is the only other floating shadow.
+- Overlays/modals: keep the existing backdrop blur; contents on `--popover` with `--shadow-card: none`.
 
 ## Dark Mode
 
-Toggle via the theme system (`lib/theme.tsx`, `.dark` class on `<html>`). Every component must define a dark equivalent through the token system — never hardcode light-only colors in components.
+Toggle via the theme system (`frontend/src/lib/theme.tsx`, `.dark` class on `<html>`). Every component must get its dark treatment from the token system — never hardcode light-only colors in components. The Tailwind `dark:` variant is rebased on the `.dark` class (`@custom-variant dark`) so utilities follow the app theme rather than the OS preference.
 
 ## Change Management
 
-- Token changes belong in `frontend/src/styles.css` `:root`/`.dark` blocks.
+- Token changes belong in `frontend/src/styles.css` `:root`/`.dark` blocks; ink-palette changes must also update `frontend/src/lib/editorInkPalette.ts` (the test enforces the mirror).
 - Class-level style changes must keep component structure intact (no markup changes just for styling).
 - After any visual change, run `cd frontend && npm test` and regenerate visual regression baselines (`npm run test:visual`), confirming the diffs are the intended restyle.
 - Update this document and the Flow design graph when the visual language changes.
@@ -81,3 +149,4 @@ Toggle via the theme system (`lib/theme.tsx`, `.dark` class on `<html>`). Every 
 
 - [docs/architecture.md](architecture.md) — backend model and UI component arrangement.
 - [docs/reference.md](reference.md) — workspace layout and CLI reference.
+- `AGENTS.md` — names this document as the styling canon for feature work.

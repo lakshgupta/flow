@@ -16,7 +16,7 @@ This document explains the agent skill Flow ships for guiding AI agents through 
 
 ## Overview
 
-Flow is a local-first Markdown planning system. Agents (AI coding assistants) that work inside a Flow workspace need guidance to be effective:
+Flow is a local-first planning workspace whose records live in a canonical SQLite store (`.flow/flow.db`) and export to Markdown on demand. Agents (AI coding assistants) that work inside a Flow workspace need guidance to be effective:
 
 1. **How to record work** — the conventions for naming graphs, creating notes/tasks/commands, connecting them with edges, and tracking status and commit ids so the workspace stays a reliable system of record.
 2. **How to engineer the graph** — the discipline of treating the node/edge graph as a first-class, persistent, inspectable state: designing graph structure, executing work in dependency order, and committing only when the graph is coherent.
@@ -58,12 +58,12 @@ A stage-routing table at the top of the file maps each kind of work to its secti
 
 ### Purpose
 
-Make Flow the system of record for every design, planning, implementation, and commit action. The record-keeping protocol answers "**what** do I write, and **where**?" — it is the contract that keeps the `.flow/data/content/` document structure consistent across agents and sessions.
+Make Flow the system of record for every design, planning, implementation, and commit action. The record-keeping protocol answers "**what** do I write, and **where**?" — it is the contract that keeps the graph and document structure (stored under `data/content/` paths, exported to `.flow/data/content/`) consistent across agents and sessions.
 
-It exists because Markdown files alone do not enforce structure. Without a shared protocol, agents would invent their own directory layouts, node names, and status vocabularies, and the workspace would fragment. The protocol standardizes:
+It exists because free-form notes alone do not enforce structure. Without a shared protocol, agents would invent their own directory layouts, node names, and status vocabularies, and the workspace would fragment. The protocol standardizes:
 
 - **Graph convention** — two top-level graph roots, `design/` and `development/`, with mandatory sub-graph naming `YYYYMMDD-NNN-<type>-<title>` (types: `FEAT`, `BUG`, `FIX`, `REFACTOR`, `TEST`, `REVIEW`, `DOC`).
-- **Node semantics** — notes capture decisions, tasks carry status, commands are executable. Frontmatter `type` decides which.
+- **Node semantics** — notes capture decisions, tasks carry status, commands are executable. The stored document `type` decides which.
 - **Edge semantics** — relationships like `depends-on`, `evolves-from`, and `related` connect nodes with context-rich edges.
 - **Lifecycle** — task statuses (`Ready`, `Running`, `Done`, `Success`, `Failed`, `Interrupted`) and the rule that committed tasks record their git commit hash.
 
@@ -79,7 +79,7 @@ The protocol defines three mandatory sub-protocols, each with a concrete CLI wor
 
 Each stage subsection in the skill is self-contained: it opens by describing what to review, lists the stage workflow steps, restates the record-keeping requirements specific to that stage, and prescribes a chat response structure the agent should follow while working. The nine stages:
 
-1. **Design (2.1)** — produce a feature proposal in chat, get user approval, then record the approved design as a design note node in `design/YYYYMMDD-NNN-<type>-<title>` (the graph is the design record; `home.md` is the evolving workspace manual).
+1. **Design (2.1)** — produce a feature proposal in chat, get user approval, then record the approved design as a design note node in `design/YYYYMMDD-NNN-<type>-<title>` (the graph is the design record; the Home document is the evolving workspace manual).
 2. **Plan (2.2)** — build a practical implementation plan from the approved architecture and record it as Flow task nodes with dependency edges. Every task body carries an acceptance-criteria section and an evidence-strategy line.
 3. **Implement (2.3)** — implement exactly one `Ready` task node per run, validate it, record an evidence section (tests run, outputs, commit ids), and advance its status to `Done`. Batch mode (see Roadmap) extends this across features.
 4. **Fix (2.4)** — identify root cause, apply the smallest credible fix, and validate before closing.
@@ -151,7 +151,7 @@ With the skill installed, every supported coding agent discovers it via `.agents
 ```bash
 flow roadmap                       # all features: progress, readiness gaps, next-ready queue
 flow roadmap --next                # self-contained packet for the next ready task
-flow roadmap next --claim --session alix   # claim it: Running + session stamp
+flow roadmap --next --claim --session alix  # claim it: Running + session stamp
 ```
 
 Ask the agent to plan several features at once ("plan these three features") — designs get approved and full task graphs recorded while feature notes stay `Planned`. Later, "start development of all planned features" runs batch mode: claim → implement → evidence → Done → repeat, across every planned feature, ordered by dependency layers. Multiple agents can work in parallel safely: claims prevent collisions, and stale claims older than four hours surface resume/revert/handoff options.
@@ -159,7 +159,7 @@ Ask the agent to plan several features at once ("plan these three features") —
 ### 4. Keep external context fresh (`pm` mode)
 
 ```bash
-flow configure --jira-host https://example.atlassian.net --jira-project PROJ
+flow sync configure --service jira --host https://example.atlassian.net --project PROJ
 flow sync --service jira
 ```
 
@@ -220,7 +220,7 @@ Beyond the papers above, three practical sources shaped the skill's design. Each
 
 | Source | Key idea | Where Flow applies it |
 |---|---|---|
-| **[Grove](https://github.com/alxshelepenok/grove)** (alxshelepenok/grove, `docs/skills/`) | A formal state machine for agent development: self-contained **execution packets** (`grove next` / `grove packet`), a machine-checkable **Definition of Ready**, typed **evidence records** per work-item type, assumptions/questions as first-class graph citizens, explicit **alignment triggers** (stop conditions), and **session claims** with stale detection plus resume/revert/handoff. | Roadmap batching adopted the strongest parts: `flow roadmap --next` emits self-contained execution packets; readiness gaps report missing acceptance criteria and open questions; task bodies carry acceptance criteria + evidence strategy with structured `Evidence:` lines per task type; batch mode has explicit stop conditions; claims stamp `session`/`session-at` frontmatter with 4-hour staleness surfacing resume/revert/handoff. Deliberately **not** adopted: Grove's single JSON lockfile, hard DoR gates, fitness functions, and Cynefin machinery — Flow keeps Markdown as the source of truth and never blocks writes at the index level. |
+| **[Grove](https://github.com/alxshelepenok/grove)** (alxshelepenok/grove, `docs/skills/`) | A formal state machine for agent development: self-contained **execution packets** (`grove next` / `grove packet`), a machine-checkable **Definition of Ready**, typed **evidence records** per work-item type, assumptions/questions as first-class graph citizens, explicit **alignment triggers** (stop conditions), and **session claims** with stale detection plus resume/revert/handoff. | Roadmap batching adopted the strongest parts: `flow roadmap --next` emits self-contained execution packets; readiness gaps report missing acceptance criteria and open questions; task bodies carry acceptance criteria + evidence strategy with structured `Evidence:` lines per task type; batch mode has explicit stop conditions; claims stamp `session`/`session-at` frontmatter with 4-hour staleness surfacing resume/revert/handoff. Deliberately **not** adopted: Grove's single JSON lockfile, hard DoR gates, fitness functions, and Cynefin machinery — Flow keeps the workspace store as the source of truth (with Markdown export) and never blocks writes at the index level. |
 | **[AGENTS.md](https://agents.md)** convention | A community-standard project file that coding agents read at session start for deterministic instructions and routing, independent of any single vendor. | Flow's deterministic skill-discovery channel: local installs write a marker-managed Flow section into the workspace `AGENTS.md` routing work stages to the installed skill, so loading does not rely on description matching alone. |
 | **Open agent-skills directory convention** (`.agents/skills/<name>/SKILL.md`, supported by Cursor, OpenAI Codex, OpenCode, Gemini CLI, Copilot/VS Code, Cline; Claude Code via bridges such as `npx skills`) | Portable skill packages with YAML frontmatter (`name`, `description`, …) where auto-loading is driven by the description field. | Flow's packaging and distribution model: the merged `SKILL.md` with frontmatter schema, the install-once lifecycle via `flow skill init`, cross-runtime discovery through `.agents/skills/`, and re-init-after-upgrade semantics. |
 

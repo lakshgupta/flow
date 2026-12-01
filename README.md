@@ -2,16 +2,16 @@
 
 Capture. Connect. Complete.
 
-Flow is a local Markdown-first workspace for notes, tasks, and execution commands.
+Flow is a local-first workspace for notes, tasks, and execution commands.
 
 You can use Flow as:
 
 - a personal or team note-taking application for engineering context,
-- a project planning board backed by plain files,
+- a project planning board built from linked notes and tasks,
 - a command runner linked to your work graph,
-- a browser UI over local Markdown documents.
+- a browser or desktop UI over the same local workspace.
 
-Flow keeps your records in `.flow/data/content` and rebuilds search/graph indexes from disk.
+Your records live in `.flow/flow.db` inside the repository — one SQLite file you can commit, back up, and carry with your code. `flow export` writes a plain Markdown mirror whenever you want one.
 
 ## Why Flow
 
@@ -23,34 +23,68 @@ Flow keeps these in one local system:
 - commands for repeatable operations,
 - links between nodes for traceability.
 
-Everything stays in your repository as Markdown.
+Everything stays in your repository: the canonical database is a single file next to your code, and the Markdown export gives you plain text on demand.
 
 ## 60-Second Start
 
+Flow needs a configured global workspace before it can initialize a project workspace (one time):
+
 ```bash
-# 1) In your project root
+flow -g configure --workspace ~/flow-workspace
+flow -g init
+```
+
+Then, in your project root:
+
+```bash
+# 1) Initialize the local workspace
 flow init
 
 # 2) Add one note and one task
-flow create note --file overview --graph design/20260502-001-FEAT-example --title "Feature overview"
+flow create note --file overview --graph design/20260502-001-NOTE-example --title "Feature overview"
 flow create task --file implement --graph development/20260502-001-FEAT-example --title "Implement feature" --status Ready
 
 # 3) Open the web service in the browser
 flow service
 ```
 
+`flow init` also registers the project with the global workspace, so it appears in the global GUI's workspace switcher.
+
 ## Core Concepts
 
-- Graph: A directory path under `.flow/data/content`.
-  Example: `development/20260502-001-FEAT-example`
-- Node: A Markdown document (`note`, `task`, or `command`).
-- ID: Derived as `<graph>/<file>` (without `.md`).
+- Graph: A directory path that groups related nodes (for example `development/20260502-001-FEAT-example`). Document paths are rooted at `.flow/data/content/<graph>/`.
+- Node: A `note`, `task`, or `command` document.
+- ID: Derived as `<graph>/<file>`.
 - Edge: A link between two nodes (`flow node connect ...`).
 
 Recommended convention:
 
 - Keep design notes in `design/YYYYMMDD-NNN-<type>-<title>`.
 - Keep plan/implementation tasks in `development/YYYYMMDD-NNN-<type>-<title>`.
+
+## Where Flow Stores Your Work
+
+| Path | Role |
+| --- | --- |
+| `.flow/flow.db` | Canonical workspace database: every note, task, command, link, revision, and workspace setting. Commit this. |
+| `.flow/config/flow.index` | Derived SQLite cache for search, graph views, and canvas positions. Rebuilt from `flow.db`; never edit or commit it. |
+| `.flow/data/` | Default source for `flow import`. Markdown snapshots land wherever `flow export --out <dir>` writes them. Export output, not the live record. |
+| `.flow/config/credentials` | Per-workspace tracker tokens and emails. Never commit. |
+| `.flow/config/backups/` | Transient pre-upgrade rollback snapshots. Removed as soon as the upgrade opens the store successfully; kept only when a migration fails. |
+
+Document bodies are stored as Editor.js block JSON, which is why the web and desktop editors round-trip rich content exactly. Markdown is the interchange and export format, not the write path.
+
+`flow init` writes `.flow/.gitignore` for the generated and private paths:
+
+```text
+config/flow.index
+config/flow.index.tmp*
+config/gui-server.json
+config/credentials
+logs/
+flow.db-wal
+flow.db-shm
+```
 
 ## Use Flow As A Notes App
 
@@ -62,7 +96,7 @@ flow create note --file decisions --graph design/20260502-001-NOTE-api --title "
 flow node connect --from design/20260502-001-NOTE-api/api-notes --to design/20260502-001-NOTE-api/decisions --graph design/20260502-001-NOTE-api --relationship related
 ```
 
-This gives you linked notes that are easy to browse in the GUI or query from CLI.
+This gives you linked notes that are easy to browse in the GUI or query from the CLI.
 
 ## Use Flow In A Git Project
 
@@ -71,35 +105,29 @@ Use Flow inside the same repository as your code.
 ```bash
 cd /path/to/your-repo
 flow init
-git add .flow/data/content .flow/data/home.md .flow/.gitignore
+git add .flow/flow.db .flow/.gitignore
 git commit -m "Initialize Flow workspace"
 ```
 
 Commit these:
 
-- `.flow/data/content/**`
-- `.flow/data/home.md`
-- `.flow/.gitignore`
+- `.flow/flow.db` — the canonical workspace
+- `.flow/.gitignore` — keeps generated files out of git
 
-Do not commit these generated files:
-
-- `.flow/config/flow.index`
-- `.flow/config/flow.index.tmp`
-- `.flow/config/gui-server.json`
-- `.flow/logs/`
+Everything in the ignore list above stays untracked. `.flow/data/` is the default `flow import` source and is only filled by `flow export --out .flow/data`; commit it if you want a plain-text mirror alongside the database.
 
 Typical workflow:
 
 1. Create/update notes and tasks for the feature.
-2. Implement code and update task status (`Ready` -> `Running` -> `Done` and terminal outcomes such as `Success`, `Failed`, or `Interrupted`).
+2. Implement code and update task status (`Ready` -> `Running` -> `Done`, plus terminal outcomes such as `Success`, `Failed`, or `Interrupted`).
 3. Record validation outcomes in notes.
-4. Commit code plus Flow updates together for traceable history.
+4. Commit code plus `.flow/flow.db` together for traceable history.
 
 ## Global vs Local Mode
 
 Flow has two workspace modes: **global** and **local**.
 
-**Global mode** is a single personal workspace that lives in your user config directory, independent of any project. Use it as a personal knowledge and task base that is always available regardless of which directory you are in.
+**Global mode** is a single personal workspace you point Flow at once, independent of any project. Use it as a personal knowledge and task base that is always available regardless of which directory you are in.
 
 **Local mode** ties a workspace to a specific project directory. The `.flow/` folder sits inside your repository, so workspace content travels with the code.
 
@@ -118,7 +146,7 @@ flow -g service
 
 ### Set Up a Local Workspace in a Project
 
-Before using local mode, the global workspace must be configured (the step above).
+The global workspace must be configured first (the step above).
 
 ```bash
 cd /path/to/your-repo
@@ -126,12 +154,10 @@ cd /path/to/your-repo
 # Initialize a local workspace and register it with the global GUI
 flow init
 
-# Open the local web service on its own port
+# Optionally give it its own port, then start it
 flow configure --gui-port 4318
 flow service
 ```
-
-`flow init` in a project directory registers the project automatically with the global workspace, so it shows up in the **global GUI's workspace switcher** without any extra steps.
 
 ### Using the Global GUI as a Workspace Hub
 
@@ -143,41 +169,37 @@ To see which workspaces are registered:
 flow -g workspace list
 ```
 
-If a local workspace was moved or deleted and should no longer appear, remove it from the list using the sidebar remove button in the global GUI, or re-register a new path with `flow init` from that directory.
+If a local workspace was moved or deleted, deregister it from **Settings → Workspaces** in the GUI, or re-register the new path with `flow init` from that directory.
 
-## Use flow skill In Project Work
+## Agent Skills
 
-`flow skill content` prints the Flow execution protocol used by agents and maintainers.
+Flow ships a record-keeping protocol for coding agents:
 
 ```bash
-flow skill content
+flow skill list                          # embedded skills and workspace modes
+flow skill content [--skill <name>]      # print a skill (default: flow)
+flow skill init [--mode dev|note|pm] [--local]
 ```
+
+`flow skill init` writes to `~/.agents/skills/` by default; `--local` (alias `--project`) writes `.agents/skills/` in the current workspace and maintains the managed Flow section of `AGENTS.md`. `--mode` composes the skill for a workspace style: `dev` (default) for the full stage workflow, `note` for free-form notebooks, `pm` for read-only mirrored tracker tickets.
 
 Recommended pattern:
 
 1. Run `flow skill content` when starting a new feature branch.
-2. Follow the protocol for design/planning/implementation/test/review/commit stages.
+2. Follow the protocol for the design, plan, implementation, test, review, and commit stages.
 3. When tasks are implemented and committed, record commit IDs on those task nodes.
 
 ## GUI
 
-Start the web service:
-
 ```bash
-flow service
+flow service            # start the web service and open it in the browser
+flow service stop       # stop the running service
+
+flow desktop            # start the desktop app in the background
+flow desktop stop       # stop the running desktop app
 ```
 
-Stop it:
-
-```bash
-flow service stop
-```
-
-Open the desktop app:
-
-```bash
-flow desktop
-```
+The web service listens on port 4317 by default; change it per workspace with `flow configure --gui-port <port>`. The desktop app is built with the `wails` build tag (release binaries include it — see [docs/build.md](docs/build.md)) and uses the same embedded frontend assets as the web service, so one frontend build serves both modes. On Windows the desktop app requires the WebView2 runtime.
 
 In both interfaces you can:
 
@@ -186,17 +208,49 @@ In both interfaces you can:
 - inspect links and neighbors,
 - arrange graph visuals.
 
-## CLI Quick Reference
+## CLI Reference
 
 ```bash
-flow --help
+# Workspace
 flow version
 flow init
-flow configure --gui-port 4317
-flow search parser
+flow configure --gui-port 4318
+flow -g workspace list
+
+# Documents
+flow create note --file overview --graph design/001 --title "Overview"
+flow create task --file implement --graph development/001 --title "Implement" --status Ready
+flow create command --file build --graph development/001 --name build --run "go build ./cmd/flow"
+flow update --path data/content/development/001/implement.md --status Done
+flow delete --path data/content/development/001/implement.md --force
+flow search parser --tag planning --type note --compact
+
+# Nodes and graph
 flow node list --feature development --status Ready --compact
 flow node read --id development/20260502-001-FEAT-example/implement
+flow node content --id development/20260502-001-FEAT-example/implement --line-start 1 --line-end 40
+flow node connect --from <node-id> --to <node-id> --graph development/20260502-001-FEAT-example --relationship depends-on
+flow node disconnect --from <node-id> --to <node-id> --graph development/20260502-001-FEAT-example
+flow graph path --from <node-id> --to <node-id>
+flow graph validate
+
+# Execution and roadmaps
 flow run build
+flow run build test
+flow run build --list
+flow roadmap --next
+flow roadmap --claim --session <token>
+
+# External trackers
+flow sync configure --service jira --host https://example.atlassian.net --project PROJ
+flow sync --service jira --alias default --project PROJ
+
+# Import and export
+flow export --out /tmp/flow-markdown
+flow import --dry-run
+
+# Agent skills
+flow skill content
 ```
 
 All commands and subcommands support help:
@@ -229,19 +283,17 @@ curl -fsSL https://github.com/lakshgupta/flow/releases/latest/download/flow-inst
 **Install a specific version**:
 
 ```bash
-curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.11.3/flow-install.sh
-chmod +x flow-install.sh && ./flow-install.sh 0.11.3
+curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.12.0/flow-install.sh
+chmod +x flow-install.sh && ./flow-install.sh 0.12.0
 ```
 
-**Or run the installer from a downloaded release archive checkout**:
+**Or run an already downloaded installer**, with or without a version:
 
 ```bash
 bash ./flow-install.sh
-bash ./flow-install.sh 0.11.3
-bash ./flow-install.sh v0.11.3
+bash ./flow-install.sh 0.12.0
+bash ./flow-install.sh v0.12.0
 ```
-
-Note: releases published before mid-2026 also shipped an `install.sh` asset; current releases no longer do — use `flow-install.sh`.
 
 If installing from a repository checkout:
 
@@ -251,50 +303,7 @@ bash ./scripts/install-local-release.sh
 
 ### Build From Source And Packages
 
-For detailed build steps (local app builds, release binaries, Linux `.deb`, and macOS `.dmg` packaging), see:
-
-- [docs/build.md](docs/build.md)
-
-## Running Flow
-
-### CLI
-
-All Flow commands work without starting any server:
-
-```bash
-flow init
-flow create note --graph design/001 --file overview --title "Overview"
-flow node list
-flow search "my query"
-```
-
-### Web service
-
-```bash
-# Start the service (opens a browser tab)
-flow service
-
-# Stop the service
-flow service stop
-```
-
-By default the server listens on port 4317. Change it with:
-
-```bash
-flow configure --gui-port 4318
-```
-
-### Desktop app
-
-Build the desktop binary first (see [docs/build.md](docs/build.md)), then launch it from a desktop terminal (not a VS Code snap terminal):
-
-```bash
-flow desktop
-```
-
-The desktop app uses the same embedded frontend assets as the web server, so only one frontend build is needed regardless of which mode you run.
-
-
+For detailed build steps (local app builds, release binaries, Linux `.deb`, and macOS `.dmg` packaging), see [docs/build.md](docs/build.md).
 
 ## Learn More
 

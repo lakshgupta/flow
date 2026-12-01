@@ -11,7 +11,9 @@ import (
 
 // TestGuardStoreUpgradeSnapshotsExplicitStoreBeforeMigration covers the
 // `--store` escape hatch: a command that targets a database outside the
-// workspace must not migrate it without a rollback point either.
+// workspace must not migrate it without a rollback point either. The guard takes
+// the snapshot, opens the target (which migrates it), and then discards the
+// snapshot, which only has to cover the migration.
 func TestGuardStoreUpgradeSnapshotsExplicitStoreBeforeMigration(t *testing.T) {
 	t.Parallel()
 
@@ -72,32 +74,20 @@ func TestGuardStoreUpgradeSnapshotsExplicitStoreBeforeMigration(t *testing.T) {
 		t.Fatalf("GuardStoreUpgrade(foreign) error = %v", err)
 	}
 
-	entries := backupEntries(t, root)
-	if len(entries) != 1 {
-		t.Fatalf("backups = %v, want exactly one snapshot for the pending migration", entries)
+	// The guard migrated the target after taking the snapshot, and discarded the
+	// transient rollback point so the workspace keeps no second copy.
+	if entries := backupEntries(t, root); len(entries) != 0 {
+		t.Fatalf("snapshots after a successful migration = %v, want none", entries)
 	}
-
-	snapshotDatabase := filepath.Join(root.ConfigDirPath, BackupsDirName, entries[0], "flow.db")
-	version, err := store.SchemaVersionAt(snapshotDatabase)
-	if err != nil {
-		t.Fatalf("SchemaVersionAt(snapshot) error = %v", err)
-	}
-	if version != 2 {
-		t.Fatalf("snapshot schema version = %d, want the pre-migration 2", version)
-	}
-
-	// The guard only copies: the target is still at version 2, so nothing was
-	// migrated before the rollback point existed.
-	version, err = store.SchemaVersionAt(foreignPath)
+	version, err := store.SchemaVersionAt(foreignPath)
 	if err != nil {
 		t.Fatalf("SchemaVersionAt(foreign) error = %v", err)
 	}
-	if version != 2 {
-		t.Fatalf("target schema version = %d, want 2 (the guard must not migrate)", version)
+	if version != store.TargetSchemaVersion() {
+		t.Fatalf("target schema version = %d, want %d", version, store.TargetSchemaVersion())
 	}
 
-	// Opening the store afterwards migrates it, and the rollback point survives
-	// the migration.
+	// The migration kept the content.
 	migrated, err := store.Open(foreignPath)
 	if err != nil {
 		t.Fatalf("store.Open(migrated) error = %v", err)
@@ -120,9 +110,6 @@ func TestGuardStoreUpgradeSnapshotsExplicitStoreBeforeMigration(t *testing.T) {
 	}
 	if documentCount == 0 {
 		t.Fatal("migration lost every document")
-	}
-	if _, err := os.Stat(snapshotDatabase); err != nil {
-		t.Fatalf("rollback point removed after migration: %v", err)
 	}
 }
 

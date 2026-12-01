@@ -15,7 +15,7 @@ import (
 
 // WorkspaceGitignoreContent is the canonical .flow/.gitignore content required
 // for derived artifacts, runtime logs, and per-workspace credentials.
-const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/credentials\nlogs/\nflow.db-wal\nflow.db-shm\n"
+const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/credentials\nconfig/backups/\nlogs/\nflow.db-wal\nflow.db-shm\n"
 
 // EnsureInitialized prepares the canonical workspace directories, config, home
 // document, and derived index so all transports observe consistent baseline
@@ -88,6 +88,10 @@ func GuardUpgrade(root Root) error {
 // The snapshot lands with the workspace's other backups, because the command
 // runs inside a workspace even when the store it targets does not. The
 // canonical database is skipped: resolving the workspace already guarded it.
+//
+// The snapshot is transient: the guard opens the target store (applying any
+// pending migration) and discards the snapshot once that succeeds. A failed
+// open leaves the snapshot in place as the rollback point for the retry.
 func GuardStoreUpgrade(root Root, storePath string) error {
 	if err := RelocateLegacyDatabase(root.FlowPath); err != nil {
 		return err
@@ -103,13 +107,28 @@ func GuardStoreUpgrade(root Root, storePath string) error {
 		return err
 	}
 
-	_, err = core.RunPreUpgrade(core.PreUpgradeRequest{
+	result, err := core.RunPreUpgrade(core.PreUpgradeRequest{
 		StorePath:   trimmed,
 		BackupsDir:  filepath.Join(root.ConfigDirPath, BackupsDirName),
 		FromVersion: fromVersion,
 		ToVersion:   buildinfo.ProjectVersion(),
 	})
-	return err
+	if err != nil || !result.Performed {
+		return err
+	}
+
+	// Opening the store performs the migration the snapshot guards. Discarding
+	// the snapshot before this could delete the only rollback point while the
+	// migration can still fail; discarding it later would leave a second copy of
+	// the database on disk for good.
+	database, err := store.Open(trimmed)
+	if err != nil {
+		return fmt.Errorf("migrate guarded store %s: %w", trimmed, err)
+	}
+	if err := database.Close(); err != nil {
+		return fmt.Errorf("close guarded store %s after migration: %w", trimmed, err)
+	}
+	return core.DiscardPreUpgradeSnapshot(result.SnapshotPath)
 }
 
 // sameFilePath reports whether two paths name the same file, comparing absolute
@@ -149,12 +168,21 @@ func ensurePreUpgradeSnapshotForFlow(flowPath string) error {
 	if err != nil {
 		return err
 	}
-	if result.Performed {
-		// The rollback point now exists on disk, so record the version: a repeated
-		// open in the same workspace state must not snapshot again.
-		return recordWorkspaceVersionForFlow(flowPath)
+	if !result.Performed {
+		return nil
 	}
-	return nil
+	// The rollback point now exists on disk, so record the version: a repeated
+	// open in the same workspace state must not snapshot again.
+	if err := recordWorkspaceVersionForFlow(flowPath); err != nil {
+		// Recording the version opens and migrates the store; when that fails the
+		// snapshot is still the rollback point for the next attempt.
+		return err
+	}
+	// The migration completed, so the snapshot no longer protects anything and
+	// must not linger as a second copy of the workspace's content. A failed
+	// removal is reported instead of ignored, otherwise the duplicate would go
+	// unnoticed until disk usage became a problem.
+	return core.DiscardPreUpgradeSnapshot(result.SnapshotPath)
 }
 
 // legacyVersionFileName is the pre-store marker file name. It is read only as a

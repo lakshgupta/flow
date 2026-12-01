@@ -7,6 +7,7 @@ tmp/
 config/flow.index.tmp*
 
 config/credentials
+config/backups/
 flow.db-wal
 flow.db-shm
 config/flow.db

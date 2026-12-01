@@ -9,43 +9,40 @@ This document keeps the detailed workspace, storage, and development reference m
 
 ## Workspace Layout
 
-- `.flow/data/home.md` — workspace home document
-- `.flow/data/content/<graph>/` — graph-backed documents; canonical roots are `design/` and `development/`
-- `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync --service jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal
-- `.flow/flow.db` — canonical workspace configuration, including the GUI port/panel widths/appearance, graph directory colors and canvas flags, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
+- `.flow/flow.db` — canonical workspace store: every document, revision, attachment, canvas position, viewport, graph color, and workspace setting, plus the GUI port/panel widths/appearance, command timeout, and `integrations.jira` (`host`, `projects`). Configure it with `flow configure` or the settings UI; there is no `flow.yaml` (a legacy one is imported once on first open and archived under `.flow/config/backups/`). Tracker credentials are read from `.flow/config/credentials` or environment variables only.
+- `.flow/config/flow.index` — derived SQLite cache for search, graph trees, edges, and edge validation. Rebuilt from `flow.db`; never edit it and never treat its contents as canonical.
+- `.flow/data/` — Markdown interchange tree. `flow import` reads it by default, and `flow export --out <dir>` writes that same layout wherever it is pointed. The normal read/write path never touches it.
+- `.flow/data/content/<graph>/` — stored and exported document paths; canonical graph roots are `design/` and `development/`.
+- `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync --service jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal.
+- `.flow/config/credentials` — per-workspace tracker tokens and emails. Never commit it.
+- `.flow/config/backups/` — transient pre-upgrade rollback snapshots in `<from-version>-<ts>/{flow.db,snapshot.json,markdown/}`, written only while an upgrade or schema migration is pending and removed once the new binary opens the store successfully; a failed migration keeps the snapshot. An archived legacy `flow.yaml` also lands here.
+- `.flow/config/gui-server.json` — GUI runtime state for the running service. `.flow/logs/` holds per-workspace logs with 15-day rotation.
 
 `flow init` creates this baseline workspace structure:
 
 ```text
 .flow/
+  .gitignore
   config/
-    flow.db
-    flow.index
-    gui-server.json
+    flow.index        # derived, git-ignored
   data/
-    home.md
-    content/
-      design/
-        YYYYMMDD-NNN-<type>-<title>/
-          <document>.md
-      development/
-        YYYYMMDD-NNN-<type>-<title>/
-          <document>.md
+    content/          # empty until documents exist
+  flow.db             # canonical store
 ```
 
 Layout rules:
 
-- Home is always stored at `.flow/data/home.md` and is not part of the graph tree.
-- Graph documents live directly inside their graph directory under `.flow/data/content/`.
-- Record keeping should use only two top-level graph directories under `.flow/data/content/`: `design/` and `development/`.
+- Home is a document stored in `flow.db` under the `data/home.md` path. It is not part of the graph tree, and `flow init` seeds it in the store without writing a file.
+- Graph documents are stored with `data/content/<graph>/<file>.md` paths; that same layout is what `flow export` writes and `flow import` reads.
+- Record keeping should use only two top-level graph directories: `design/` and `development/`.
 - Sub-graph naming is mandatory: `YYYYMMDD-NNN-<type>-<title>`.
 - Design records live under `design/YYYYMMDD-NNN-<type>-<title>/...`.
 - Planning and implementation records live under `development/YYYYMMDD-NNN-<type>-<title>/...`.
 - `NNN` is the zero-padded incremental count of directories created on that `YYYYMMDD` date.
-- Frontmatter `type` determines whether a document is a note, a task, or a command.
-- Filesystem location is authoritative for graph membership when it disagrees with frontmatter `graph`.
-- `flow init` creates `.flow/data/home.md` and stores default GUI panel width ratios in `flow.db` when no configuration has been written yet.
-- Creating a graph path silently creates missing parent directories, but graphs appear in the visible tree only after their subtree contains canonical Markdown content.
+- The stored document `type` determines whether a document is a note, a task, or a command.
+- The stored document path is authoritative for graph membership; the `graph` value is normalized to the path.
+- `flow init` seeds the Home document and applies default GUI panel width ratios when no configuration has been written yet; defaults stay in effect until `flow configure` stores a value.
+- Creating a graph path silently creates missing parent directories, but graphs appear in the visible tree only after their subtree contains canonical documents.
 - Graph counts shown by the GUI are derived counts in the format `3 direct / 11 total`.
 
 ## Browser GUI Details
@@ -55,7 +52,7 @@ Layout rules:
 - The left rail contains search, Home, and the visible graph tree.
 - Search returns a mixed list with explicit type labels such as `Home`, `Note`, `Task`, and `Command`.
 - The middle panel shows Home by default and switches to the selected graph canvas when you choose a graph.
-- Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so on-disk graph and node changes are reflected.
+- Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so graph and document changes are reflected.
 - While a workspace switch is in flight, the bottom of the left sidebar shows `Loading workspace...` until the refreshed workspace snapshot is applied.
 - The right panel opens as the contextual editor for the selected document.
 - The left and right split bars are draggable, and their width ratios persist in `.flow/flow.db`.
@@ -71,7 +68,7 @@ Graph canvas behavior:
 - Single click selects a node and highlights directly connected edges only.
 - Double click opens the right-side document editor without recentering or zooming the canvas.
 - Dragging moves nodes freely; persistence happens on drag end.
-- Dragged positions are stored as derived GUI state in `.flow/config/flow.index`, not in canonical Markdown.
+- Dragged positions and per-graph viewports are stored in `flow.db` (`graph_layout_positions`, `graph_layout_viewports`), not in the derived index and not in Markdown.
 - If a node has no saved position, Flow seeds placement from graph relationships using layered columns derived from incoming and downstream links.
 - Cycles use a stable pseudo-topological fallback based on creation time so unsaved layouts stay predictable.
 - Graph rows in the content tree include a menu action to download that graph directory as a zip archive.
@@ -88,7 +85,9 @@ Editing behavior:
 
 ## Markdown Frontmatter
 
-Flow stores Home, notes, tasks, and commands as Markdown files with YAML frontmatter.
+Flow stores Home, notes, tasks, and commands in `.flow/flow.db` as rows: metadata columns plus an Editor.js block JSON body. `flow export` renders each row as Markdown with YAML frontmatter and `flow import` reads that shape back, so these fields describe both the stored document model and the exported frontmatter.
+
+A link created with `flow node connect` is recorded on the source document with optional context and relationship tags; the derived index projects it as an edge. Inline `[[...]]` references in a body are indexed as references too.
 
 Common fields used by all document types:
 
@@ -127,7 +126,7 @@ Command-specific fields:
 - `name`: required short name used by `flow run <name>`; must be unique across the workspace
 - `links`: optional list of related document IDs that do not affect readiness
 - `env`: optional map of environment variables merged over the current process environment when the command runs
-- `run`: required shell command string executed from the workspace root
+- `run`: shell command string executed from the workspace root for legacy command nodes. A command node whose body is a Taskfile defines its tasks there instead, and `flow run <name> [task] [--list]` runs or lists them.
 
 Examples:
 
@@ -188,10 +187,10 @@ description: Workspace home document
 
 ## Graph Tree Behavior
 
-The graph tree is derived from canonical files under `.flow/data/content` rather than from a separate graph registry.
+The graph tree is derived from stored document paths under `data/content/` rather than from a separate graph registry.
 
-- A document stored at `.flow/data/content/development/parser/build.md` belongs to the `development/parser` graph even if its frontmatter says otherwise.
-- Parent graph nodes such as `design` and `development` remain visible when descendants contain content, even if the parent directory has no direct Markdown files.
+- A document whose stored path is `data/content/development/parser/build.md` belongs to the `development/parser` graph even if its `graph` value says otherwise.
+- Parent graph nodes such as `design` and `development` remain visible when descendants contain documents, even if no document sits directly in the parent graph.
 - Empty graphs are omitted from visible graph trees in the CLI and GUI.
 - Home is a separate top-level surface and is excluded from graph counts.
 
@@ -213,15 +212,15 @@ Core commands:
 - `flow service stop`
   - Stops a running service.
 - `flow desktop`
-  - Opens the desktop app window.
+  - Starts the desktop app in the background and returns immediately.
 - `flow desktop stop`
-  - Closes the desktop app window.
+  - Stops the running desktop app.
 - `flow create <note|task|command> ...`
   - Creates documents (requires `--file --graph`; command also requires `--name --run`). IDs are auto-derived as `<graph>/<file>`.
 - `flow update --path <relative-path> ...`
   - Updates document fields by path.
-- `flow delete --path <relative-path>`
-  - Deletes a document by path.
+- `flow delete --path <relative-path> [--force]`
+  - Deletes a document by path; `--force` strips dangling `[[...]]` references from referencers first.
 - `flow skill list`
   - Lists the skills embedded in the binary.
 - `flow skill content [--skill <name>]`
@@ -232,8 +231,8 @@ Core commands:
   - Roadmap summary across development graphs: per-feature progress and readiness gaps, plus the next-ready queue ordered by dependency layer. `--next` prints a full execution packet for the next ready task; `--claim` atomically claims it (status `Running`, session stamped); stale claims surface resume/revert/handoff options instead of blocking.
 - `flow search [--limit <n>] [--graph <graph>] [--feature <feature>] [--type <note|task|command>] [--tag <tag>] [--title <text>] [--description <text>] [--content <text>] [--compact] [query]`
   - Indexed search with field filters and optional compact ID-only output.
-- `flow run <command-id-or-short-name>`
-  - Executes a command document.
+- `flow run <command-id-or-short-name> [task] [--list]`
+  - Runs a command document: the default Taskfile task, a named task, or the task list with `--list`. Legacy `run` command nodes execute their single shell step.
 
 Node subcommands:
 
@@ -248,11 +247,31 @@ Node subcommands:
 - `flow node neighbors --id <node-id> [--graph <graph>] [--format json|markdown]`
   - Lists neighbor nodes around a node.
 - `flow node update --id <node-id> ...`
-  - Updates one node by ID (supports `--title --description --body --status --tag --reference --name --env --run`).
+  - Updates one node by ID (supports `--title --description --body --status --tag --reference --name --env --run`, plus task claim fields `--session` and `--session-at`; empty values clear the claim).
 - `flow node connect --from <node-id> --to <node-id> --graph <graph> [--context <text>] [--relationship <tag>]...`
   - Creates a directed node link with optional context and relationship tags.
 - `flow node disconnect --from <node-id> --to <node-id> --graph <graph>`
   - Removes a directed node link.
+
+Graph subcommands:
+
+- `flow graph path --from <node-id> --to <node-id> [--directed] [--format json|markdown]`
+  - Finds the shortest path between two nodes; `--directed` follows edges only in their declared direction.
+- `flow graph validate [--graph <graph>] [--format json|markdown]`
+  - Checks node-type × relationship compatibility for `depends-on`, `maps-to`, `evolves-from`, and `supersedes` edges. Warnings are advisory; error-severity violations exit non-zero.
+
+Workspace, tracker, and store commands:
+
+- `flow -g workspace list`
+  - Lists the global workspace and every tracked local workspace.
+- `flow sync configure [--service <service>] [--alias <alias>] [--host <url>] [--email <email>] [--token <token>] [--project <key>]...`
+  - Writes tracker settings to `flow.db` and the token/email to `.flow/config/credentials`.
+- `flow sync [--service <service>] [--alias <alias>] [--project <key>]... [--json]`
+  - Mirrors tracker issues into read-only `external/<service>/<PROJECT>/` nodes. The service comes from `--service` (default `jira`); positional service names such as `flow sync jira` are rejected.
+- `flow import [--in <dir>] [--store <path>] [--no-backup] [--prune] [--dry-run] [--prefer store|markdown]`
+  - Imports a Markdown tree (default: the workspace `.flow/data`) into the canonical store, after a timestamped backup unless `--no-backup`.
+- `flow export --out <dir> [--store <path>]`
+  - Writes every stored document and its inlined assets to a Markdown tree, atomically replacing `--out`. `--out` is required.
 
 Global mode is supported by prefixing commands with `-g`, for example `flow -g init` and `flow -g service`.
 
@@ -272,7 +291,7 @@ Agent-oriented usage patterns:
 
 Toolchain:
 
-- Go `1.25.0`
+- Go `1.26.0` (see `go.mod`)
 - Node.js `22.x`
 - `npm`
 

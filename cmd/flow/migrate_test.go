@@ -76,7 +76,8 @@ func TestImportExportCLIRoundTripsWorkspace(t *testing.T) {
 
 // TestExportStoreFlagIsGuardedBeforeMigration covers `--store <path>`: the
 // command migrates the database it is pointed at, so it has to take a rollback
-// snapshot of that database first, exactly like the canonical one.
+// snapshot of that database first, exactly like the canonical one. The snapshot
+// is transient and disappears once the migration succeeds.
 func TestExportStoreFlagIsGuardedBeforeMigration(t *testing.T) {
 	rootDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(rootDir, ".flow", workspace.DataDirName), 0o755); err != nil {
@@ -141,25 +142,14 @@ func TestExportStoreFlagIsGuardedBeforeMigration(t *testing.T) {
 		t.Fatalf("export stdout = %q", stdout)
 	}
 
-	// The rollback point must capture the database before the migration ran.
-	backups, err := os.ReadDir(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, workspace.BackupsDirName))
-	if err != nil {
-		t.Fatalf("ReadDir(backups) error = %v", err)
-	}
-	if len(backups) != 1 {
-		t.Fatalf("backups = %v, want one snapshot for the pending migration", backups)
-	}
-	snapshotPath := filepath.Join(rootDir, ".flow", workspace.ConfigDirName, workspace.BackupsDirName, backups[0].Name(), "flow.db")
-	version, err := store.SchemaVersionAt(snapshotPath)
-	if err != nil {
-		t.Fatalf("SchemaVersionAt(snapshot) error = %v", err)
-	}
-	if version != 2 {
-		t.Fatalf("snapshot schema version = %d, want the pre-migration 2", version)
+	// The snapshot only has to cover the migration, which succeeded, so it is
+	// gone: no duplicate of the target database is left in the workspace.
+	if _, err := os.Stat(filepath.Join(rootDir, ".flow", workspace.ConfigDirName, workspace.BackupsDirName)); !os.IsNotExist(err) {
+		t.Fatalf("backups directory still present after a successful migration: %v", err)
 	}
 
-	// The command itself then migrates the store it was pointed at.
-	version, err = store.SchemaVersionAt(foreignPath)
+	// The command itself migrated the store it was pointed at.
+	version, err := store.SchemaVersionAt(foreignPath)
 	if err != nil {
 		t.Fatalf("SchemaVersionAt(foreign) error = %v", err)
 	}
