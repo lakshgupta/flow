@@ -29,9 +29,12 @@ import {
  *
  * Before the override was complete, a 982px pane held a 650px column with a
  * 148px gutter on each side — the block content cap was the one that was
- * missing. The column now reserves a single left gutter for the block controls:
- * `clamp(4rem, 8%, 4.5rem)`, dropped entirely below Editor.js's own 650px
- * breakpoint, where it moves those controls inside the text column.
+ * missing. The column now keeps one lane on the left for both block controls:
+ * the `+` and the drag handle sit side by side just left of the text, because
+ * the block-settings menu the handle opens extends leftward from it. The pane's
+ * left padding is that lane plus 4px (`3.5rem`+4px), the right side a slim
+ * `1rem`+4px gutter. Below Editor.js's own 650px breakpoint it moves those
+ * controls inside the text column, so both sides collapse.
  */
 
 // Headings stop at level 3: both markdown codecs cap ATX headings there
@@ -60,6 +63,7 @@ type ColumnGeometry = {
   toolbarContent: Rect | null
   actions: Rect | null
   plus: Rect | null
+  settings: Rect | null
   hOverflow: number
 }
 
@@ -89,8 +93,8 @@ async function measureHeadingScale(page: Page): Promise<HeadingScale> {
 
 /**
  * Measure the column and the controls. Focusing a block is what makes Editor.js
- * show its toolbar, and the `+` / settings buttons are the reason the column
- * keeps a left gutter at all, so they have to be measured while visible.
+ * show its toolbar, and the `+` / drag buttons are the reason the column
+ * keeps a right gutter at all, so they have to be measured while visible.
  */
 async function measureColumn(page: Page): Promise<ColumnGeometry> {
   await page.locator(`${documentBodySelector} .ce-paragraph`).first().click()
@@ -109,9 +113,25 @@ async function measureColumn(page: Page): Promise<ColumnGeometry> {
       toolbarContent: rect('.ce-toolbar__content'),
       actions: rect('.ce-toolbar__actions'),
       plus: rect('.ce-toolbar__plus'),
+      settings: rect('.ce-toolbar__settings-btn'),
       hOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })
+}
+
+/**
+ * Both block controls sit left of the text, side by side, in one lane. This is
+ * the desktop arrangement (`651px` and up); below Editor.js's own breakpoint it
+ * moves both buttons inside the text column, so it does not apply there.
+ */
+function assertControlLanes({ text, plus, settings }: {
+  text: Rect
+  plus: Rect
+  settings: Rect
+}): void {
+  expect(plus.right).toBeLessThanOrEqual(text.left)
+  expect(settings.right).toBeLessThanOrEqual(text.left)
+  expect(settings.left).toBeGreaterThanOrEqual(plus.right)
 }
 
 /** Every measurement this suite makes, checked the same way. */
@@ -121,27 +141,41 @@ function assertColumn(geometry: ColumnGeometry): {
   toolbarContent: Rect
   actions: Rect
   plus: Rect
+  settings: Rect
 } {
-  const { pane, text, toolbarContent, actions, plus } = geometry
+  const { pane, text, toolbarContent, actions, plus, settings } = geometry
   expect(pane).not.toBeNull()
   expect(text).not.toBeNull()
   expect(toolbarContent).not.toBeNull()
   expect(actions).not.toBeNull()
   expect(plus).not.toBeNull()
-  if (pane === null || text === null || toolbarContent === null || actions === null || plus === null) {
+  expect(settings).not.toBeNull()
+  if (
+    pane === null ||
+    text === null ||
+    toolbarContent === null ||
+    actions === null ||
+    plus === null ||
+    settings === null
+  ) {
     throw new Error('editor geometry not measurable')
   }
 
   // The toolbar stays aligned with the text it belongs to.
   expect(toolbarContent.left).toBe(text.left)
-  // The + / settings buttons stay inside the pane, in the gutter the column
-  // reserves for them; if that gutter is too small they hang over the sidebar.
+  // The `+` and the drag handle stay inside the pane's left lane; if it is too
+  // narrow they hang over the pane's edge or drift into the text. (Below 650px
+  // Editor.js moves them inside the text column.)
   expect(actions.left).toBeGreaterThanOrEqual(pane.left)
+  expect(actions.right).toBeLessThanOrEqual(pane.right)
   expect(plus.left).toBeGreaterThanOrEqual(pane.left)
+  expect(plus.right).toBeLessThanOrEqual(pane.right)
+  expect(settings.left).toBeGreaterThanOrEqual(pane.left)
+  expect(settings.right).toBeLessThanOrEqual(pane.right)
   // Nothing overflows the page horizontally.
   expect(geometry.hOverflow).toBe(0)
 
-  return { pane, text, toolbarContent, actions, plus }
+  return { pane, text, toolbarContent, actions, plus, settings }
 }
 
 test.describe('Writing column with a real backend', () => {
@@ -183,18 +217,18 @@ test.describe('Writing column with a real backend', () => {
       const desktop = assertColumn(await measureColumn(page))
       expect(desktop.pane.width).toBeGreaterThan(900)
       expect(desktop.text.width).toBeGreaterThan(desktop.pane.width - 130)
-      const desktopGutter = desktop.text.left - desktop.pane.left
-      expect(desktopGutter).toBeGreaterThanOrEqual(60)
-      expect(desktopGutter).toBeLessThanOrEqual(72)
-      // The right margin is light: `clamp(1rem, 3vw, 2.5rem)`, so at this
-      // 1280px viewport it is 3vw ≈ 38px — proportional to the window rather
-      // than a fixed figure, and never as wide as the left gutter that has to
-      // clear the block controls. (It used to be ~18px, which is the value a
-      // loose range would let back in.)
-      const desktopRightMargin = desktop.pane.right - desktop.text.right
-      expect(desktopRightMargin).toBeGreaterThanOrEqual(35)
-      expect(desktopRightMargin).toBeLessThanOrEqual(41)
-      expect(desktopRightMargin).toBeLessThan(desktopGutter)
+      // The left margin holds both block controls: 3.5rem + 4px. It used to be a
+      // 4rem gutter, and then a 2rem lane with the drag handle on the right —
+      // which put the settings menu off to the left of the pane.
+      const desktopLeftMargin = desktop.text.left - desktop.pane.left
+      expect(desktopLeftMargin).toBeGreaterThanOrEqual(58)
+      expect(desktopLeftMargin).toBeLessThanOrEqual(62)
+      // The right side is only a slim gutter (1rem + 4px); no control lives
+      // there, so the text column keeps that width.
+      const desktopGutter = desktop.pane.right - desktop.text.right
+      expect(desktopGutter).toBeGreaterThanOrEqual(18)
+      expect(desktopGutter).toBeLessThanOrEqual(22)
+      assertControlLanes(desktop)
 
       // Every heading level has its own size, and the top levels stand clearly
       // above the body text they head.
@@ -209,6 +243,41 @@ test.describe('Writing column with a real backend', () => {
       expect(scale.paragraph).toBeCloseTo(16, 0)
       expect(scale.levels[0]).toBeGreaterThan(scale.paragraph * 1.5)
       expect(scale.levels[2]).toBeGreaterThan(scale.paragraph)
+
+      // The `+` sits at the pane's left edge, so the toolbox it opens has to
+      // anchor there and still land inside the pane.
+      await page.locator(`${documentBodySelector} .ce-paragraph`).first().click()
+      await page.waitForTimeout(300)
+      await page.locator('.ce-toolbar__plus').first().click()
+      const toolbox = page.locator('.ce-toolbox .ce-popover--opened .ce-popover__container').first()
+      await expect(toolbox).toBeVisible()
+      const toolboxBox = await toolbox.boundingBox()
+      expect(toolboxBox).not.toBeNull()
+      if (toolboxBox) {
+        expect(toolboxBox.x).toBeGreaterThanOrEqual(desktop.pane.left)
+        expect(toolboxBox.x + toolboxBox.width).toBeLessThanOrEqual(desktop.pane.right)
+      }
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(300)
+
+      // The drag handle is in that same left lane, so the block-settings menu it
+      // anchors opens leftward from it — the reason the handle is not on the
+      // right — and still has to stay inside the pane.
+      await page.locator(`${documentBodySelector} .ce-paragraph`).first().click()
+      await page.waitForTimeout(300)
+      await page.locator('.ce-toolbar__settings-btn').first().click()
+      const settingsMenu = page
+        .locator('.ce-settings .ce-popover--opened .ce-popover__container')
+        .first()
+      await expect(settingsMenu).toBeVisible()
+      const settingsMenuBox = await settingsMenu.boundingBox()
+      expect(settingsMenuBox).not.toBeNull()
+      if (settingsMenuBox) {
+        expect(settingsMenuBox.x).toBeGreaterThanOrEqual(desktop.pane.left)
+        expect(settingsMenuBox.x + settingsMenuBox.width).toBeLessThanOrEqual(desktop.pane.right)
+      }
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(300)
 
       // 2. The narrowest thread panel. An expanded thread ignores
       // `--thread-panel-width` (`flex: 1 1 auto`), so restore the thread width
@@ -238,9 +307,13 @@ test.describe('Writing column with a real backend', () => {
       // The column is still usable, and the gutter settled back to its floor
       // rather than staying a fixed share of an ever-smaller column.
       expect(narrow.text.width).toBeGreaterThan(260)
-      const narrowGutter = narrow.text.left - narrow.pane.left
-      expect(narrowGutter).toBeGreaterThanOrEqual(60)
-      expect(narrowGutter).toBeLessThanOrEqual(72)
+      const narrowLeftMargin = narrow.text.left - narrow.pane.left
+      expect(narrowLeftMargin).toBeGreaterThanOrEqual(58)
+      expect(narrowLeftMargin).toBeLessThanOrEqual(62)
+      const narrowGutter = narrow.pane.right - narrow.text.right
+      expect(narrowGutter).toBeGreaterThanOrEqual(18)
+      expect(narrowGutter).toBeLessThanOrEqual(22)
+      assertControlLanes(narrow)
 
       // 3. Below Editor.js's 650px breakpoint it moves the controls inside the
       // text column, so the reserved gutter buys nothing and is given back.

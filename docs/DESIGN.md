@@ -107,7 +107,7 @@ The two float tokens carry the same value per theme; they are split by intent, n
 
 - Radius: `--radius: 0.75rem` (cards, dialogs, menus), `--radius-sm: 4px`, `--radius-md: 12px`, `--radius-lg: 16px` (`--radius-xl` aliases it), `--radius-pill: 9999px` (chips, pills, pill buttons).
 - Spacing: 4px scale `--space-1` … `--space-6` = `0.25rem`, `0.5rem`, `0.75rem`, `1rem`, `1.25rem`, `1.5rem`.
-- Reading measure: `--reading-measure: 52rem`.
+- Reading measure: `--reading-measure: 60rem`.
 
 ## Typography
 
@@ -123,7 +123,7 @@ The two float tokens carry the same value per theme; they are split by intent, n
 - **Sidebar rows:** `.ui-sidebar-menu-button` padding `0.45rem 0.75rem`, radius `0.75rem`, transparent border. Hover = `--accent`-tinted fill plus a warm border. Active (`-active`) = `--surface-warm-glow` fill with a primary-tinted border and `box-shadow: none` — no left accent bar, no shadow.
 - **Brand hero:** `.shell-sidebar-brand-hero` min-height `4.25rem`, padding `0.85rem 1.1rem 0.5rem`. Section headers keep `0.9rem` bottom spacing so the rail reads as one continuous list instead of stacked blocks.
 - **Cards:** borders yes, shadow no (`--shadow-card: none`). Do not nest card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
-- **Editor:** the block and toolbar columns share one centred reading measure, `--reading-measure: 52rem` — `.flow-editor-content .ce-block__content` and `.ce-toolbar__content` both `max-width: var(--reading-measure)`, which lifts Editor.js's 650px cap (too narrow for tables, too wide to read). Per-graph pastel tint applies to graph tree rows and canvas nodes through `--graph-node-color`.
+- **Editor:** the block and toolbar columns share one centred reading measure, `--reading-measure: 60rem` — `.flow-editor-content .ce-block__content` and `.ce-toolbar__content` both `max-width: var(--reading-measure)`, which lifts Editor.js's 650px cap (too narrow for tables, too wide to read). Both block controls (`+` and drag handle) sit side by side in a single lane just left of that measure — the handle stays next to the block because the block-settings menu it opens extends leftward from it — so the pane's left edge stays a light margin and the right side is only a slim gutter. Per-graph pastel tint applies to graph tree rows and canvas nodes through `--graph-node-color`.
 
 ## Component Rules
 

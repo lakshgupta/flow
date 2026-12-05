@@ -5889,11 +5889,15 @@ function FlowApp() {
           />
         }
 
+        version={workspace?.appVersion}
         footerContent={
-          <p className="sidebar-loading-status" role="status" aria-live="polite">
-            {/* Keep footer spacing stable to avoid sidebar layout jumps. */}
-            {switchingWorkspace ? "Loading workspace..." : "\u00a0"}
-          </p>
+          // Only render the footer while it has something to say; an empty
+          // footer band just reserved dead space at the bottom of the sidebar.
+          switchingWorkspace ? (
+            <p className="sidebar-loading-status" role="status" aria-live="polite">
+              Loading workspace...
+            </p>
+          ) : undefined
         }
       />
       <SidebarInset>

@@ -92,7 +92,7 @@
   --radius: 0.75rem;
   /* Reading measure for the editor column: narrow enough to be readable in a
      wide pane, wide enough for tables and side-by-side blocks. */
-  --reading-measure: 52rem;
+  --reading-measure: 60rem;
   --radius-sm: 4px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -2186,6 +2186,27 @@ pre {
   z-index: 1;
   transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   display: inline-block;
+}
+
+/* Wordmark plus version, sharing one text baseline. */
+.shell-sidebar-brand-lockup {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.shell-sidebar-brand-version {
+  font-family: 'Major Mono Display', monospace;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  /* accent-foreground is a legible brand violet in both themes; the muted ink
+     disappeared against the tinted brand hero. */
+  color: var(--accent-foreground);
+  white-space: nowrap;
 }
 
 .shell-sidebar-brand:hover {
@@ -5347,36 +5368,94 @@ pre {
 }
 
 /*
- * The writing column uses the pane, minus one left gutter for the block
- * controls and a light right margin. `.ce-toolbar__actions` (the + and settings
- * buttons, 58px) is positioned at `right: 100%` of the toolbar content, so the
- * left gutter is what keeps those controls off the sidebar; the right one is a
- * proportional margin so the column reads as centred instead of hugging the
- * right edge, and stays smaller because the actions sit outside
- * `.ce-block__content`.
+ * The writing column keeps one slim left lane for Editor.js's block controls,
+ * so the text can start a light margin from the pane's left edge.
+ * `.ce-toolbar__actions` (the `+` and drag buttons, 58px together) hangs as a
+ * single row outside `.ce-block__content` at `right: 100%` of the toolbar
+ * column by default, i.e. both buttons in the left margin — which is why this
+ * surface used to reserve 4rem there and start the text 64px into the pane.
  *
- * The left gutter is `clamp(4rem, 8%, 4.5rem)`: the 4rem floor is what the
- * controls need (plus a few px of clearance), and the percentage lets it settle
- * back to that floor as the pane narrows instead of staying a fixed share. At
- * the narrowest thread panel (420px, pane ~396px) a flat 4.5rem would be 24% of
- * the column; the clamp keeps it at 64px.
+ * Both buttons stay in that left lane, side by side. The block-settings menu the
+ * drag handle opens is anchored to the handle and runs off to the *left* of it,
+ * so a handle parked in a right-hand lane made the menu appear on the far left
+ * of the pane instead of next to the block; keeping the handle beside the `+`
+ * puts it back over the text it belongs to. The lane is the two 26px buttons
+ * plus a 2px gap, and the pane's left padding is that lane plus 4px, so the
+ * handle never touches the text. The right side keeps only a light gutter —
+ * nothing lives there — which is what keeps the text column wide.
  */
 .flow-editor-content {
-  padding-inline: clamp(4rem, 8%, 4.5rem) clamp(1rem, 3vw, 2.5rem);
+  --block-controls-lane-left: 3.5rem;
+  --block-controls-gutter-right: 1rem;
+  padding-inline: clamp(0.75rem, 2vw, 1.5rem) clamp(4rem, 8%, 4.5rem);
+}
+
+/*
+ * Desktop layout: the control row is a plain lane parked in the left margin,
+ * holding the `+` and the drag handle at fixed offsets. Absolute placement
+ * (rather than letting flex order the row) keeps the two buttons in their lane
+ * whatever else Editor.js appends to the row — the block toolbox and the
+ * block-settings popover are its children too. The extra
+ * `.ce-toolbar__content` class outweighs Editor.js's own
+ * `.ce-toolbar__actions { right: 100% }`,
+ * `.codex-editor--narrow .ce-toolbar__actions { right: -5px }` and its
+ * `padding-right: 5px` gap, even though that sheet is injected after this one.
+ */
+@media (min-width: 651px) {
+  .flow-editor-content {
+    padding-inline:
+      calc(var(--block-controls-lane-left) + 0.25rem)
+      calc(var(--block-controls-gutter-right) + 0.25rem);
+  }
+
+  .flow-editor-content .ce-toolbar__content .ce-toolbar__actions {
+    right: auto;
+    left: calc(-1 * var(--block-controls-lane-left));
+    width: var(--block-controls-lane-left);
+    padding: 0;
+  }
+
+  .flow-editor-content .ce-toolbar__content .ce-toolbar__plus,
+  .flow-editor-content .ce-toolbar__content .ce-toolbar__settings-btn {
+    position: absolute;
+    top: 0;
+  }
+
+  .flow-editor-content .ce-toolbar__content .ce-toolbar__plus {
+    left: 0;
+  }
+
+  .flow-editor-content .ce-toolbar__content .ce-toolbar__settings-btn {
+    left: 1.75rem;
+    margin-left: 0;
+  }
 }
 
 /*
  * Below Editor.js's own 650px breakpoint it moves the block controls inside the
- * text column (`.ce-toolbar__actions { right: auto }`), so reserving a gutter no
- * longer keeps them off the text — measured at 375px, the controls start at the
- * text's own left edge either way, while the gutter cost the column 30% of its
- * width. Match Editor.js's breakpoint and give that space back to the text on
- * both sides.
+ * text column (`.ce-toolbar__actions { right: auto }`), so a lane buys nothing —
+ * measured at 375px, the controls sit against the text either way, while a
+ * gutter cost the column 30% of its width. Match Editor.js's breakpoint and give
+ * that space back to the text on both sides.
  */
 @media (max-width: 650px) {
   .flow-editor-content {
     padding-inline: clamp(0.65rem, 1.8vw, 1.15rem);
   }
+}
+
+/*
+ * Editor.js parks its "drag to move" tooltip (`.ct`) at the block controls'
+ * absolute document coordinates and leaves it there while hidden, so with those
+ * controls on the right of the column the stale box can extend the root's
+ * scroll width past a narrowed window. The shell never scrolls the window
+ * (`html, body { overflow: hidden }`; panes scroll themselves), so fixed
+ * coordinates are the ones Editor.js already computes — this only keeps the
+ * hidden tooltip out of the page's scrollable area. `body >` gives it the edge
+ * over Editor.js's own `.ct` rule, which is injected after this sheet.
+ */
+body > .ct {
+  position: fixed;
 }
 
 /*
@@ -6334,8 +6413,8 @@ pre {
   width: 100%;
   max-width: none;
   margin: 0;
-  padding-left: 2rem !important;
-  padding-right: 1.75rem !important;
+  padding-left: 1.25rem !important;
+  padding-right: 1.25rem !important;
   padding-top: 1.5rem;
   padding-bottom: 1.5rem;
   line-height: 1.6;
