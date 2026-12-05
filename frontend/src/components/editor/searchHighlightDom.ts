@@ -14,7 +14,7 @@
  *   - getSearchCount() reads the cached count from the last pass.
  */
 
-/** CSS classes applied to wrapped matches (styles in styles.css). */
+/** CSS classes applied to wrapped matches (styles in styles/editor.css). */
 export const SEARCH_MATCH_CLASS = 'flow-search-match'
 export const SEARCH_MATCH_CURRENT_CLASS = 'flow-search-match-current'
 

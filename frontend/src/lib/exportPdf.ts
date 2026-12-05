@@ -45,7 +45,7 @@ export function buildPrintHtml(nodes: PrintNode[], filenameTitle: string): strin
     @media print { .no-print { display: none; } }
     :root { --border: #e8e8e8; --muted:#f6f6f6; --foreground:#111827; --primary:#7c8cf8; --muted-foreground:#6b7280; --card:#ffffff; ${inkTokenDeclarations("light")} }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; color: var(--foreground); background: #fff; line-height: 1.6; }
+    body { margin: 0; font-family: "Public Sans Variable", "Public Sans", system-ui, -apple-system, sans-serif; color: var(--foreground); background: #fff; line-height: 1.6; }
     .export-cover { padding: 2.5rem 0 1.5rem; border-bottom: 1px solid var(--border); margin-bottom: 1.5rem; }
     .export-cover h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
     .export-cover .subtitle { margin-top: 0.35rem; color: var(--muted-foreground); font-size: 13px; }
@@ -53,20 +53,20 @@ export function buildPrintHtml(nodes: PrintNode[], filenameTitle: string): strin
     .export-node:last-child { border-bottom: none; }
     .export-node-title { margin: 0 0 0.6rem; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
     .export-badges { display: flex; gap: 6px; margin-bottom: 0.6rem; }
-    .export-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: #eef2ff; color: #4338ca; }
+    .export-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in oklab, var(--primary) 12%, #fff); color: color-mix(in oklab, var(--primary) 70%, #111827); }
     .export-badge-status { background: var(--muted); color: var(--muted-foreground); }
     .export-body { font-size: 14px; line-height: 1.7; overflow-wrap: break-word; }
     .export-body p { margin: 0 0 0.8em; }
     .export-body h1,.export-body h2,.export-body h3 { margin: 1.1em 0 0.4em; line-height: 1.3; }
     .export-body h1{font-size:1.35em} .export-body h2{font-size:1.2em; border-bottom:1px solid var(--border); padding-bottom:0.15em} .export-body h3{font-size:1.05em}
     .export-body ul,.export-body ol{ margin: 0.3em 0 0.8em; padding-left: 1.4rem; }
-    .export-body li::marker{ color: #7c8cf8; }
+    .export-body li::marker{ color: var(--primary); }
     .export-body a{ color: var(--primary); }
     .export-body mark{ background: ${highlightValue("light")}; color: inherit; padding: 0 .15rem; border-radius: .2rem; }
     .export-body code{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.88em; background: #f3f4f6; padding: 0.15em 0.35em; border-radius: 6px; }
     .export-body pre{ background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 0.9em 1em; overflow-x: auto; }
     .export-body pre code{ background: none; padding: 0; }
-    .export-body blockquote{ border-left: 3px solid #c7d2fe; background: #eef2ff55; margin: 0.8em 0; padding: 0.5em 1em; border-radius: 0 8px 8px 0; color: #4b5563; }
+    .export-body blockquote{ border-left: 3px solid color-mix(in oklab, var(--primary) 30%, transparent); background: color-mix(in oklab, var(--primary) 6%, transparent); margin: 0.8em 0; padding: 0.5em 1em; border-radius: 0 8px 8px 0; color: var(--muted-foreground); }
     .export-body table{ width: 100%; border-collapse: collapse; margin: 0.8em 0; font-size: 0.92em; }
     .export-body th,.export-body td{ border:1px solid var(--border); padding:0.4em 0.6em; text-align:left; }
     .export-body th{ background: var(--muted); font-weight:600; }

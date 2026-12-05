@@ -23,7 +23,7 @@ import {
  * Run it with `npm run test:editor:real`. Editor.js injects its own layout CSS
  * at runtime (`.codex-editor__redactor`, `.ce-block__content`, and
  * `.ce-toolbar__content` are all capped at `650px; margin: 0 auto`), so whether
- * the override in `styles.css` still wins, whether the block controls stay
+ * the override in `styles/editor.css` still wins, whether the block controls stay
  * inside the pane, and how the column behaves in a narrowed thread panel or a
  * small viewport can only be measured in a browser.
  *

@@ -13,7 +13,7 @@ Flow is a note-taking and planning app. The UI follows a **sleek, modern, pastel
 
 ## Palette
 
-All color tokens are CSS custom properties in `frontend/src/styles.css` (`:root` for light, `.dark` for dark). Components must use the semantic tokens, never raw hex values, so theme switching keeps working. The only hardcoded hex values are inside the token definitions themselves and the editor ink palette (which is mirrored from `frontend/src/lib/editorInkPalette.ts`).
+All color tokens are CSS custom properties in `frontend/src/styles/tokens.css` (`:root` for light, `.dark` for dark), imported by `frontend/src/styles.css`. Components must use the semantic tokens, never raw hex values, so theme switching keeps working. The only hardcoded hex values are inside the token definitions themselves and the editor ink palette (which is mirrored from `frontend/src/lib/editorInkPalette.ts`).
 
 ### Light theme (`:root`)
 
@@ -105,16 +105,35 @@ The two float tokens carry the same value per theme; they are split by intent, n
 
 ### Radius and spacing
 
-- Radius: `--radius: 0.75rem` (cards, dialogs, menus), `--radius-sm: 4px`, `--radius-md: 12px`, `--radius-lg: 16px` (`--radius-xl` aliases it), `--radius-pill: 9999px` (chips, pills, pill buttons).
+- Radius: `--radius: 0.75rem` (cards, dialogs, menus), `--radius-sm: 6px`, `--radius-md: 10px`, `--radius-lg: 14px` (`--radius-xl` aliases it), `--radius-pill: 9999px` (chips, pills, pill buttons).
 - Spacing: 4px scale `--space-1` … `--space-6` = `0.25rem`, `0.5rem`, `0.75rem`, `1rem`, `1.25rem`, `1.5rem`.
 - Reading measure: `--reading-measure: 60rem`.
 
 ## Typography
 
-- **UI + body font:** Plus Jakarta Sans, self-hosted through `@fontsource/plus-jakarta-sans` (weights 300–700 plus italic 400, imported in `frontend/src/main.tsx`) and falling back to Inter and the system UI stack. There is no Google Fonts or other CDN request, so the web and desktop apps render offline.
-- **Monospace:** code blocks and editor code request IBM Plex Mono first, then `SFMono-Regular`/Menlo/monospace. No mono webfont ships, so most machines render the platform monospace.
+- **UI + body font:** Public Sans Variable, self-hosted through `@fontsource-variable/public-sans` (one variable file per axis: `wght.css` and `wght-italic.css`, imported in `frontend/src/main.tsx`) and falling back to Inter and the system UI stack. There is no Google Fonts or other CDN request, so the web and desktop apps render offline.
+- **The wordmark is the only branded typeface.** Public Sans is deliberately quiet: it carries no graphic opinion of its own, so the Major Mono Display wordmark, the constellation backdrop and the pastel ink palette are what make the app recognisable. Do not add a second display face to the chrome; give brand weight to the wordmark, not to headings.
+- **Monospace:** code blocks and editor code request IBM Plex Mono first, then `SFMono-Regular`/Menlo/monospace. No mono webfont ships, so most machines render the platform monospace. The declarations stay, but treat them as a platform-mono request, not as a shipped face.
+- **Type scale:** declare the steps in `frontend/src/styles/tokens.css` and use the tokens. UI chrome never leaves the micro steps; a raw 11–14px `font-size` in a component rule is a bug, and `frontend/scripts/check-css.mjs` fails the build on one.
+
+| Token | Size | Use |
+|---|---|---|
+| `--text-2xs` | 11px | counts, paths, timestamps, violation meta, tiny badges |
+| `--text-xs` | 12px | uppercase kickers, field labels, group headers |
+| `--text-sm` | 13px | tree rows, controls, buttons, menus |
+| `--text-base` | 14px | body UI, dialog copy, search fields |
+| `--text-prose` | 16px | document prose in the editor |
+| `--text-title` | 20px | section heroes, dialog titles |
+| `--text-display` | 32px | the wordmark |
+
+Uppercase micro-labels share one tracking value, `--tracking-label` (0.06em). Weights: 400 body, 500 rows and controls, 600 titles. No thin (300) UI text: at 13px on warm paper it reads washed out.
+
+- **Shape scale:** three steps plus a pill — `--radius-sm` (6px) for swatches, chips and small inputs, `--radius-md` (10px) for rows, buttons, cards and popovers, `--radius-lg` (14px) for dialogs and sheets, `--radius` (12px) for panels, `--radius-pill` for counts and badges. Do not write a raw px/rem radius in a component rule.
+- **Tree rows:** Home, Favorites and Content share one row language — no border, `--row-height`, `--text-sm` for the label, `--text-2xs` for the path, and a `--surface-warm-alt` fill for hover and selection. Group headers are quiet kickers (`--text-xs`, `--tracking-label`, `--muted-foreground`). A row that needs a border to be legible is in the wrong place.
+- **Motion:** one curve (`--ease-out`, `cubic-bezier(0.22, 1, 0.36, 1)`) and two durations (`--dur-fast` 120ms for rows and controls, `--dur-panel` 200ms for the rail and the wordmark). No overshoot curves — the wordmark lifts to 1.02, it does not bounce. Every transform is disabled under `prefers-reduced-motion`.
+- **Status fills:** `--status-line` and friends take their fill and text from `--destructive`/`--success` via `color-mix`, never from a hardcoded white or orange, so dark mode is a variable swap.
 - **Brand wordmark:** Major Mono Display, loaded via a local `@font-face` from `frontend/src/assets/MajorMonoDisplay-Regular.ttf` and used only for the "Flow" sidebar brand block. It is faux-bolded with a 1.25px text stroke and clipped to a primary→lavender gradient (the typeface ships only a Regular weight). It sits in the sidebar hero over a **constellation backdrop** — a pastel SVG of connected graph nodes (nodes + edges + star sparkles) faded toward the bottom, echoing the graph canvas. The backdrop is a 560×88 tile painted at natural aspect (`auto 100%`, anchored left) so it fills the panel edge-to-edge at any width and reveals more sky as the panel widens; the hero spans the whole sidebar because `.shell-sidebar-header` is a single `minmax(0, 1fr)` grid column. Light and dark variants are tuned via `.shell-sidebar-brand-hero::before`.
-- Type scale and weights live in `frontend/src/styles.css`; keep body text at a comfortable reading size with relaxed line-height in the editor.
+- Type scale, weights, tracking, radii and motion tokens live in `frontend/src/styles/tokens.css`. Component rules are split by layer below `frontend/src/styles/` and read them: `base.css` (element resets, global controls, shared keyframes), `components.css` (shell, navigation, panels, graph canvas, menus), `editor.css` (document surfaces, the Editor.js writing column, rendered markdown). `frontend/src/styles.css` is only the entry point: Tailwind, the token import, the three layers in that order, and the `@theme`/`@custom-variant`/`@font-face` directives. Keep body text at a comfortable reading size with relaxed line-height in the editor.
 
 ## Spacing & Layout
 
@@ -132,6 +151,7 @@ The two float tokens carry the same value per theme; they are split by intent, n
 - Focus states: 2px `--ring` outline, `outline-offset: 2px`.
 - Graph canvas nodes: soft pastel tint from the node's graph directory color (`--graph-node-color`, applied by `graph-canvas-node-tinted`); edges colored but dimmed (`--graph-edge-dim`), reference edges via `--graph-reference-edge-dim`.
 - Menus/popovers: `--popover` surface, hairline border, `--shadow-float`; keep the existing `fadeIn` animation. The editor bubble (`--shadow-deep`) is the only other floating shadow.
+- Settings: one modal with a left rail of sections (Workspace / Interface / Flow) beside a single scrolling pane. The pane header names the section and states its purpose, so no breadcrumb repeats the active rail label and no two rail items share an icon. Every pane is built from the same section heading plus one bracketed row group (`SettingsGroup` / `SettingsRow`) — never card-inside-card — with monospaced values right-aligned for paths and ports. Below `md` the rail becomes a horizontal tab strip above the pane, so no section is unreachable on a narrow window.
 - Overlays/modals: keep the existing backdrop blur; contents on `--popover` with `--shadow-card: none`.
 
 ## Dark Mode
@@ -140,7 +160,7 @@ Toggle via the theme system (`frontend/src/lib/theme.tsx`, `.dark` class on `<ht
 
 ## Change Management
 
-- Token changes belong in `frontend/src/styles.css` `:root`/`.dark` blocks; ink-palette changes must also update `frontend/src/lib/editorInkPalette.ts` (the test enforces the mirror).
+- Token changes belong in `frontend/src/styles/tokens.css` `:root`/`.dark` blocks; ink-palette changes must also update `frontend/src/lib/editorInkPalette.ts` (the test enforces the mirror). New component rules go in the matching layer under `frontend/src/styles/`, never back into the entry file.
 - Class-level style changes must keep component structure intact (no markup changes just for styling).
 - After any visual change, run `cd frontend && npm test` and regenerate visual regression baselines (`npm run test:visual`), confirming the diffs are the intended restyle.
 - Update this document and the Flow design graph when the visual language changes.

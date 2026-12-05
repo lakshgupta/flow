@@ -78,7 +78,8 @@ function WorkspaceHeaderComponent({
 
   // Subtle autosave status chip: "Saving…" while a save is in flight, then a
   // brief fading "Saved" confirmation whenever lastSaveAt advances.
-  // Keep SAVED_FLASH_MS in sync with the saveStatusSavedInOut duration in styles.css.
+  // Keep SAVED_FLASH_MS in sync with the saveStatusSavedInOut duration in
+  // styles/components.css.
   const SAVED_FLASH_MS = 2000;
   const [showSaved, setShowSaved] = useState<boolean>(false);
   const lastSaveAtRef = useRef(lastSaveAt);

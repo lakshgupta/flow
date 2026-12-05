@@ -10,9 +10,9 @@
  * convention, and the per-theme values:
  *
  *   - the colour tool renders its swatches from `INK_TONES` + `inkColorValue`,
- *   - `styles.css` mirrors `inkTokenDeclarations` in `:root` / `.dark`,
+ *   - `styles/tokens.css` mirrors `inkTokenDeclarations` in `:root` / `.dark`,
  *   - the PDF export embeds the same declarations,
- *   - a unit test reads `styles.css` so the mirror cannot drift.
+ *   - a unit test reads `styles/tokens.css` so the mirror cannot drift.
  *
  * The *codec* deliberately accepts any `--flow-ink-*` token rather than the
  * tones listed here (see `isInkColorValue`): renaming or retiring a tone must
@@ -80,8 +80,8 @@ export function highlightValue(theme: InkTheme): string {
 
 /**
  * One theme's inline-mark declarations, as written into a stylesheet: every ink
- * tone plus the highlight background. `styles.css` mirrors this (asserted by
- * `editorInkPalette.test.ts`) and the PDF export embeds it verbatim.
+ * tone plus the highlight background. `styles/tokens.css` mirrors this (asserted
+ * by `editorInkPalette.test.ts`) and the PDF export embeds it verbatim.
  */
 export function inkTokenDeclarations(theme: InkTheme): string {
   const tones = INK_TONES.map((tone) => `${inkVariable(tone)}: ${inkValue(tone, theme)};`)

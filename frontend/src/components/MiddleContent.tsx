@@ -139,7 +139,7 @@ function MiddleContentComponent({
         <div className="graph-canvas-outer">
           {graphCanvasError !== "" ? (
             <div className="detail-empty shell-inner-card">
-              <p>Graph canvas data could not be loaded for this graph.</p>
+              <p>Couldn&rsquo;t load this graph&rsquo;s canvas.</p>
             </div>
           ) : graphCanvasLoading ? (
             <div className="skeleton-card">
@@ -163,7 +163,7 @@ function MiddleContentComponent({
             />
           ) : graphCanvasData === null ? (
             <div className="detail-empty shell-inner-card">
-              <p>Graph canvas data is not available yet.</p>
+              <p>This graph&rsquo;s canvas isn&rsquo;t ready yet.</p>
             </div>
           ) : (
             <Suspense fallback={<div className="skeleton-card" aria-label="Loading graph canvas" /> }>

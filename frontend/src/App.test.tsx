@@ -5404,7 +5404,7 @@ describe("App graph canvas flows", () => {
 
     await user.click(emptyGraphButton);
 
-    expect(await screen.findByText("Start this canvas with the first document.")).toBeInTheDocument();
+    expect(await screen.findByText("Start this canvas")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Capture context/i }));
     await user.type(await screen.findByLabelText("File name"), "New-Note");
@@ -5536,7 +5536,7 @@ describe("App graph canvas flows", () => {
 
     await user.click(emptyGraphButton);
 
-    expect(await screen.findByText("Start this canvas with the first document.")).toBeInTheDocument();
+    expect(await screen.findByText("Start this canvas")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "More actions for Empty" }));
     await user.click(await screen.findByRole("menuitem", { name: /Add note/i }));
@@ -5552,7 +5552,7 @@ describe("App graph canvas flows", () => {
     });
 
     await waitFor(() => {
-      expect(screen.queryByText("Start this canvas with the first document.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Start this canvas")).not.toBeInTheDocument();
     });
 
     expect(await screen.findByDisplayValue("New Note")).toBeInTheDocument();

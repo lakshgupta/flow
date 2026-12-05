@@ -1,0 +1,235 @@
+/* Design tokens — the only place Flow declares colour, type, shape and motion.
+   Component rules live in ./base.css, ./components.css and ./editor.css and
+   read these variables. See docs/DESIGN.md. */
+
+:root {
+  /*
+   * Type, tracking, shape and motion scale (docs/DESIGN.md). UI chrome never
+   * leaves these steps: a font size or radius that is not declared here is a
+   * bug, and scripts/check-css.mjs fails the build on one.
+   */
+  --text-2xs: 0.6875rem;   /* counts, paths, timestamps */
+  --text-xs: 0.75rem;      /* uppercase kickers, field labels */
+  --text-sm: 0.8125rem;    /* rows, controls, buttons, menus */
+  --text-base: 0.875rem;   /* body UI */
+  --text-prose: 1rem;      /* document prose */
+  --text-title: 1.25rem;   /* section heroes, dialog titles */
+  --text-display: 2rem;    /* wordmark */
+  --tracking-label: 0.06em;
+  --row-height: 2rem;
+  --control-height: 2.25rem;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-panel: 200ms;
+
+  color-scheme: light;
+  font-family: "Public Sans Variable", "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.6;
+  font-weight: 400;
+
+  /* Z-index scale */
+  --z-sidebar: 30;
+  --z-header: 40;
+  --z-overlay: 50;
+  --z-modal: 60;
+  --z-toast: 70;
+
+  /* Pastel palette — warm off-white, pastel indigo primary, mint/sky/lavender/blush/butter accents (docs/DESIGN.md) */
+  --background: #faf9f7;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #7c8cf8;
+  --primary-hover: #6a7cf5;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #27272a;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #e4e0f7;
+  --accent-foreground: #4c3f9e;
+  --destructive: #f2706b;
+  --destructive-foreground: #ffffff;
+  --border: rgba(0, 0, 0, 0.08);
+  --input: rgba(0, 0, 0, 0.12);
+  --ring: #7c8cf8;
+  --radius: 0.75rem;
+  /* Reading measure for the editor column: narrow enough to be readable in a
+     wide pane, wide enough for tables and side-by-side blocks. */
+  --reading-measure: 60rem;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+  /* 4px spacing scale for sleek compact layout */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  /* Hover tokens */
+  --surface-warm-hover: color-mix(in srgb, var(--primary) 8%, var(--surface-warm));
+  --surface-warm-active: color-mix(in srgb, var(--primary) 12%, var(--surface-warm));
+  --graph-button-hover: color-mix(in srgb, var(--primary) 10%, var(--surface-warm));
+  --graph-count-bg: color-mix(in srgb, var(--primary) 10%, transparent);
+  --chart-1: #7c8cf8;
+  --chart-2: #7fd1b9;
+  --chart-3: #f291b2;
+  --chart-4: #f2c14e;
+  --chart-5: #7ab8f5;
+
+  /*
+   * Ink palette for the inline text-colour tool. The tone list, the variable
+   * names and these values live in src/lib/editorInkPalette.ts; this block is
+   * its mirror (editorInkPalette.test.ts asserts they match), and the same
+   * declarations are embedded in the PDF export.
+   */
+  --flow-ink-red: #c0392b;
+  --flow-ink-amber: #a16207;
+  --flow-ink-green: #15803d;
+  --flow-ink-teal: #0f766e;
+  --flow-ink-violet: #6d28d9;
+  --flow-ink-slate: #475569;
+  --flow-highlight-bg: color-mix(in srgb, #f2c14e 55%, transparent);
+  /*
+   * Flat elevation contract (docs/DESIGN.md): cards carry no shadow at all —
+   * a hairline border and a tinted fill separate them. Only floating layers
+   * (menus, popovers, the editor bubble) may use --shadow-float, and they keep
+   * it deliberately whisper-soft.
+   */
+  --shadow-card: none;
+  --shadow-deep: 0 6px 18px rgba(24, 24, 27, 0.07);
+  --shadow-float: 0 6px 18px rgba(24, 24, 27, 0.07);
+
+  /* Semantic aliases — solid colors for paint performance */
+  --bg-paper: #ffffff;
+  --bg-panel: #faf9f7;
+  --bg-rail: #ffffff;
+  --bg-accent: #e4e0f7;
+  --bg-muted-soft: #f4f4f5;
+  --ink-strong: var(--foreground);
+  --ink-soft: var(--muted-foreground);
+  --line-soft: var(--border);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  --warn: #f2a33b;
+  --success: #34c9a0;
+  --success-soft: rgba(52, 201, 160, 0.12);
+  --destructive-soft: rgba(242, 112, 107, 0.12);
+  --destructive-soft-strong: rgba(242, 112, 107, 0.18);
+  --badge-bg: rgba(124, 140, 248, 0.12);
+  --badge-fg: #6a7cf5;
+  --surface-warm: #fbf9f7;
+  --surface-warm-soft: #f7f5f2;
+  --surface-warm-alt: #f2f0ec;
+  --surface-warm-glow: rgba(124, 140, 248, 0.06);
+  --surface-warm-glow-strong: rgba(124, 140, 248, 0.1);
+  --warm-border: rgba(0, 0, 0, 0.08);
+  --warm-border-strong: rgba(0, 0, 0, 0.12);
+  --warm-kicker: #71717a;
+  --neutral-soft: rgba(0, 0, 0, 0.05);
+  --neutral-soft-border: rgba(0, 0, 0, 0.1);
+  --neutral-soft-foreground: #71717a;
+  --graph-edge: #7c8cf8;
+  --graph-edge-dim: rgba(124, 140, 248, 0.35);
+  --graph-edge-hover: rgba(124, 140, 248, 0.25);
+  --graph-reference-edge: #8b7cf8;
+  --graph-reference-edge-dim: rgba(139, 124, 248, 0.3);
+  --sidebar: hsl(240 20% 97%);
+  --sidebar-foreground: hsl(245 10% 20%);
+  --sidebar-primary: hsl(239 78% 73%);
+  --sidebar-primary-foreground: hsl(0 0% 100%);
+  --sidebar-accent: hsl(244 30% 90%);
+  --sidebar-accent-foreground: hsl(245 10% 20%);
+  --sidebar-border: hsl(240 4% 88%);
+  --sidebar-ring: hsl(239 78% 73%);
+
+  /* ProseKit / Shiki code block */
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #0b0b0e;
+  --foreground: #fafafa;
+  --card: #141417;
+  --card-foreground: #fafafa;
+  --popover: #141417;
+  --popover-foreground: #fafafa;
+  --primary: #8b7cf8;
+  --primary-hover: #9c90fa;
+  --primary-foreground: #ffffff;
+  --secondary: #27272a;
+  --secondary-foreground: #d4d4d8;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: rgba(124, 140, 248, 0.16);
+  --accent-foreground: #c9c2f7;
+  --destructive: #f2706b;
+  --destructive-foreground: #ffffff;
+  --border: rgba(63, 63, 70, 0.5);
+  --input: rgba(63, 63, 70, 0.7);
+  --ring: #7c8cf8;
+  --chart-1: #8b7cf8;
+  --chart-2: #34c9a0;
+  --chart-3: #f291b2;
+  --chart-4: #f2c14e;
+  --chart-5: #7ab8f5;
+
+  /* Dark-theme ink palette (see the :root block above). */
+  --flow-ink-red: #f87171;
+  --flow-ink-amber: #fbbf24;
+  --flow-ink-green: #4ade80;
+  --flow-ink-teal: #2dd4bf;
+  --flow-ink-violet: #c4b5fd;
+  --flow-ink-slate: #94a3b8;
+  --flow-highlight-bg: color-mix(in srgb, #f2c14e 28%, transparent);
+  /* Flat elevation contract — see the :root block above. */
+  --shadow-card: none;
+  --shadow-deep: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --bg-paper: #141417;
+  --bg-panel: #101013;
+  --bg-rail: #0b0b0e;
+  --bg-accent: rgba(124, 140, 248, 0.12);
+  --bg-muted-soft: #18181b;
+  --line-strong: rgba(161, 161, 170, 0.3);
+  --warn: #fbbf24;
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.15);
+  --destructive-soft: rgba(242, 112, 107, 0.15);
+  --destructive-soft-strong: rgba(242, 112, 107, 0.22);
+  --badge-bg: rgba(124, 140, 248, 0.22);
+  --badge-fg: #b0b8f7;
+  --surface-warm: #141417;
+  --surface-warm-soft: #111113;
+  --surface-warm-alt: #0c0c0e;
+  --surface-warm-glow: rgba(124, 140, 248, 0.1);
+  --surface-warm-glow-strong: rgba(124, 140, 248, 0.14);
+  --warm-border: rgba(63, 63, 70, 0.5);
+  --warm-border-strong: rgba(63, 63, 70, 0.7);
+  --warm-kicker: #a1a1aa;
+  --neutral-soft: rgba(63, 63, 70, 0.4);
+  --neutral-soft-border: rgba(63, 63, 70, 0.6);
+  --neutral-soft-foreground: #a1a1aa;
+  --graph-edge: #8b7cf8;
+  --graph-edge-dim: rgba(139, 124, 248, 0.4);
+  --graph-edge-hover: rgba(139, 124, 248, 0.35);
+  --graph-reference-edge: #a78bfa;
+  --graph-reference-edge-dim: rgba(167, 139, 250, 0.35);
+  --sidebar: hsl(245 8% 9%);
+  --sidebar-foreground: hsl(240 5% 75%);
+  --sidebar-primary: hsl(239 78% 73%);
+  --sidebar-primary-foreground: hsl(0 0% 100%);
+  --sidebar-accent: hsl(244 30% 24%);
+  --sidebar-accent-foreground: hsl(0 0% 100%);
+  --sidebar-border: hsl(0 0% 16%);
+  --sidebar-ring: hsl(239 78% 73%);
+
+  /* ProseKit / Shiki code block */
+}
+

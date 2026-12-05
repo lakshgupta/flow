@@ -44,15 +44,13 @@ function HomeSurfaceComponent({
       {showFreshStartGuide && (
         <section className="fresh-start-panel shell-inner-card" aria-label="Fresh workspace guide">
           <div className="fresh-start-copy">
-            <p className="section-kicker">Fresh Workspace</p>
+            <p className="section-kicker">Fresh workspace</p>
             <h3>Start with Home or create your first graph.</h3>
-            <p>
-              The app is loaded. This workspace is just pristine: Home only contains its default heading, and there are no graph documents yet.
-            </p>
+            <p>This workspace is new. Home holds its default heading, and no graph documents exist yet.</p>
             <ul className="fresh-start-list">
-              <li>Use the add button in the Content section to create your first graph or directory.</li>
-              <li>Write project context directly in Home below.</li>
-              <li>Once a graph has files, it will appear in the left tree with its documents underneath.</li>
+              <li>Use the add button in Content to create your first graph or directory.</li>
+              <li>Write project context directly in Home, below.</li>
+              <li>Graphs appear in the left tree as soon as they hold a document.</li>
             </ul>
           </div>
         </section>

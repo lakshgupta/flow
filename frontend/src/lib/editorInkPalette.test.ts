@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-// The stylesheet is read from disk because it is the one consumer of the palette
+// The token layer is read from disk because it is the one consumer of the palette
 // tokens that cannot import this module, and the two are compared below.
+// (Colour tokens live in src/styles/tokens.css, not in src/styles.css.)
 // (@types/node is deliberately not part of the `src` project's type
 // environment, hence the suppressed import.)
 // @ts-expect-error -- vitest resolves node builtins at runtime
@@ -25,7 +26,7 @@ import {
 
 // Resolved against the frontend package directory, which is where `npm test`
 // runs (vitest rewrites `import.meta.url` into a dev-server URL).
-const styles: string = readFileSync('src/styles.css', 'utf8')
+const styles: string = readFileSync('src/styles/tokens.css', 'utf8')
 
 /**
  * The body of the first rule whose selector is exactly `selector` — matched at
@@ -33,7 +34,7 @@ const styles: string = readFileSync('src/styles.css', 'utf8')
  */
 function declarationBlock(selector: string): string {
   const start = styles.indexOf(`\n${selector} {`)
-  expect(start, `${selector} block is missing from styles.css`).toBeGreaterThanOrEqual(0)
+  expect(start, `${selector} block is missing from tokens.css`).toBeGreaterThanOrEqual(0)
   return styles.slice(start, styles.indexOf('}', start))
 }
 

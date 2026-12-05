@@ -171,4 +171,5 @@ test.describe('Visual Regression Tests', () => {
   test('dark theme mobile', async ({ page }) => {
     await capture(page, { theme: 'dark', viewport: { width: 375, height: 667 }, name: 'dark-theme-mobile.png' });
   });
+
 });

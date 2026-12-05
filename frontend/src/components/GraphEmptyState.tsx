@@ -62,11 +62,10 @@ function GraphEmptyStateComponent({
       }}
     >
       <div className="graph-empty-state-copy">
-        <p className="section-kicker">Empty Graph</p>
-        <h3>Start this canvas with the first document.</h3>
+        <p className="section-kicker">Empty graph</p>
+        <h3>Start this canvas</h3>
         <p>
-          Create a note, task, or command directly in <strong>{selectedGraphPath}</strong>. The new document will open in the
-          right pane immediately.
+          Add the first document to <strong>{selectedGraphPath}</strong>. It opens in the right pane straight away.
         </p>
       </div>
 
@@ -81,7 +80,7 @@ function GraphEmptyStateComponent({
         >
           <span className="graph-create-action-type">Note</span>
           <strong>Capture context</strong>
-          <span>Start a knowledge card for design details, links, or working notes.</span>
+          <span>Design details, links, and working notes.</span>
         </button>
         <button
           className="graph-create-action graph-create-action-task"
@@ -91,7 +90,7 @@ function GraphEmptyStateComponent({
         >
           <span className="graph-create-action-type">Task</span>
           <strong>Define work</strong>
-          <span>Drop in a dependency-ready task and refine status, links, and body in the editor.</span>
+          <span>A dependency-ready task with status, links, and a body.</span>
         </button>
         <button
           className="graph-create-action graph-create-action-command"
@@ -100,12 +99,12 @@ function GraphEmptyStateComponent({
           type="button"
         >
           <span className="graph-create-action-type">Command</span>
-          <strong>Add execution</strong>
-          <span>Seed a runnable command document with a placeholder name and shell step.</span>
+          <strong>Store a command</strong>
+          <span>A runnable shell step, saved as a document.</span>
         </button>
       </div>
 
-      {graphCreatePendingType !== "" ? <p className="empty-state-inline">Creating {graphCreatePendingType}...</p> : null}
+      {graphCreatePendingType !== "" ? <p className="empty-state-inline">Creating {graphCreatePendingType}…</p> : null}
     </section>
   );
 }
