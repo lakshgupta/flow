@@ -83,6 +83,28 @@ Editing behavior:
 - Highlight is persisted as inline HTML `<mark>` inside the canonical Markdown body.
 - Rendered markdown views include fold/unfold toggles for nested list branches.
 
+### Block authoring without the GUI
+
+Every block the `/` menu inserts is authored through a document's Markdown body, so `flow create --body`, `flow update --body`, and `flow node update --body` (or their `--body-file`/stdin forms) cover the whole menu from the CLI. The markdown spellings are the contract (`internal/blockjson` and `frontend/src/blockEditor/markdownCodec.ts` implement both sides):
+
+| `/` menu block | Body spelling |
+|---|---|
+| Paragraph, Heading 1–3 | plain text; `#` through `###` (deeper headings stay a `rawMarkdown` block) |
+| List, Checklist | `-` / `1.` nesting by indentation; `- [ ]` / `- [x]` for tasks |
+| Quote | `>` lines |
+| Code | a fenced block with the language after the backticks |
+| Table | a pipe table with a ` --- ` header row |
+| Delimiter | `---` |
+| Mermaid diagram | a fenced block with the `mermaid` language |
+| Excalidraw drawing | fenced with `excalidraw`, holding the scene JSON envelope (`elements`, `appState`, `files`, `flowTitle`) |
+| Math (KaTeX) | a fenced block with the `math` language |
+| Image | `![alt](/api/files?path=…)` as its own paragraph |
+| Attachment, PDF | `[name](/api/files?path=…)` as its own paragraph |
+| Command | fenced with `flow-command`: a document id, then an optional task |
+| Inline formatting | `**bold**`, `*italic*`, `~~strike~~`, `code`, `<mark>`, and `<span style="color: var(--flow-ink-<tone>)">` (red, amber, green, teal, violet, slate); `[[document-id]]` references and `[YYYY-MM-DD](#flow-date?date=YYYY-MM-DD)` date links |
+
+Image, attachment, and PDF blocks need an uploaded asset first: run `flow upload --file <path> --document <id> --format markdown` and put the line it prints in the body. Any construct the codec does not model survives verbatim in a `rawMarkdown` block, so authoring never loses content.
+
 ## Markdown Frontmatter
 
 Flow stores Home, notes, tasks, and commands in `.flow/flow.db` as rows: metadata columns plus an Editor.js block JSON body. `flow export` renders each row as Markdown with YAML frontmatter and `flow import` reads that shape back, so these fields describe both the stored document model and the exported frontmatter.
@@ -216,9 +238,11 @@ Core commands:
 - `flow desktop stop`
   - Stops the running desktop app.
 - `flow create <note|task|command> ...`
-  - Creates documents (requires `--file --graph`; command also requires `--name --run`). IDs are auto-derived as `<graph>/<file>`.
+  - Creates documents (requires `--file --graph`; command also requires `--name --run`). IDs are auto-derived as `<graph>/<file>`. `--body` takes the Markdown body; `--body-file <path|->` reads the same body from a file, or from stdin with `-`.
 - `flow update --path <relative-path> ...`
-  - Updates document fields by path.
+  - Updates document fields by path (`--body` or `--body-file`, as for `flow create`).
+- `flow upload --file <path> [--document <id|path>] [--name <name>] [--format <url|markdown|json>]`
+  - Stores a local file for an editor **image**, **attachment**, or **PDF** block: the bytes are inlined in the store beside the document (or in `data/uploads` without `--document`), and the command prints what a body needs to embed them. `--format url` (default) prints the `/api/files?path=…` URL, `--format markdown` prints the block markdown line, and `--format json` prints `path`, `url`, `block`, and `markdown`.
 - `flow delete --path <relative-path> [--force]`
   - Deletes a document by path; `--force` strips dangling `[[...]]` references from referencers first.
 - `flow skill list`

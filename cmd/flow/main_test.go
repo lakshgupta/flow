@@ -2835,6 +2835,217 @@ func TestNodeEdgesAndGraphValidateReadStoreProjectedEdges(t *testing.T) {
 	}
 }
 
+func TestFlowUploadStoresAssetForAnEditorBlock(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+	runForTest(t, []string{"create", "note", "--file", "demo", "--graph", "notes", "--title", "Demo", "--body", "Body"}, rootDir)
+
+	sourcePath := filepath.Join(t.TempDir(), "diagram.png")
+	if err := os.WriteFile(sourcePath, []byte("png bytes"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	stdout, stderr := runForTest(t, []string{
+		"upload", "--file", sourcePath, "--document", "notes/demo", "--format", "markdown",
+	}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	if !strings.HasPrefix(stdout, "![diagram](/api/files?path=") {
+		t.Fatalf("upload stdout = %q, want an image block markdown line", stdout)
+	}
+
+	// The bytes live in the store beside the document, and no file is written.
+	root := mustResolveLocalRootForTest(t, rootDir)
+	content, _, err := workspace.ReadAsset(root, "data/content/notes/diagram.png")
+	if err != nil {
+		t.Fatalf("ReadAsset() error = %v", err)
+	}
+	if string(content) != "png bytes" {
+		t.Fatalf("stored asset = %q, want the uploaded bytes", content)
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, ".flow", "data", "content", "notes", "diagram.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("upload wrote a file to disk: %v", err)
+	}
+
+	// The printed snippet is exactly what the editor renders as an image block.
+	runForTest(t, []string{
+		"update", "--path", "data/content/notes/demo.md", "--body", strings.TrimSpace(stdout),
+	}, rootDir)
+	document, _, found, err := workspace.LoadDocumentReadModel(root.FlowPath, "notes/demo")
+	if err != nil {
+		t.Fatalf("LoadDocumentReadModel() error = %v", err)
+	}
+	if !found {
+		t.Fatal("LoadDocumentReadModel() found = false, want the created note")
+	}
+	for _, want := range []string{`"type":"image"`, `data%2Fcontent%2Fnotes%2Fdiagram.png`} {
+		if !strings.Contains(document.BlocksJSON, want) {
+			t.Fatalf("stored blocks = %q, want it to contain %q", document.BlocksJSON, want)
+		}
+	}
+}
+
+func TestFlowUploadClassifiesPDFAndAttachmentBlocks(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+	runForTest(t, []string{"create", "note", "--file", "demo", "--graph", "notes", "--title", "Demo", "--body", "Body"}, rootDir)
+
+	sourceDir := t.TempDir()
+	pdfPath := filepath.Join(sourceDir, "spec.pdf")
+	if err := os.WriteFile(pdfPath, []byte("pdf bytes"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	csvPath := filepath.Join(sourceDir, "data.csv")
+	if err := os.WriteFile(csvPath, []byte("a,b\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	// A PDF and any other asset become embed links, not image embeds.
+	pdfStdout, stderr := runForTest(t, []string{
+		"upload", "--file", pdfPath, "--document", "notes/demo", "--format", "markdown",
+	}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.HasPrefix(pdfStdout, "[spec.pdf](/api/files?path=") {
+		t.Fatalf("pdf upload stdout = %q, want a PDF link line", pdfStdout)
+	}
+
+	csvStdout, stderr := runForTest(t, []string{
+		"upload", "--file", csvPath, "--document", "notes/demo", "--format", "markdown",
+	}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.HasPrefix(csvStdout, "[data.csv](/api/files?path=") {
+		t.Fatalf("attachment upload stdout = %q, want an attachment link line", csvStdout)
+	}
+
+	jsonStdout, stderr := runForTest(t, []string{
+		"upload", "--file", pdfPath, "--document", "notes/demo", "--format", "json",
+	}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	for _, want := range []string{`"block":"pdf"`, `"url":"/api/files?path=`, `"path":"data/content/notes/`} {
+		if !strings.Contains(jsonStdout, want) {
+			t.Fatalf("upload --format json = %q, want it to contain %q", jsonStdout, want)
+		}
+	}
+}
+
+func TestFlowUploadDefaultsToTheUploadsDirectory(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	sourcePath := filepath.Join(t.TempDir(), "scratch.txt")
+	if err := os.WriteFile(sourcePath, []byte("scratch"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	stdout, stderr := runForTest(t, []string{"upload", "--file", sourcePath}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.HasPrefix(stdout, "/api/files?path=data%2Fuploads%2Fscratch") {
+		t.Fatalf("upload stdout = %q, want a data/uploads URL", stdout)
+	}
+}
+
+func TestFlowUploadRejectsInvalidInput(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	sourcePath := filepath.Join(t.TempDir(), "diagram.png")
+	if err := os.WriteFile(sourcePath, []byte("png bytes"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	cases := [][]string{
+		{"upload"},
+		{"upload", "--file", sourcePath, "--format", "bogus"},
+		// A document that resolves to neither an id nor a Markdown path is a
+		// typo, not a request to scatter the asset.
+		{"upload", "--file", sourcePath, "--document", "missing/doc"},
+		{"upload", "--file", filepath.Join(t.TempDir(), "absent.png")},
+	}
+	for _, args := range cases {
+		if stderr := runExpectErrorForTest(t, args, rootDir); strings.TrimSpace(stderr) == "" {
+			t.Fatalf("args %v produced no error", args)
+		}
+	}
+}
+
+func TestFlowBodyFileReadsMultiLineBlockBodies(t *testing.T) {
+	rootDir := t.TempDir()
+	mustInitializeLocalWorkspaceForTest(t, rootDir)
+
+	bodyPath := filepath.Join(t.TempDir(), "body.md")
+	if err := os.WriteFile(bodyPath, []byte("## Diagram\n\n```mermaid\ngraph TD;\n```\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	// Create reads the body from a file, so a multi-line fence never passes
+	// through the shell.
+	if _, stderr := runForTest(t, []string{
+		"create", "note", "--file", "demo", "--graph", "notes", "--title", "Demo", "--body-file", bodyPath,
+	}, rootDir); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+
+	root := mustResolveLocalRootForTest(t, rootDir)
+	document, _, found, err := workspace.LoadDocumentReadModel(root.FlowPath, "notes/demo")
+	if err != nil {
+		t.Fatalf("LoadDocumentReadModel() error = %v", err)
+	}
+	if !found {
+		t.Fatal("LoadDocumentReadModel() found = false, want the created note")
+	}
+	if !strings.Contains(document.BlocksJSON, `"type":"mermaid"`) {
+		t.Fatalf("stored blocks = %q, want a mermaid block", document.BlocksJSON)
+	}
+
+	// Update and node update accept stdin (`-`).
+	if _, stderr := runForTest(t, []string{
+		"update", "--path", "data/content/notes/demo.md", "--body-file", "-",
+	}, rootDir, withStdin("```math\nx^2\n```\n")); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	document, _, found, err = workspace.LoadDocumentReadModel(root.FlowPath, "notes/demo")
+	if err != nil || !found {
+		t.Fatalf("LoadDocumentReadModel() error = %v, found = %v", err, found)
+	}
+	if !strings.Contains(document.BlocksJSON, `"type":"math"`) {
+		t.Fatalf("stored blocks = %q, want a math block", document.BlocksJSON)
+	}
+
+	if _, stderr := runForTest(t, []string{
+		"node", "update", "--id", "notes/demo", "--body-file", "-",
+	}, rootDir, withStdin("- [x] done\n")); stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	document, _, found, err = workspace.LoadDocumentReadModel(root.FlowPath, "notes/demo")
+	if err != nil || !found {
+		t.Fatalf("LoadDocumentReadModel() error = %v, found = %v", err, found)
+	}
+	if !strings.Contains(document.BlocksJSON, `"type":"checklist"`) {
+		t.Fatalf("stored blocks = %q, want a checklist block", document.BlocksJSON)
+	}
+
+	// Passing both body flags is ambiguous and must be rejected.
+	for _, args := range [][]string{
+		{"update", "--path", "data/content/notes/demo.md", "--body", "x", "--body-file", bodyPath},
+		{"node", "update", "--id", "notes/demo", "--body", "x", "--body-file", bodyPath},
+	} {
+		stderr := runExpectErrorForTest(t, args, rootDir)
+		if !strings.Contains(stderr, "cannot be used together") {
+			t.Fatalf("args %v stderr = %q, want the ambiguity error", args, stderr)
+		}
+	}
+}
+
 func stopSimulatedGUIProcess(runtime *execution.GUIRuntime, root workspace.Root) error {
 	if err := runtime.Stop(root); err != nil && !errors.Is(err, execution.ErrGUIServerNotRunning) {
 		return err

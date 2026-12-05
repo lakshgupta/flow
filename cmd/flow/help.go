@@ -30,6 +30,7 @@ func writeRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  workspace      Workspace management commands")
 	fmt.Fprintln(w, "  import         Import a markdown tree into the canonical database")
 	fmt.Fprintln(w, "  export         Export the canonical database to a markdown tree")
+	fmt.Fprintln(w, "  upload         Upload a local file for an editor image, attachment, or PDF block")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Global option:")
 	fmt.Fprintln(w, "  -g             Use globally configured workspace")
@@ -119,11 +120,72 @@ func writeDesktopHelp(w io.Writer) {
 func writeCreateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow create <note|task|command> --file <name> --graph <graph> [options]")
 	fmt.Fprintln(w, "For command documents, also require: --name <short-name> --run <command>")
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --title <text>             document title")
+	fmt.Fprintln(w, "  --description <text>       document description")
+	fmt.Fprintln(w, "  --body <markdown>          document body")
+	fmt.Fprintln(w, "  --body-file <path|->       read the body from a file, or from stdin with `-`")
+	fmt.Fprintln(w, "  --tag <tag>                repeatable tag")
+	fmt.Fprintln(w, "  --reference <id>           repeatable reference id")
+	fmt.Fprintln(w, "  --status <status>          task status")
+	fmt.Fprintln(w, "  --name <short-name>        command short name")
+	fmt.Fprintln(w, "  --env <KEY=VALUE>          repeatable command environment pair")
+	fmt.Fprintln(w, "  --run <command>            command run string")
+	fmt.Fprintln(w)
+	writeBlockAuthoringHelp(w)
 }
 
 func writeUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow update --path <relative-path> [field options]")
 	fmt.Fprintln(w, "Updates one existing document by workspace-relative path.")
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --body <markdown>          document body")
+	fmt.Fprintln(w, "  --body-file <path|->       read the body from a file, or from stdin with `-`")
+	fmt.Fprintln(w)
+	writeBlockAuthoringHelp(w)
+}
+
+// writeBlockAuthoringHelp documents the markdown spellings that map onto the
+// editor's `/` block menu. An agent can author every block type through the
+// body instead of hand-writing Editor.js block JSON.
+func writeBlockAuthoringHelp(w io.Writer) {
+	fmt.Fprintln(w, "The body is Markdown; these spellings become the blocks the editor's `/` menu inserts:")
+	fmt.Fprintln(w, "  paragraph, heading 1-3   plain text; `# ` .. `### ` (deeper headings stay raw)")
+	fmt.Fprintln(w, "  list, checklist        `- ` and `1. ` nesting by indentation; `- [ ]` / `- [x]`")
+	fmt.Fprintln(w, "  quote                   `> ` lines")
+	fmt.Fprintln(w, "  code                    a ``` fence, with the language after the backticks")
+	fmt.Fprintln(w, "  table                   a pipe table with a ` --- ` header row")
+	fmt.Fprintln(w, "  delimiter               `---`")
+	fmt.Fprintln(w, "  mermaid                 ```mermaid fence")
+	fmt.Fprintln(w, "  excalidraw              ```excalidraw fence holding the scene JSON envelope")
+	fmt.Fprintln(w, "  math (KaTeX)            ```math fence")
+	fmt.Fprintln(w, "  image                   ![alt](/api/files?path=...) on its own paragraph")
+	fmt.Fprintln(w, "  attachment, pdf         [name](/api/files?path=...) on its own paragraph")
+	fmt.Fprintln(w, "  command                 ```flow-command fence: document id, then optional task")
+	fmt.Fprintln(w, "  inline formatting       **bold**, *italic*, ~~strike~~, `code`, <mark>, ")
+	fmt.Fprintln(w, "                          <span style=\"color: var(--flow-ink-red)\"> (red, amber, green, teal, violet, slate)")
+	fmt.Fprintln(w, "  reference               [[document-id]] inside the body")
+	fmt.Fprintln(w, "Upload a file first with `flow upload --file <path>` and paste the URL it prints.")
+}
+
+func writeUploadHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow [-g] upload --file <path> [--document <id|path>] [--name <name>] [--format <url|markdown|json>]")
+	fmt.Fprintln(w, "Store a local file for an editor image, attachment, or PDF block.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --file <path>             local file to upload (required)")
+	fmt.Fprintln(w, "  --document <id|path>      document the asset belongs to; beside that document's")
+	fmt.Fprintln(w, "                            directory, or data/uploads when omitted")
+	fmt.Fprintln(w, "  --name <name>             stored file name (default: the file's own name)")
+	fmt.Fprintln(w, "  --format <fmt>            output format: url (default), markdown, or json")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The output is what a body needs to embed the file:")
+	fmt.Fprintln(w, "  --format url        the /api/files?path=... URL")
+	fmt.Fprintln(w, "  --format markdown   the block markdown: ![alt](url) for an image,")
+	fmt.Fprintln(w, "                      [name](url) for a PDF reader or attachment card")
+	fmt.Fprintln(w, "  --format json       path, url, block kind, and markdown")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Example: flow upload --file diagram.png --document development/20260101-001-FEAT-x/design.md --format markdown")
 }
 
 func writeDeleteHelp(w io.Writer) {
@@ -198,6 +260,9 @@ func writeNodeNeighborsHelp(w io.Writer) {
 func writeNodeUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow node update --id <node-id> [field options]")
 	fmt.Fprintln(w, "Task claim fields: [--session <token>] [--session-at <RFC3339>] (empty values clear the claim)")
+	fmt.Fprintln(w, "Body fields: [--body <markdown>] [--body-file <path|->]")
+	fmt.Fprintln(w)
+	writeBlockAuthoringHelp(w)
 }
 
 func writeRoadmapHelp(w io.Writer) {

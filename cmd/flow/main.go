@@ -81,6 +81,7 @@ var subcommandRunners = map[string]subcommandRunner{
 	"sync":      runSync,
 	"import":    runImport,
 	"export":    runExport,
+	"upload":    runUpload,
 }
 
 // nodeSubcommandRunners maps `flow node` subcommands to handlers.
@@ -1015,6 +1016,7 @@ func runCreate(global bool, args []string, env commandEnv) error {
 	createdAt := flagSet.String("created-at", "", "created timestamp")
 	updatedAt := flagSet.String("updated-at", "", "updated timestamp")
 	body := flagSet.String("body", "", "document body")
+	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
@@ -1032,6 +1034,11 @@ func runCreate(global bool, args []string, env commandEnv) error {
 	}
 	if helpShown {
 		return nil
+	}
+
+	bodyValue, err := resolveBodyFlag(*body, *bodyFile, env)
+	if err != nil {
+		return err
 	}
 
 	if *fileName == "" || *graph == "" {
@@ -1064,7 +1071,7 @@ func runCreate(global bool, args []string, env commandEnv) error {
 		Tags:        []string(tags),
 		CreatedAt:   *createdAt,
 		UpdatedAt:   *updatedAt,
-		Body:        *body,
+		Body:        bodyValue,
 		Status:      *status,
 		Links:       stringsToNodeLinks([]string(references)),
 		Name:        *name,
@@ -1094,6 +1101,7 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 	createdAt := flagSet.String("created-at", "", "created timestamp")
 	updatedAt := flagSet.String("updated-at", "", "updated timestamp")
 	body := flagSet.String("body", "", "document body")
+	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
@@ -1113,6 +1121,11 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		return nil
 	}
 
+	bodyValue, err := resolveBodyFlag(*body, *bodyFile, env)
+	if err != nil {
+		return err
+	}
+
 	if *pathValue == "" {
 		return fmt.Errorf("flow update requires --path")
 	}
@@ -1122,6 +1135,12 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		visited[flagValue.Name] = true
 	})
 	delete(visited, "path")
+	// A body read from a file replaces --body, so the patch must send it
+	// even though the --body flag itself was not set.
+	delete(visited, "body-file")
+	if *bodyFile != "" {
+		visited["body"] = true
+	}
 
 	if len(visited) == 0 {
 		return fmt.Errorf("flow update requires at least one field to change")
@@ -1139,7 +1158,7 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		description: *description,
 		createdAt:   *createdAt,
 		updatedAt:   *updatedAt,
-		body:        *body,
+		body:        bodyValue,
 		tags:        []string(tags),
 		status:      *status,
 		references:  []string(references),
@@ -1826,6 +1845,7 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 	createdAt := flagSet.String("created-at", "", "created timestamp")
 	updatedAt := flagSet.String("updated-at", "", "updated timestamp")
 	body := flagSet.String("body", "", "document body")
+	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
 	session := flagSet.String("session", "", "claim owner session token (task only)")
 	sessionAt := flagSet.String("session-at", "", "claim timestamp RFC3339 (task only)")
@@ -1847,6 +1867,11 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		return nil
 	}
 
+	bodyValue, err := resolveBodyFlag(*body, *bodyFile, env)
+	if err != nil {
+		return err
+	}
+
 	if *id == "" {
 		return fmt.Errorf("flow node update requires --id")
 	}
@@ -1856,6 +1881,12 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		visited[flagValue.Name] = true
 	})
 	delete(visited, "id")
+	// A body read from a file replaces --body, so the patch must send it
+	// even though the --body flag itself was not set.
+	delete(visited, "body-file")
+	if *bodyFile != "" {
+		visited["body"] = true
+	}
 
 	if len(visited) == 0 {
 		return fmt.Errorf("flow node update requires at least one field to change")
@@ -1871,7 +1902,7 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		description: *description,
 		createdAt:   *createdAt,
 		updatedAt:   *updatedAt,
-		body:        *body,
+		body:        bodyValue,
 		tags:        []string(tags),
 		status:      *status,
 		session:     *session,
@@ -2584,6 +2615,41 @@ func documentPatchFromFlags(visited map[string]bool, values documentPatchValues)
 		patch.Run = stringPointer(values.run)
 	}
 	return patch
+}
+
+// resolveBodyFlag returns the document body a command should write.
+//
+// A block body is multi-line markdown (a code snippet, a mermaid diagram, a
+// KaTeX expression, or an excalidraw scene envelope), so --body-file keeps the
+// shell's quoting out of the way. Passing both flags is ambiguous and rejected
+// rather than letting one silently win.
+func resolveBodyFlag(body string, bodyFile string, env commandEnv) (string, error) {
+	if body != "" && bodyFile != "" {
+		return "", fmt.Errorf("--body and --body-file cannot be used together")
+	}
+	if bodyFile == "" {
+		return body, nil
+	}
+
+	return readBodyFile(bodyFile, env)
+}
+
+// readBodyFile reads a document body from a file, or from stdin when the value
+// is `-`.
+func readBodyFile(pathValue string, env commandEnv) (string, error) {
+	if pathValue == "-" {
+		content, err := io.ReadAll(env.stdin)
+		if err != nil {
+			return "", fmt.Errorf("read body from stdin: %w", err)
+		}
+		return string(content), nil
+	}
+
+	content, err := os.ReadFile(pathValue)
+	if err != nil {
+		return "", fmt.Errorf("read body file: %w", err)
+	}
+	return string(content), nil
 }
 
 func stringPointer(value string) *string {

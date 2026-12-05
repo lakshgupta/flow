@@ -837,10 +837,11 @@ flow graph path --from <node-id> --to <node-id> [--directed]   # shortest path (
 flow graph validate [--graph <sub-graph>] [--format json]        # static edge-type compatibility check for one sub-graph (exits non-zero on errors)
 flow node content --id <node-id> [--line-start N --line-end M]
 
-# Editing
-flow create note|task|command --graph <graph> --file <file> --title <title> [--description ...] [--tag ...] [--status <status>] [--body ...]
+# Editing (bodies are Markdown; --body-file <path|-> reads a multi-line body)
+flow create note|task|command --graph <graph> --file <file> --title <title> [--description ...] [--tag ...] [--status <status>] [--body ...] [--body-file <path|->]
 flow create command --graph <graph> --file <file> --title <title> --name <name> --run "<shell cmd>" [--env KEY=VALUE]
-flow node update --id <node-id> [--title ...] [--description ...] [--status ...] [--body ...] [--tag ...]
+flow node update --id <node-id> [--title ...] [--description ...] [--status ...] [--body ...] [--body-file <path|->] [--tag ...]
+flow upload --file <path> [--document <id|path>] [--format url|markdown|json]   # image/attachment/PDF block assets
 flow node connect --from <node-id> --to <node-id> --graph <graph> [--context <text>] [--relationship <tag>]
 flow node disconnect --from <node-id> --to <node-id> --graph <graph>
 flow delete --path <relative-path>
