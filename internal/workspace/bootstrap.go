@@ -14,8 +14,11 @@ import (
 )
 
 // WorkspaceGitignoreContent is the canonical .flow/.gitignore content required
-// for derived artifacts, runtime logs, and per-workspace credentials.
-const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/credentials\nconfig/backups/\nlogs/\nflow.db-wal\nflow.db-shm\n"
+// for derived artifacts, runtime state, logs, temp files, and per-workspace
+// credentials. Every file Flow writes under `.flow` other than the canonical
+// `flow.db` itself must be listed here, so a workspace only ever commits its
+// store and this ignore file.
+const WorkspaceGitignoreContent = "config/flow.index\nconfig/flow.index.tmp*\nconfig/gui-server.json\nconfig/desktop-app.json\nconfig/credentials\nconfig/backups/\nconfig/flow.db\nlogs/\ntmp/\nflow.db-wal\nflow.db-shm\n"
 
 // EnsureInitialized prepares the canonical workspace directories, config, home
 // document, and derived index so all transports observe consistent baseline

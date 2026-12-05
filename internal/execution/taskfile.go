@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -82,7 +81,9 @@ type TaskRunOptions struct {
 	// OutputLimit caps the in-memory captured output tail.
 	OutputLimit int
 	// LiveOutput, when non-nil, additionally receives the captured
-	// stdout/stderr as the run progresses (used by the CLI).
+	// stdout/stderr as the run progresses (used by the CLI). Writes are
+	// serialized by the run, so any writer is accepted, including one that is
+	// not safe for concurrent use such as a plain bytes.Buffer.
 	LiveOutput io.Writer
 	// OnComplete, when non-nil, runs after the run reaches a terminal state
 	// with the final snapshot (used by transports to persist the Output
@@ -343,6 +344,22 @@ func (registry *RunRegistry) LatestTerminalRunForCommand(commandID string) (Task
 	return snapshot, true
 }
 
+// synchronizedWriter serializes writes to a caller-supplied writer. A run's
+// stdout and stderr are copied by separate goroutines, so LiveOutput receives
+// concurrent writes even though the command writes to one stream at a time;
+// serializing them here lets a caller pass any io.Writer, including one that is
+// not safe for concurrent use, and keeps each write whole.
+type synchronizedWriter struct {
+	mu    sync.Mutex
+	inner io.Writer
+}
+
+func (writer *synchronizedWriter) Write(p []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.inner.Write(p)
+}
+
 // notifyingWriter wraps an io.Writer and notifies registry subscribers after
 // each successful write, driving the SSE run stream without polling.
 type notifyingWriter struct {
@@ -540,24 +557,44 @@ func effectiveCommandTimeout(root workspace.Root) time.Duration {
 	return workspaceConfig.EffectiveCommandTimeout()
 }
 
+// noStdin is the stdin every task run gets: an immediate EOF with no state of
+// its own. A stateful reader cannot be used here because go-task copies the
+// executor's stdin on a goroutine per command and does not join that copy
+// before starting the next command, so a reader that records its position (a
+// *strings.Reader writes its cursor in WriteTo) has two writers as soon as a
+// task has more than one command — a data race the detector reports between
+// overlapping runs.
+type noStdin struct{}
+
+func (noStdin) Read([]byte) (int, error) { return 0, io.EOF }
+
 func taskfileExecutor(root workspace.Root, taskfilePath string, stdout, stderr io.Writer) *task.Executor {
 	return task.NewExecutor(
 		task.WithDir(root.WorkspacePath),
 		task.WithEntrypoint(taskfilePath),
 		task.WithStdout(stdout),
 		task.WithStderr(stderr),
-		task.WithStdin(strings.NewReader("")),
+		task.WithStdin(noStdin{}),
 		task.WithVersionCheck(false),
 		task.WithOffline(true),
 	)
 }
 
 func writeTempTaskfile(root workspace.Root, source string) (string, error) {
-	tempDir := filepath.Join(root.FlowPath, "tmp", "taskfiles")
+	tempDir := taskfileTempDir(root)
 	if err := os.MkdirAll(tempDir, 0o755); err != nil {
 		return "", fmt.Errorf("create taskfile temp dir: %w", err)
 	}
-	file, err := os.CreateTemp(tempDir, "taskfile-*.yml")
+
+	// A run killed between writing its Taskfile and removing it leaves an
+	// orphan behind, so every write also reclaims the ones no live process can
+	// still own. This is the path a long-lived GUI or desktop process takes on
+	// its first command, so the sweep does not depend on a cold start.
+	sweepStaleTaskfiles(tempDir)
+
+	// The pid in the name is what lets a later sweep distinguish an orphan from
+	// a Taskfile another process is still executing.
+	file, err := os.CreateTemp(tempDir, fmt.Sprintf("%s%d-*.yml", taskfilePrefix, os.Getpid()))
 	if err != nil {
 		return "", fmt.Errorf("create temp taskfile: %w", err)
 	}
@@ -679,8 +716,12 @@ func (registry *RunRegistry) RunTaskfileTask(root workspace.Root, document markd
 	var stdout io.Writer = notifyWriter
 	var stderr io.Writer = notifyWriter
 	if options.LiveOutput != nil {
-		stdout = io.MultiWriter(notifyWriter, options.LiveOutput)
-		stderr = io.MultiWriter(notifyWriter, options.LiveOutput)
+		// Both streams share one serializer: a child process's stdout and
+		// stderr are copied by separate goroutines, and LiveOutput is a writer
+		// the caller may not have made concurrency-safe.
+		liveOutput := &synchronizedWriter{inner: options.LiveOutput}
+		stdout = io.MultiWriter(notifyWriter, liveOutput)
+		stderr = io.MultiWriter(notifyWriter, liveOutput)
 	}
 
 	executor := taskfileExecutor(root, taskfilePath, stdout, stderr)

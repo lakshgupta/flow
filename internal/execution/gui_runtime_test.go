@@ -19,14 +19,10 @@ func TestGUIRuntimeRestartsSameWorkspaceOnSamePort(t *testing.T) {
 
 	runtime := NewGUIRuntime()
 	root := mustResolveLocalRoot(t, t.TempDir())
-	port := availablePort(t)
 
-	first, err := runtime.Start(root, port, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	first, port := startOnAvailablePort(t, runtime, root, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte("first"))
 	}))
-	if err != nil {
-		t.Fatalf("Start(first) error = %v", err)
-	}
 	defer runtime.Stop(root)
 
 	assertHTTPBody(t, first.URL, "first")
@@ -58,17 +54,13 @@ func TestGUIRuntimeRejectsCrossWorkspacePortConflict(t *testing.T) {
 	runtime := NewGUIRuntime()
 	firstRoot := mustResolveLocalRoot(t, t.TempDir())
 	secondRoot := mustResolveLocalRoot(t, t.TempDir())
-	port := availablePort(t)
 
-	_, err := runtime.Start(firstRoot, port, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	_, port := startOnAvailablePort(t, runtime, firstRoot, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte("first"))
 	}))
-	if err != nil {
-		t.Fatalf("Start(first) error = %v", err)
-	}
 	defer runtime.Stop(firstRoot)
 
-	_, err = runtime.Start(secondRoot, port, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {}))
+	_, err := runtime.Start(secondRoot, port, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {}))
 	if err == nil {
 		t.Fatal("Start(second) error = nil, want port conflict")
 	}
@@ -137,6 +129,31 @@ func availablePort(t *testing.T) int {
 	defer listener.Close()
 
 	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// startOnAvailablePort starts a GUI server on a port the OS reported free, and
+// returns that port so a test can reuse it for a restart or a conflict case.
+//
+// A port published by availablePort is only free at the moment it is probed:
+// the listener is closed before Start binds it, and a parallel test or any
+// other process can claim it in that window. The bind is therefore retried on a
+// fresh port instead of failing the test on that collision.
+func startOnAvailablePort(t *testing.T, runtime *GUIRuntime, root workspace.Root, handler http.Handler) (GUIStartResult, int) {
+	t.Helper()
+
+	for attempt := 1; attempt <= 20; attempt++ {
+		port := availablePort(t)
+		result, err := runtime.Start(root, port, handler)
+		if err == nil {
+			return result, port
+		}
+		if !strings.Contains(err.Error(), "is unavailable") {
+			t.Fatalf("Start() error = %v", err)
+		}
+	}
+
+	t.Fatal("could not bind a free gui port in 20 attempts")
+	return GUIStartResult{}, 0
 }
 
 func assertHTTPBody(t *testing.T, url string, want string) {

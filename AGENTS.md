@@ -112,6 +112,8 @@ go test ./...
 
 No special setup required. Tests create temp directories and do not depend on external services. Some desktop tests are Linux-specific (`*_test.go` with build tags).
 
+Run the same suite under the race detector with `make test-race`: race conditions in the task runner and the derived-index sweeps are invisible to a plain run.
+
 ### Frontend unit tests (vitest)
 
 ```bash

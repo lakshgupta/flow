@@ -2864,7 +2864,15 @@ func globalLocatorPath(env commandEnv) (string, error) {
 }
 
 func initializeWorkspace(root workspace.Root) error {
-	return workspace.EnsureInitialized(root)
+	if err := workspace.EnsureInitialized(root); err != nil {
+		return err
+	}
+
+	// Reclaim Taskfile entrypoints left by a run that was killed before it could
+	// remove its own. Best-effort: a workspace that cannot be cleaned must still
+	// start, and the run paths sweep again before writing a new Taskfile.
+	execution.SweepStaleTaskfiles(root)
+	return nil
 }
 
 func runExternalCommand(commandExecution execution.CommandExecution, stdout io.Writer, stderr io.Writer) error {

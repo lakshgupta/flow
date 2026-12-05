@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lex/flow/internal/proc"
 )
 
 // TestSweepStaleIndexTempsReapsAFreshTempOfADeadProcess covers the liveness
@@ -38,7 +40,7 @@ func findDeadPID(t *testing.T) int {
 	t.Helper()
 
 	for pid := 1 << 20; pid > 1; pid-- {
-		if !processAlive(pid) {
+		if !proc.Alive(pid) {
 			return pid
 		}
 	}

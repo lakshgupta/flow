@@ -91,9 +91,11 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
   config/
     flow.index       # derived SQLite projection of flow.db (never built from Markdown)
     gui-server.json  # GUI runtime state
+    desktop-app.json # desktop-app runtime state (separate from the GUI service)
     backups/         # transient pre-upgrade rollback snapshots: <from-version>-<ts>/{flow.db,snapshot.json,markdown/}; removed after the migration succeeds
     credentials      # per-workspace API tokens (0600, git-ignored, e.g. jira:default, jira:j1)
   logs/              # per-workspace logs, 15-day rotation
+  tmp/taskfiles/     # transient Taskfile YAML rendered from a command document so `go-task` can run it
   data/              # EXPORT-ONLY Markdown tree written by `flow export` (never read on the normal path; `flow import --prune` leaves no content here)
     home.md          # Home document, exported
     content/
@@ -102,6 +104,7 @@ Each archive has a `.sha256`. Published alongside: `flow-install.sh`, generated 
       external/jira/<PROJECT>/*.md  # read-only mirrors from `flow sync`
 ```
 
+* **Only the store is committed:** inside `.flow`, `flow.db` and the generated `.gitignore` are the committable pair; the derived index, runtime state, logs, backups, credentials, and temp files are all listed in that ignore file by `workspace.EnsureInitialized`, so a workspace never commits anything it can regenerate.
 * **Store location:** the canonical database lives at `.flow/flow.db`, at the workspace root, so the directory name matches the artifact's role rather than singling out configuration. The derived cache and the non-canonical runtime files stay under `config/`. The first open of a workspace that still keeps the legacy `.flow/config/flow.db` checkpoints the legacy WAL and renames the database into place before the store is opened, so existing workspaces migrate silently; if a database exists at both paths, the new path wins and the legacy file is left untouched with a warning (nothing is deleted automatically).
 * `.flow/data` is produced by `flow export` and pre-upgrade snapshots; `flow import` loads it (a first open of a legacy workspace imports it once, then treats the DB as canonical). `flow import --prune` goes further: it classifies every source file, backs the tree up, imports what is missing, and only then deletes the verified Markdown and inlines the non-Markdown assets — after which `data/` holds no content at all.
 * Attachments (images, PDFs) live **in the store**: every upload writes the bytes to the `attachments` row (`path`, `document_id`, `mime`, `created_at`, `content`, `size`) through the single `workspace.SaveAsset` helper and creates no file on disk. `GET /api/files?path=…` serves the row's bytes, falling back to disk only for a legacy row with no inlined content or an untracked file, so a purged workspace still renders its images. **Deleting a document removes its rows** (a missing file is tolerated; unassociated uploads and files owned by another document are never touched), and a rename or graph move repaths its rows, carrying the bytes with them. `flow import --prune` backfills existing on-disk assets into rows, verifies each by read-back, and only then deletes the file.

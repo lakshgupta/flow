@@ -62,7 +62,36 @@ Run it:
 ./flow service
 ```
 
-## 2) Build Release Binaries
+## 2) Test From Source
+
+CI does not run the Go or frontend suites — the release workflows only validate the installer and build artifacts — so run these locally before committing.
+
+| Area | Command | Covers |
+| --- | --- | --- |
+| Go | `go test ./...` | store, markdown, index, graph, workspace, execution, HTTP API, CLI |
+| Go, race detector | `make test-race` | the same suite under `-race` |
+| Frontend | `cd frontend && npm test` | Vitest component and unit tests |
+| Frontend, visual | `cd frontend && npm run test:visual` | Playwright snapshots of the empty-workspace shell |
+| Lint, leaked Taskfiles | `make check-taskfile-temps` | a generated `taskfile-*.yml` older than a day outside `.flow/tmp` |
+
+Go tests need no external services: each test creates its own temp directories and loopback listeners.
+
+### Race expectations
+
+`make test-race` runs `go test -race ./...`, which needs cgo and a C toolchain (`build-essential` on Linux, already required above). Expect roughly 25 seconds, most of it in `cmd/flow` and `internal/httpapi`.
+
+A green plain `go test` is not evidence that the concurrency-sensitive paths are clean — the race detector is the only run that observes them:
+
+- `internal/execution` — a command run hands go-task a generated Taskfile entrypoint, copies a child process's stdout and stderr on separate goroutines into one live-output writer, and shares run state (registry snapshots, cancellation, captured output) across goroutines.
+- `internal/index` — each rebuild writes a pid-stamped temporary index database that a later sweep reclaims, so the sweep and the rebuild share liveness and file state.
+
+The scratch files these paths create are swept rather than committed: `taskfile-<pid>-<random>.yml` under `.flow/tmp/taskfiles/` and `flow.index.tmp-<pid>` under `.flow/config/`, both reclaimed once their writer is gone or they pass their stale age.
+
+Platform-specific liveness code (`internal/proc`) compiles only under its build tags, so check it from any host with `GOOS=windows go build ./...`.
+
+The GUI runtime tests bind loopback ports taken from the OS ephemeral range and retry the bind: a port reported free can be claimed by a parallel test before the server uses it.
+
+## 3) Build Release Binaries
 
 The release binary builder compiles a desktop-capable `flow` binary and stages release archives under `dist/`.
 
@@ -91,7 +120,7 @@ Notes:
 - `FLOW_SKIP_FRONTEND_BUILD=1` skips `npm ci && npm run build` when assets were already built.
 - The script uses `internal/buildinfo/VERSION` by default, or `FLOW_VERSION` if set.
 
-## 3) Build Installable Packages
+## 4) Build Installable Packages
 
 ### Linux: build `.deb`
 
@@ -157,7 +186,7 @@ Install/uninstall behavior on macOS:
 - Open `.dmg`, drag `Flow.app` to Applications
 - Uninstall by moving `Flow.app` to Trash
 
-## 4) Run Desktop Mode
+## 5) Run Desktop Mode
 
 Once the binary is built and installed:
 

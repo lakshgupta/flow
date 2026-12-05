@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,6 +266,43 @@ func TestRunTaskfileTaskSuccessCapturesOutput(t *testing.T) {
 	}
 
 	assertTempTaskfilesCleaned(t, root)
+}
+
+// TestRunTaskfileTaskLiveOutputAcceptsPlainBuffer pins the LiveOutput contract:
+// a caller may pass a writer that is not safe for concurrent use. A run's
+// stdout and stderr are copied by separate goroutines, so a plain bytes.Buffer
+// is written concurrently while the command runs.
+func TestRunTaskfileTaskLiveOutputAcceptsPlainBuffer(t *testing.T) {
+	t.Parallel()
+
+	root := createExecutionTestWorkspace(t)
+	registry := NewRunRegistry()
+	// An external child writes both pipes at once, so the run's stdout and
+	// stderr copy goroutines reach LiveOutput concurrently. A shell builtin
+	// would not: the interpreter writes both streams from one goroutine.
+	body := "version: '3'\n\ntasks:\n  noisy:\n    cmds:\n      - |\n        sh -c 'i=0; while [ $i -lt 200 ]; do echo out-$i; echo err-$i >&2; i=$((i+1)); done'\n"
+	writeCommandDocument(t, root, "commands/noisy.md", newTestCommand("cmd-noisy", body))
+
+	document, err := ResolveCommandDocument(root, "cmd-noisy")
+	if err != nil {
+		t.Fatalf("ResolveCommandDocument() error = %v", err)
+	}
+
+	var live bytes.Buffer
+	started, err := registry.RunTaskfileTask(root, document, "noisy", TaskRunOptions{LiveOutput: &live})
+	if err != nil {
+		t.Fatalf("RunTaskfileTask() error = %v", err)
+	}
+
+	run := waitForTerminalRun(t, registry, started.ID)
+	if run.Status != TaskRunStatusSuccess {
+		t.Fatalf("status = %q, want success (error: %s)", run.Status, run.Error)
+	}
+
+	liveOutput := live.String()
+	if !strings.Contains(liveOutput, "out-1") || !strings.Contains(liveOutput, "err-5") {
+		t.Fatalf("LiveOutput = %q, want output from both streams", liveOutput)
+	}
 }
 
 func TestRunTaskfileTaskReportsFailureAndExitCode(t *testing.T) {

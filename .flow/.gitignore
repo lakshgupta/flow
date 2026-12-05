@@ -1,5 +1,6 @@
 config/flow.index
 config/gui-server.json
+config/desktop-app.json
 logs/
 tmp/
 

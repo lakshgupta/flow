@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lex/flow/internal/proc"
 )
 
 // staleIndexTempAge is how old an orphaned temporary index database must be
@@ -47,7 +49,7 @@ func sweepStaleIndexTemps(indexPath string) int {
 		if err != nil {
 			continue
 		}
-		if processAlive(pid) && now.Sub(info.ModTime()) < staleIndexTempAge {
+		if proc.Alive(pid) && now.Sub(info.ModTime()) < staleIndexTempAge {
 			continue
 		}
 

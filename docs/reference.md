@@ -16,19 +16,28 @@ This document keeps the detailed workspace, storage, and development reference m
 - `external/jira/<PROJECT>/` — read-only mirrored Jira tickets created by `flow sync --service jira`; never edited by hand, deleted-in-source issues get an `archived-source` tag instead of removal.
 - `.flow/config/credentials` — per-workspace tracker tokens and emails. Never commit it.
 - `.flow/config/backups/` — transient pre-upgrade rollback snapshots in `<from-version>-<ts>/{flow.db,snapshot.json,markdown/}`, written only while an upgrade or schema migration is pending and removed once the new binary opens the store successfully; a failed migration keeps the snapshot. An archived legacy `flow.yaml` also lands here.
-- `.flow/config/gui-server.json` — GUI runtime state for the running service. `.flow/logs/` holds per-workspace logs with 15-day rotation.
+- `.flow/config/gui-server.json` / `.flow/config/desktop-app.json` — runtime state for the running browser service and desktop app. `.flow/logs/` holds per-workspace logs with 15-day rotation.
+- `.flow/tmp/taskfiles/` — transient `taskfile-*.yml` renderings of a command document's Taskfile, written so `go-task` has a real entrypoint to run and deleted again when the run finishes. A sweep reclaims any file whose writing process died mid-run (pid checked, with a one-hour age fallback) when a workspace is initialized or a new Taskfile is written. Nothing else is stored here, and it is safe to delete at any time.
 
-`flow init` creates this baseline workspace structure:
+`flow init` creates this baseline workspace structure; entries marked *on demand* appear the first time the feature that owns them runs:
 
 ```text
 .flow/
   .gitignore
+  flow.db             # canonical store (the only committable content)
   config/
-    flow.index        # derived, git-ignored
+    flow.index        # derived cache, git-ignored
+    gui-server.json   # runtime state, git-ignored (written on demand)
+    desktop-app.json  # runtime state, git-ignored (written on demand)
+    credentials       # git-ignored (written on demand)
+    backups/          # git-ignored (transient, written on demand)
   data/
-    content/          # empty until documents exist
-  flow.db             # canonical store
+    content/          # empty until `flow export` writes documents
+  logs/               # git-ignored, on demand: `flow service` / `flow desktop`
+  tmp/                # git-ignored, on demand: transient Taskfiles written while a command runs
 ```
+
+Only `flow.db` and `.gitignore` are meant to be committed; every other entry above is derived, transient, or per-machine, and `flow init` records all of them in `.flow/.gitignore`.
 
 Layout rules:
 
