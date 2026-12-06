@@ -212,13 +212,31 @@ func listFromNode(list *ast.List, source []byte) Block {
 	if list.IsOrdered() {
 		style = "ordered"
 	}
+	items := listItemsFromList(list, source, list.IsOrdered())
+	blockType := "nested-list"
+	// A bullet list whose items start with a disclosure glyph is a toggle list;
+	// the glyph lives in the item content, so no extra data field is needed.
+	if !list.IsOrdered() && isToggleListItem(items) {
+		blockType = "toggle-list"
+	}
 	return Block{
-		Type: "nested-list",
+		Type: blockType,
 		Data: map[string]any{
 			"style": style,
-			"items": listItemsFromList(list, source, list.IsOrdered()),
+			"items": items,
 		},
 	}
+}
+
+// isToggleListItem reports whether any item opens with the open/closed glyph.
+func isToggleListItem(items []ListItem) bool {
+	for _, item := range items {
+		content := strings.TrimLeft(item.Content, " \t")
+		if strings.HasPrefix(content, "▾") || strings.HasPrefix(content, "▸") {
+			return true
+		}
+	}
+	return false
 }
 
 func listItemsFromList(list ast.Node, source []byte, ordered bool) []ListItem {

@@ -9,8 +9,10 @@
  * round-trip.
  *
  * Keyboard model:
- *   - Enter      → new sibling item after the caret item
- *   - Backspace  → remove the item when its text is empty
+ *   - Enter      → new sibling item after the caret item; on an empty leaf item,
+ *                  leaves the list with a paragraph below
+ *   - Backspace  → on an empty leaf item leaves the list the same way, on any
+ *                  other empty item removes it
  *   - Tab        → indent under the previous sibling (becomes its child)
  *   - Shift+Tab  → outdent to the grandparent list, after the parent item
  */
@@ -25,6 +27,19 @@ export interface CheckItemData extends BlockToolData {
 
 /** Mutable view of one item's DOM, kept for focus restoration after re-renders. */
 type ItemNodes = { row: HTMLDivElement; text: HTMLDivElement }
+
+/**
+ * Copy the item tree. Editor.js hands the same data object to every insertion
+ * of a tool (the `/` menu command data is shared), so editing by reference
+ * would leak one list's items into the next checklist inserted after it.
+ */
+function cloneItems(items: CheckItemData[]): CheckItemData[] {
+  return items.map((item) => ({
+    text: item.text,
+    checked: item.checked,
+    items: cloneItems(item.items),
+  }))
+}
 
 export class NestedChecklist implements BlockTool {
   private api: API
@@ -47,11 +62,10 @@ export class NestedChecklist implements BlockTool {
   constructor({ data, api, readOnly }: { data?: { items?: CheckItemData[] }; api: API; readOnly?: boolean }) {
     this.api = api
     this.readOnly = readOnly === true
-    this.data = {
-      items: Array.isArray(data?.items) && data.items.length > 0
-        ? data.items
-        : [{ text: '', checked: false, items: [] }],
-    }
+    const items = Array.isArray(data?.items) && data.items.length > 0
+      ? data.items
+      : [{ text: '', checked: false, items: [] }]
+    this.data = { items: cloneItems(items) }
   }
 
   render(): HTMLElement {
@@ -63,7 +77,10 @@ export class NestedChecklist implements BlockTool {
   }
 
   save(): { items: CheckItemData[] } {
-    return { items: this.data.items }
+    // Hand out a copy: the array is the tool's live state, and Editor.js keeps
+    // whatever save() returns as the block's data (which editors, callers and
+    // duplicated blocks can then read without sharing this instance's tree).
+    return { items: cloneItems(this.data.items) }
   }
 
   /** Render a list level recursively; registers DOM nodes for focus restore. */
@@ -90,14 +107,30 @@ export class NestedChecklist implements BlockTool {
         item.text = text.innerHTML
       })
       text.addEventListener('keydown', (event) => {
+        // Editor.js listens for the same keys above this block and would add a new
+        // paragraph (Enter), move focus (Tab) or merge blocks (Backspace) on top
+        // of the list edit — so handled keys stop here as well as defaulting nothing.
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
+          event.stopPropagation()
+          // Enter on an empty leaf exits the list (a new paragraph below).
+          if ((text.textContent ?? '').trim() === '' && item.items.length === 0) {
+            this.exitList(item)
+            return
+          }
           this.insertSiblingAfter(item)
-        } else if (event.key === 'Backspace' && text.textContent === '') {
+        } else if (event.key === 'Backspace' && (text.textContent ?? '').trim() === '') {
           event.preventDefault()
+          event.stopPropagation()
+          // Same exit as Enter, so both keys end the list from an empty item.
+          if (item.items.length === 0) {
+            this.exitList(item)
+            return
+          }
           this.removeItem(item)
         } else if (event.key === 'Tab') {
           event.preventDefault()
+          event.stopPropagation()
           if (event.shiftKey) this.outdentItem(item)
           else this.indentItem(item)
         }
@@ -138,6 +171,66 @@ export class NestedChecklist implements BlockTool {
       if (found) return found
     }
     return null
+  }
+
+  /** The top-level item that contains `item` (or `item` itself when it is top level). */
+  private findRootItem(item: CheckItemData, list = this.data.items): CheckItemData | null {
+    for (const candidate of list) {
+      if (candidate === item) return candidate
+      if (this.containsItem(candidate, item)) return candidate
+    }
+    return null
+  }
+
+  private containsItem(parent: CheckItemData, item: CheckItemData): boolean {
+    return parent.items.some((child) => child === item || this.containsItem(child, item))
+  }
+
+  /**
+   * Leave the list: drop the empty item and put an empty paragraph after the
+   * block, with the caret in it. When that item was the block's last one, the
+   * empty checklist block is replaced instead of left behind. Items below an
+   * empty item move into a second checklist under the paragraph, splitting at
+   * the parent level for a nested item, the same as the toggle list.
+   */
+  private exitList(item: CheckItemData): void {
+    const list = this.findContainingList(item)
+    if (list === null) return
+    const index = list.indexOf(item)
+    if (index < 0) return
+    const blockIndex = this.api.blocks.getCurrentBlockIndex()
+    if (blockIndex < 0) return
+
+    // Find the root ancestor before removing the item so the split point is known.
+    const rootItem = this.findRootItem(item)
+    const rootIndex = rootItem === null ? -1 : this.data.items.indexOf(rootItem)
+    list.splice(index, 1)
+    const splitIndex = rootItem === null
+      ? this.data.items.length
+      : rootItem === item
+        ? index
+        : rootIndex + 1
+    const trailing = this.data.items.slice(splitIndex)
+    if (trailing.length > 0) {
+      this.data.items.splice(splitIndex)
+      this.refresh()
+      this.api.blocks.insert('paragraph', { text: '' }, undefined, blockIndex + 1, false)
+      this.api.blocks.insert('checklist', { items: trailing }, undefined, blockIndex + 2, false)
+      this.api.caret.setToBlock(blockIndex + 1, 'start')
+      return
+    }
+
+    if (this.data.items.length === 0) {
+      // Insert first so the delete below never leaves the editor blockless.
+      this.api.blocks.insert('paragraph', { text: '' }, undefined, blockIndex, false)
+      this.api.blocks.delete(blockIndex + 1)
+      this.api.caret.setToBlock(blockIndex, 'start')
+      return
+    }
+
+    this.refresh()
+    this.api.blocks.insert('paragraph', { text: '' }, undefined, blockIndex + 1, false)
+    this.api.caret.setToBlock(blockIndex + 1, 'start')
   }
 
   private insertSiblingAfter(item: CheckItemData): void {

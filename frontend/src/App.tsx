@@ -951,9 +951,14 @@ function FlowApp() {
   }, [localSearchIndex, localSearchCount]);
   const editorSearchQuery = localSearchOpen ? localSearchQuery : "";
   const showCenterDocumentSidePanel = centerDocumentSidePanelMode !== "hidden";
+  /** The sidebar footer carries the table-of-contents entry for an open
+   *  document, so it has a stable slot at the bottom of the pane instead of
+   *  appearing above the tree. The Home surface is handled by re-selecting its
+   *  row, so it does not get a footer entry. */
+  const showSidebarTOCToggle = sidebarView === "content" && activeSurface.kind !== "home" && selectedDocumentId !== "";
   const centerDocumentSidePanelLabel = "Document properties";
   const centerDocumentSidePanelTitle = "Properties";
-  const centerDocumentSidePanelDescription = "Edit the markdown frontmatter fields for this document.";
+  const centerDocumentSidePanelDescription = "Description, tags, color, and links for this document.";
   const hasRightRailDocument = selectedDocumentId !== "" && selectedDocumentOpenMode === "right-rail";
   const relationshipTagCatalog = useMemo(() => {
     const tagSet = new Set<string>();
@@ -3036,6 +3041,8 @@ function FlowApp() {
   }
 
   async function handleSelectHome(): Promise<void> {
+    // Re-selecting Home opens its table of contents, matching what selecting an
+    // already-open document row does. There is no separate Home contents button.
     if (sidebarView === "content" && activeSurface.kind === "home") {
       setSidebarView("toc");
       return;
@@ -4576,6 +4583,21 @@ function FlowApp() {
     }
   }
 
+  /**
+   * The freshest local snapshot of a document, by id.
+   *
+   * A save queued behind an in-flight save captured its document before that
+   * save committed, so by the time it is built its `updatedAt` is one revision
+   * behind the row. Sending that stale base makes the store reject our own
+   * previous write as "changed by another writer". Re-reading the snapshot after
+   * the queue drains keeps the base equal to what we last committed.
+   */
+  function freshestDocumentSnapshot(document: DocumentResponse): DocumentResponse {
+    const selected = selectedDocumentRef.current;
+    if (selected !== null && selected.id === document.id) return selected;
+    return threadDocumentsByIdRef.current[document.id] ?? document;
+  }
+
   async function handleSaveDocument(doc: DocumentResponse, state: DocumentFormState, options?: { keepalive?: boolean }): Promise<void> {
     const keepalive = options?.keepalive === true;
 
@@ -4597,11 +4619,22 @@ function FlowApp() {
         await previousSave;
       }
 
+      // The copy this call captured predates anything the queue just committed,
+      // so read the live snapshot for the base (and for link fallbacks) now.
+      const liveDocument = freshestDocumentSnapshot(doc);
+
+      // A flush can enqueue a save for content the previous queued save already
+      // persisted. Dispatching it would either be a no-op or, with a stale
+      // base, a false conflict — skip it.
+      if (!documentFormStateIsDirty(liveDocument, state)) {
+        return;
+      }
+
       setSavingDocument(true);
       setMutationError("");
 
       try {
-        const existingLinksByNode = new Map((selectedDocumentRef.current?.links ?? []).map((link) => [link.node, link]));
+        const existingLinksByNode = new Map((liveDocument.links ?? []).map((link) => [link.node, link]));
         const currentEditableLinks = editableLinkDetailsRef.current;
         const payload: Record<string, unknown> = {
           title: state.title,
@@ -4636,10 +4669,11 @@ function FlowApp() {
 
         // Declare the snapshot this save is based on. The store rejects the write
         // (409 / conflict) if another writer has committed since, instead of
-        // letting this copy silently revert their change. doc.updatedAt is the
-        // version the content being saved came from, and a successful save below
-        // refreshes it through syncSelectedDocumentState.
-        payload.baseUpdatedAt = doc.updatedAt ?? "";
+        // letting this copy silently revert their change. liveDocument.updatedAt
+        // is the newest revision this client knows of — including the save that
+        // just drained ahead of this one — and a successful save below refreshes
+        // it through syncSelectedDocumentState.
+        payload.baseUpdatedAt = liveDocument.updatedAt ?? "";
 
         // Canonical editor save: send block JSON so the store keeps exactly what
         // the editor produced, with no markdown round-trip. Command bodies are
@@ -4668,8 +4702,8 @@ function FlowApp() {
         if (documentThreadRef.current.some((entry) => entry.documentId === updatedDocument.id)) {
           setThreadDocumentsById((current) => ({ ...current, [updatedDocument.id]: updatedDocument }));
         }
-        setGraphTree((current) => updateGraphTreeDocumentEntry(current, doc, updatedDocument));
-        setGraphCanvasData((current) => updateGraphCanvasDocumentEntry(current, doc, updatedDocument));
+        setGraphTree((current) => updateGraphTreeDocumentEntry(current, liveDocument, updatedDocument));
+        setGraphCanvasData((current) => updateGraphCanvasDocumentEntry(current, liveDocument, updatedDocument));
         // The in-place canvas update above covers node content (title, body
         // preview, tags, status, color), so a routine text save must not reload
         // the whole canvas — that swaps the visible graph for a loading
@@ -4677,11 +4711,14 @@ function FlowApp() {
         // as a screen flicker while typing. Only reload when the save changed
         // something the in-place update cannot represent: the node's graph
         // (moved) or its link set (edges).
-        const canvasNeedsReload = doc.graph !== updatedDocument.graph || !nodeLinksEqual(doc.links, updatedDocument.links);
+        const canvasNeedsReload = liveDocument.graph !== updatedDocument.graph || !nodeLinksEqual(liveDocument.links, updatedDocument.links);
         if (canvasNeedsReload) {
           setGraphCanvasReloadToken((current) => current + 1);
         }
         setLastSaveAt(Date.now());
+        // A saved body can add or remove a dated block; the calendar pane
+        // derives its entries from document bodies, so keep its list fresh.
+        if (!keepalive) void refreshCalendarDocumentList();
       } catch (mutationFailure) {
         if (isDocumentConflict(mutationFailure)) {
           await reloadConflictedDocument(doc);
@@ -4750,6 +4787,7 @@ function FlowApp() {
         homeUpdatedAtRef.current = updatedHome.updatedAt ?? "";
         setGraphTree((current) => (current === null ? current : { ...current, home: updatedHome }));
         setLastSaveAt(Date.now());
+        if (!keepalive) void refreshCalendarDocumentList();
       } catch (mutationFailure) {
         if (isDocumentConflict(mutationFailure)) {
           await reloadConflictedHome();
@@ -5881,7 +5919,6 @@ function FlowApp() {
             tocItems={tocItems}
             onBackToContent={handleBackToContentTree}
             onNavigateTOC={handleTOCNavigate}
-            showTOCButton={activeSurface.kind === "home" || selectedDocumentId !== ""}
             onShowTOC={handleShowSidebarTOC}
             revealGraphPath={treeRevealGraphPath}
             onGraphRevealed={handleGraphRevealed}
@@ -5893,10 +5930,27 @@ function FlowApp() {
         footerContent={
           // Only render the footer while it has something to say; an empty
           // footer band just reserved dead space at the bottom of the sidebar.
-          switchingWorkspace ? (
-            <p className="sidebar-loading-status" role="status" aria-live="polite">
-              Loading workspace...
-            </p>
+          showSidebarTOCToggle || switchingWorkspace ? (
+            <>
+              {showSidebarTOCToggle ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="sidebar-footer-toc"
+                  aria-label="Show table of contents"
+                  onClick={handleShowSidebarTOC}
+                >
+                  <Rows3 size={14} aria-hidden="true" />
+                  <span>Show table of contents</span>
+                </Button>
+              ) : null}
+              {switchingWorkspace ? (
+                <p className="sidebar-loading-status" role="status" aria-live="polite">
+                  Loading workspace...
+                </p>
+              ) : null}
+            </>
           ) : undefined
         }
       />

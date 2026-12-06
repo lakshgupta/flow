@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HomeCalendarPanel } from "./HomeCalendarPanel";
 
 describe("HomeCalendarPanel", () => {
-  it("shows matching date entries from home and graph documents", () => {
+  it("shows matching entries from home and graph documents", () => {
     render(
       <HomeCalendarPanel
         documents={[
@@ -14,7 +14,7 @@ describe("HomeCalendarPanel", () => {
             graph: "",
             title: "Home",
             path: "data/home.md",
-            body: "## 2026-04-19\nHome entry\n",
+            body: "Home entry [2026-04-19](#flow-date?date=2026-04-19&entry=1)\n",
           },
           {
             id: "note-1",
@@ -22,7 +22,7 @@ describe("HomeCalendarPanel", () => {
             graph: "execution",
             title: "Overview",
             path: "data/content/execution/overview.md",
-            body: "## 2026-04-19\nExecution entry\n",
+            body: "Execution entry [2026-04-19 09:30](#flow-date?date=2026-04-19&time=09%3A30&entry=1)\n",
           },
           {
             id: "task-1",
@@ -30,7 +30,7 @@ describe("HomeCalendarPanel", () => {
             graph: "planning",
             title: "Plan",
             path: "data/content/planning/plan.md",
-            body: "## 2026-04-20\nPlanning entry\n",
+            body: "Planning entry [2026-04-20](#flow-date?date=2026-04-20&entry=1)\n",
           },
         ]}
         selectedDate="2026-04-19"
@@ -43,5 +43,53 @@ describe("HomeCalendarPanel", () => {
     expect(screen.getByText("Home entry")).toBeInTheDocument();
     expect(screen.getByText("Execution entry")).toBeInTheDocument();
     expect(screen.queryByText("Planning entry")).not.toBeInTheDocument();
+  });
+
+  it("lists a block that carries a date and time entry", () => {
+    render(
+      <HomeCalendarPanel
+        documents={[
+          {
+            id: "note-1",
+            type: "note",
+            graph: "execution",
+            title: "Standup",
+            path: "data/content/execution/standup.md",
+            body: "Team sync [2026-04-19 09:30](#flow-date?date=2026-04-19&time=09%3A30&entry=1)\n",
+          },
+        ]}
+        selectedDate="2026-04-19"
+        onDateChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("execution / Standup")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "2026-04-19 09:30" })).toHaveAttribute(
+      "href",
+      "#flow-date?date=2026-04-19&time=09%3A30&entry=1",
+    );
+    expect(screen.getByText(/09:30/)).toBeInTheDocument();
+  });
+
+  it("ignores dates that are only mentioned in the content", () => {
+    render(
+      <HomeCalendarPanel
+        documents={[
+          {
+            id: "note-1",
+            type: "note",
+            graph: "execution",
+            title: "Notes",
+            path: "data/content/execution/notes.md",
+            body: "## 2026-04-19\nMeeting notes from 2026-04-19 about 2026-04-20.\n",
+          },
+        ]}
+        selectedDate="2026-04-19"
+        onDateChange={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText("execution / Notes")).not.toBeInTheDocument();
+    expect(screen.getByText("No entries for this day.")).toBeInTheDocument();
   });
 });

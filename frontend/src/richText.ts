@@ -178,12 +178,24 @@ function normalizeInlineReferenceTokens(value: string): string {
   return value.replace(ESCAPED_INLINE_REFERENCE_PATTERN, '[[$1]]');
 }
 
-/** Wraps ISO date strings in rendered HTML as flow-date links. */
+/**
+ * Wraps bare ISO date strings in rendered HTML as flow-date links.
+ *
+ * Anchors are skipped: a date entry the editor stored as a link already is one
+ * (`[2026-12-05 18:30](#flow-date?…)`), and wrapping the date text inside it
+ * would nest anchors and break the link.
+ */
 function linkifyDates(html: string): string {
-  return html.replace(ISO_DATE_PATTERN, (match, date) => {
-    const params = new URLSearchParams({ date });
-    return `<a href="${FLOW_DATE_HASH_PREFIX}${params.toString()}" class="flow-date-link">${date}</a>`;
-  });
+  return html
+    .split(/(<a\b[^>]*>[\s\S]*?<\/a>)/g)
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      return part.replace(ISO_DATE_PATTERN, (match, date) => {
+        const params = new URLSearchParams({ date });
+        return `<a href="${FLOW_DATE_HASH_PREFIX}${params.toString()}" class="flow-date-link">${date}</a>`;
+      });
+    })
+    .join('');
 }
 
 function escapeHTML(value: string): string {

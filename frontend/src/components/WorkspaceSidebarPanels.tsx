@@ -1,4 +1,4 @@
-import { ArrowLeft, GalleryVerticalEnd, Rows3 } from "lucide-react";
+import { ArrowLeft, GalleryVerticalEnd } from "lucide-react";
 import { memo } from "react";
 
 import { GraphTree } from "./GraphTree";
@@ -59,7 +59,6 @@ type GraphTreePanelProps = {
   tocItems?: TOCItem[];
   onBackToContent?: () => void;
   onNavigateTOC?: (headingSlug: string) => void;
-  showTOCButton?: boolean;
   onShowTOC?: () => void;
   /** When set, the content tree expands and scrolls to this graph row. */
   revealGraphPath?: string;
@@ -114,7 +113,6 @@ function GraphTreePanelComponent({
   tocItems = [],
   onBackToContent = () => {},
   onNavigateTOC = () => {},
-  showTOCButton = false,
   onShowTOC = () => {},
   revealGraphPath = "",
   onGraphRevealed,
@@ -170,21 +168,6 @@ function GraphTreePanelComponent({
 
   return (
     <>
-      {sidebarView === "content" && showTOCButton ? (
-        <div className="sidebar-content-actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="sidebar-show-toc"
-            aria-label="Show table of contents"
-            onClick={onShowTOC}
-          >
-            <Rows3 size={14} aria-hidden="true" />
-            <span>Show table of contents</span>
-          </Button>
-        </div>
-      ) : null}
       <div hidden={sidebarView === "toc"} aria-hidden={sidebarView === "toc"}>
         {graphTreeContent}
       </div>

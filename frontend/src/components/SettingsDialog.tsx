@@ -188,6 +188,7 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
       { keys: "Ctrl/Cmd + Shift + S", action: "Strikethrough" },
       { keys: "Ctrl/Cmd + E", action: "Inline code" },
       { keys: "Ctrl/Cmd + Shift + B", action: "Blockquote" },
+      { keys: "Ctrl/Cmd + Shift + O", action: "Toggle list" },
       { keys: "Ctrl/Cmd + Alt + 1–6", action: "Apply heading level 1–6" },
       { keys: "Ctrl/Cmd + Alt + 0", action: "Set paragraph text" },
       { keys: "Ctrl/Cmd + [ / ]", action: "Decrease / increase list indent" },
@@ -210,6 +211,9 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
       { keys: "```", action: "Code block" },
       { keys: "/code", action: "Insert a code block (slash menu)" },
       { keys: "/mermaid", action: "Insert a Mermaid diagram (slash menu)" },
+      { keys: "/date", action: "Insert today's date (slash menu)" },
+      { keys: "/datetime", action: "Insert today's date and time (slash menu)" },
+      { keys: "/pick", action: "Pick a date and time from the calendar to insert (slash menu)" },
     ],
   },
   {

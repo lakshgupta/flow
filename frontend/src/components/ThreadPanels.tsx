@@ -1,5 +1,5 @@
 import { memo, useMemo, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject, useCallback, useEffect, useRef } from "react";
-import { ChevronLeft, ChevronRight, Info, Maximize2, Minimize2, Printer, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, Maximize2, Minimize2, MoreHorizontal, Printer, X } from "lucide-react";
 
 import type { DocumentPropertiesPanelProps } from "./DocumentPropertiesPanel";
 import { CommandTasksPanel } from "./CommandTasksPanel";
@@ -8,6 +8,13 @@ import { RenderedMarkdown } from "./RenderedMarkdown";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { Skeleton } from "./ui/skeleton";
 
 import type { FlowBlock } from "../blockEditor/markdownCodec";
@@ -472,7 +479,6 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
         {isExpanded ? (
           <>
             <div className="thread-expanded-title-row">
-              <Badge variant="outline" className="center-document-type-badge">{formatDocumentType(panelDocument.type)}</Badge>
               <input
                 className="center-document-toolbar-title thread-expanded-title-input"
                 placeholder="Document title"
@@ -599,8 +605,20 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
         {showCenterDocumentSidePanel && panel.isActive ? (
           <aside className="center-document-side-panel" aria-label={centerDocumentSidePanelLabel}>
             <div className="center-document-side-panel-header">
-              <h4>{centerDocumentSidePanelTitle}</h4>
-              <p>{centerDocumentSidePanelDescription}</p>
+              <div className="center-document-side-panel-heading">
+                <h4>{centerDocumentSidePanelTitle}</h4>
+                <p>{centerDocumentSidePanelDescription}</p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close document properties"
+                title="Close document properties"
+                onClick={() => actions.toggleCenterDocumentSidePanel("properties")}
+              >
+                <X size={15} />
+              </Button>
             </div>
             <DocumentPropertiesPanel
               selectedDocument={panelDocument}
@@ -699,12 +717,10 @@ const ThreadPanelHeader = memo(function ThreadPanelHeader({
     actions.closeDocumentThreadFrom(index);
   }, [actions, index]);
 
-  const isHeaderExpanded = panelExpandMode === "full" || (panel.isActive && threadExpanded);
-  const hideHeaderBadgeForExpanded = isHeaderExpanded && panelDocument !== null && !panelIsHome && panelAsset === null;
   return (
     <div className="thread-panel-header">
       <div className="thread-panel-header-leading">
-        {hideHeaderBadgeForExpanded ? null : panelIsHome ? (
+        {panelIsHome ? (
           <Badge variant="outline" className="center-document-type-badge">Home</Badge>
         ) : panelAsset !== null ? (
           <Badge variant="outline" className="center-document-type-badge">{panelAsset.kind === "pdf" ? "PDF" : "Text"}</Badge>
@@ -744,43 +760,49 @@ const ThreadPanelHeader = memo(function ThreadPanelHeader({
             >
               {threadExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous thread panel"
-              title="Previous thread panel (Alt + Left)"
-              disabled={activeThreadPanelIndex <= 0}
-              onClick={() => actions.moveThreadFocus(-1)}
-            >
-              <ChevronLeft size={16} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next thread panel"
-              title="Next thread panel (Alt + Right)"
-              disabled={activeThreadPanelIndex < 0 || activeThreadPanelIndex >= threadPanels.length - 1}
-              onClick={() => actions.moveThreadFocus(1)}
-            >
-              <ChevronRight size={16} />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="More panel actions"
+                  title="More panel actions"
+                >
+                  <MoreHorizontal size={16} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="thread-panel-actions-menu">
+                <DropdownMenuItem
+                  disabled={activeThreadPanelIndex <= 0}
+                  onSelect={() => actions.moveThreadFocus(-1)}
+                >
+                  <ChevronLeft size={14} />
+                  Previous panel
+                  <span className="thread-panel-menu-shortcut">Alt+Left</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={activeThreadPanelIndex < 0 || activeThreadPanelIndex >= threadPanels.length - 1}
+                  onSelect={() => actions.moveThreadFocus(1)}
+                >
+                  <ChevronRight size={14} />
+                  Next panel
+                  <span className="thread-panel-menu-shortcut">Alt+Right</span>
+                </DropdownMenuItem>
+                {!panelIsHome && panelAsset === null ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => actions.exportPdf()}>
+                      <Printer size={14} />
+                      Export as PDF
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {panelIsHome ? <>{savingHome && <span className="home-save-success">Saving…</span>}</> : (
               <>
                 {savingDocument && <span className="home-save-success">Saving…</span>}
-                {panelAsset === null && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Export as PDF"
-                    title="Export as PDF"
-                    onClick={() => actions.exportPdf()}
-                  >
-                    <Printer size={16} />
-                  </Button>
-                )}
                 {panelAsset === null && (
                   <Button
                     type="button"

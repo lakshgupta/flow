@@ -389,3 +389,15 @@ func TestRawInlineHTMLPassthrough(t *testing.T) {
 		})
 	}
 }
+
+func TestToggleListStructure(t *testing.T) {
+	const markdown = "- ▾ Project\n  - child\n\n- ▸ Later\n  - child"
+	blocks := MarkdownToBlocks(markdown)
+	if len(blocks) != 1 || blocks[0].Type != "toggle-list" {
+		t.Fatalf("blocks = %#v, want one toggle-list", blocks)
+	}
+	const want = "- ▾ Project\n  - child\n- ▸ Later\n  - child"
+	if got := BlocksToMarkdown(blocks); got != want {
+		t.Fatalf("round trip = %q, want %q", got, want)
+	}
+}

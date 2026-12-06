@@ -26,6 +26,7 @@
  *   paragraph      { text }                       (built-in default tool)
  *   header         { text, level: 1|2|3 }         @editorjs/header
  *   nested-list    { style, items: ListItem[] }   @editorjs/nested-list
+ *   toggle-list    { items: ListItem[] }          local ToggleList tool
  *   checklist      { items: CheckItem[] }         local NestedTaskList tool
  *   quote          { text }                       @editorjs/quote
  *   code           { code, lang }                 @editorjs/code
@@ -169,14 +170,18 @@ function appendBlockForNode(node: MdastNode, source: string, out: FlowBlock[]): 
       const hasChecked = (node.children ?? []).some((item) => item.checked != null)
       if (hasChecked) {
         out.push({ type: 'checklist', data: { items: toCheckItems(node.children ?? []) } })
+      } else if (!node.ordered && isToggleListItems(node.children ?? [])) {
+        // A bullet list whose items start with a disclosure glyph is a toggle
+        // list; the glyph stays in the item content so both codecs round-trip.
+        out.push({ type: 'toggle-list', data: { items: toListItems(node.children ?? [], false) } })
       } else {
-      out.push({
-        type: 'nested-list',
-        data: {
-          style: node.ordered ? 'ordered' : 'unordered',
-          items: toListItems(node.children ?? [], node.ordered === true),
-        },
-      })
+        out.push({
+          type: 'nested-list',
+          data: {
+            style: node.ordered ? 'ordered' : 'unordered',
+            items: toListItems(node.children ?? [], node.ordered === true),
+          },
+        })
       }
       return
     }
@@ -327,6 +332,20 @@ function toListItems(items: MdastNode[], ordered: boolean): FlowListItem[] {
   })
 }
 
+/** Glyphs that mark a bullet-list item as a collapsible toggle. */
+export const TOGGLE_OPEN_GLYPH = '▾'
+export const TOGGLE_CLOSED_GLYPH = '▸'
+
+/** True when a bullet list carries toggle items (leading disclosure glyph). */
+function isToggleListItems(items: MdastNode[]): boolean {
+  return items.some((item) => {
+    const paragraph = (item.children ?? []).find((child) => child.type === 'paragraph')
+    if (paragraph === undefined) return false
+    const content = inlineHTML(paragraph).trimStart()
+    return content.startsWith(TOGGLE_OPEN_GLYPH) || content.startsWith(TOGGLE_CLOSED_GLYPH)
+  })
+}
+
 /** Convert list items into checklist entries (checkbox states preserved). */
 function toCheckItems(items: MdastNode[]): FlowCheckItem[] {
   return items.map((item) => {
@@ -430,6 +449,11 @@ function blockToMarkdown(block: FlowBlock): string {
     }
     case 'nested-list': {
       return listItemsToMarkdown(block.data.items as FlowListItem[] | undefined, block.data.style === 'ordered', 0)
+    }
+    case 'toggle-list': {
+      // The disclosure glyph is part of each item's content, so the plain list
+      // serializer emits the exact spelling the parser reads back.
+      return listItemsToMarkdown(block.data.items as FlowListItem[] | undefined, false, 0)
     }
     case 'checklist': {
       return checkItemsToMarkdown(block.data.items as FlowCheckItem[] | undefined, 0)

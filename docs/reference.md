@@ -92,6 +92,16 @@ Editing behavior:
 - Highlight is persisted as inline HTML `<mark>` inside the canonical Markdown body.
 - Rendered markdown views include fold/unfold toggles for nested list branches.
 
+### Checklist and toggle list keyboard model
+
+Nested checklists and toggle lists share one keyboard model inside the editor:
+
+- `Enter` adds a sibling item after the caret item; `Tab` indents it under the previous sibling and `Shift+Tab` outdents it to the grandparent level.
+- `Enter` or `Backspace` on an empty item that has no children leaves the list: the empty item is removed, an empty paragraph is inserted after the block, and the caret moves into that paragraph. When the item was the block's only one, the paragraph replaces the block.
+- Leaving from an empty item in the middle splits the list: items above it stay in the block, and the items below it (with their nested children, and their checked state for a checklist) move into a second list under the new paragraph. For an empty nested item the split happens at the top level, so its ancestors and their remaining children stay in the first block.
+- `Backspace` on an empty item that still has children removes the item without leaving the list, and `Backspace` inside item text deletes characters normally.
+- A toggle item expands or collapses when you click its chevron or its label row; the chevron shows a hover/focus tooltip with the action it will take. Insert a toggle list with `Ctrl/Cmd + Shift + O` and a checklist with `Ctrl/Cmd + Shift + C`.
+
 ### Block authoring without the GUI
 
 Every block the `/` menu inserts is authored through a document's Markdown body, so `flow create --body`, `flow update --body`, and `flow node update --body` (or their `--body-file`/stdin forms) cover the whole menu from the CLI. The markdown spellings are the contract (`internal/blockjson` and `frontend/src/blockEditor/markdownCodec.ts` implement both sides):
@@ -100,6 +110,7 @@ Every block the `/` menu inserts is authored through a document's Markdown body,
 |---|---|
 | Paragraph, Heading 1–3 | plain text; `#` through `###` (deeper headings stay a `rawMarkdown` block) |
 | List, Checklist | `-` / `1.` nesting by indentation; `- [ ]` / `- [x]` for tasks |
+| Toggle list | a `-` list whose item text starts with `▾` (open) or `▸` (closed), children nested by indentation, e.g. `- ▾ Project` then `  - child` |
 | Quote | `>` lines |
 | Code | a fenced block with the language after the backticks |
 | Table | a pipe table with a ` --- ` header row |
@@ -110,7 +121,7 @@ Every block the `/` menu inserts is authored through a document's Markdown body,
 | Image | `![alt](/api/files?path=…)` as its own paragraph |
 | Attachment, PDF | `[name](/api/files?path=…)` as its own paragraph |
 | Command | fenced with `flow-command`: a document id, then an optional task |
-| Inline formatting | `**bold**`, `*italic*`, `~~strike~~`, `code`, `<mark>`, and `<span style="color: var(--flow-ink-<tone>)">` (red, amber, green, teal, violet, slate); `[[document-id]]` references and `[YYYY-MM-DD](#flow-date?date=YYYY-MM-DD)` date links |
+| Inline formatting | `**bold**`, `*italic*`, `~~strike~~`, `code`, `<mark>`, and `<span style="color: var(--flow-ink-<tone>)">` (red, amber, green, teal, violet, slate); `[[document-id]]` references and `[YYYY-MM-DD](#flow-date?date=YYYY-MM-DD&entry=1)` calendar entries (the `/` trigger adds `&time=HH:MM` when time is included). Only these entry links reach the calendar pane; a date that merely appears in prose or a heading does not |
 
 Image, attachment, and PDF blocks need an uploaded asset first: run `flow upload --file <path> --document <id> --format markdown` and put the line it prints in the body. Any construct the codec does not model survives verbatim in a `rawMarkdown` block, so authoring never loses content.
 

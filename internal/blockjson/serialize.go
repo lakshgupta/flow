@@ -35,6 +35,11 @@ func blockToMarkdown(block Block) string {
 	case "nested-list":
 		return listItemsToMarkdown(dataListItems(block.Data), 0)
 
+	case "toggle-list":
+		// Toggle items carry their disclosure glyph (`▾` open / `▸` closed) in
+		// the item content, so the list spelling is already the markdown form.
+		return listItemsToMarkdown(dataListItems(block.Data), 0)
+
 	case "checklist":
 		return checkItemsToMarkdown(dataCheckItems(block.Data), 0)
 

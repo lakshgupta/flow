@@ -4848,6 +4848,8 @@ describe("App graph canvas flows", () => {
     render(<ThemeProvider><App /></ThemeProvider>);
 
     await screen.findByLabelText("Home body editor");
+    // Home opens its TOC from the row; the footer entry is for documents only.
+    expect(screen.queryByRole("button", { name: /Show table of contents/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Home" }));
 
     const toc = await screen.findByTestId("sidebar-toc-view");
@@ -4865,7 +4867,7 @@ describe("App graph canvas flows", () => {
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
     expect(screen.getByText("Content")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Show table of contents" }));
+    await user.click(screen.getByRole("button", { name: "Home" }));
     const restoredTOC = await screen.findByTestId("sidebar-toc-view");
     expect(within(restoredTOC).getByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
@@ -4994,7 +4996,8 @@ describe("App graph canvas flows", () => {
     await user.click(within(sidebarTOC).getByRole("button", { name: "Back to content tree" }));
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Show table of contents" }));
+    const footerTOC = screen.getByRole("button", { name: /Show table of contents/ });
+    await user.click(footerTOC);
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Back to content tree" }));

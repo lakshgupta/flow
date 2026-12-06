@@ -38,6 +38,13 @@ describe('block mapping', () => {
     expect(blocks[0].data.style).toBe('ordered')
   })
 
+  it('maps bullet lists with disclosure glyphs to toggle-list blocks', () => {
+    const markdown = '- ▾ Project\n  - child\n\n- ▸ Later\n  - child'
+    expect(blockTypes(markdown)).toEqual(['toggle-list'])
+    // One list block, so the blank line between items is not preserved.
+    expect(roundTrip(markdown)).toBe('- ▾ Project\n  - child\n- ▸ Later\n  - child')
+  })
+
   it('maps task lists to checklist blocks', () => {
     expect(blockTypes('- [x] done\n- [ ] todo')).toEqual(['checklist'])
     const items = markdownToBlocks('- [x] done\n- [ ] todo')[0].data.items as { text: string; checked: boolean; items: unknown[] }[]

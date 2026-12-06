@@ -19,6 +19,7 @@ import { createFlowImageUploader } from '../../lib/imageUploader'
 import { CodeWithLang } from './blocktools/CodeWithLang'
 import { RawMarkdown } from './blocktools/RawMarkdown'
 import { NestedChecklist } from './blocktools/NestedChecklist'
+import { ToggleList } from './blocktools/ToggleList'
 import { MermaidBlock } from './blocktools/MermaidBlock'
 import { ExcalidrawBlock } from './blocktools/ExcalidrawBlock'
 import { MathBlock } from './blocktools/MathBlock'
@@ -40,6 +41,7 @@ import { FlowCommand, type FlowCommandCandidate } from './blocktools/FlowCommand
 export const FLOW_BLOCK_TOOL_KEYS = [
   'header',
   'nested-list',
+  'toggle-list',
   'checklist',
   'quote',
   'code',
@@ -104,6 +106,7 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     },
     // The key must equal the stored block type (see FLOW_BLOCK_TOOL_KEYS).
     'nested-list': { class: NestedList, inlineToolbar: true, shortcut: 'CMD+SHIFT+L' },
+    'toggle-list': { class: ToggleList, inlineToolbar: true, shortcut: 'CMD+SHIFT+O' },
     checklist: { class: NestedChecklist, inlineToolbar: false, shortcut: 'CMD+SHIFT+C' },
     quote: { class: Quote, inlineToolbar: true, shortcut: 'CMD+SHIFT+Q' },
     code: { class: CodeWithLang, shortcut: 'CMD+SHIFT+K' },

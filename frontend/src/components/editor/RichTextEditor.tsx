@@ -3,12 +3,14 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import EditorJS from '@editorjs/editorjs'
 import Undo from 'editorjs-undo'
 
+import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import {
   Dialog,
   DialogContent,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import type { InlineReference } from '../../types'
 import { createFlowImageUploader, getWailsUpload, getWailsUploadFromPath } from '../../lib/imageUploader'
 import { hasImageExtension } from './image-utils'
@@ -16,11 +18,15 @@ import { embedBlockForFile, imageBlockData } from './blocktools/embedBlock'
 import { DropDiagBanner } from './ui/drop-diag-banner'
 import type { DropDiagEntry } from './ui/drop-diag-banner'
 import { markdownToBlocks, blocksToMarkdown, type FlowBlock } from '../../blockEditor/markdownCodec'
+import { cloneBlocks } from '../../blockEditor/blockData'
 import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
+import { formatClock, SlashMenu, writeDatedEntry } from './blocktools/SlashMenu'
+import { datesWithEntries, toISODateString } from '../../lib/dateEntries'
+import { loadCalendarDocuments } from '../../lib/api'
 import { ListRunSelector, installExecCommandFanOut } from '../../lib/listSelection'
 import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
 
@@ -154,6 +160,28 @@ export interface RichTextEditorHandle {
   getBlocks: () => FlowBlock[]
   getDocText?: () => string
   getSearchCount?: () => number
+}
+
+function startOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1)
+}
+
+function sameMonth(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
+}
+
+/**
+ * The entry month worth opening on: the closest day at or after today, or the
+ * most recent one when every entry is in the past. Null for an empty list.
+ */
+function nearestEntryDate(entries: Date[], today: Date): Date | null {
+  if (entries.length === 0) return null
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const upcoming = entries
+    .filter((date) => date.getTime() >= todayStart)
+    .sort((a, b) => a.getTime() - b.getTime())
+  if (upcoming.length > 0) return upcoming[0]
+  return entries.slice().sort((a, b) => b.getTime() - a.getTime())[0]
 }
 
 /** Stable key for comparing block content without re-serializing every render. */
@@ -455,7 +483,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       try {
         await editorInstance.render({
           time: Date.now(),
-          blocks: resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current),
+          // The editor owns whatever objects it renders: some tools (for
+          // example `nested-list`) write into the data they were given, so a
+          // copy keeps those mutations out of the caller's block state.
+          blocks: cloneBlocks(resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current)),
         } as never)
       } finally {
         contentRenderingRef.current -= 1
@@ -641,6 +672,13 @@ function withTrailingNewline(markdown: string): string {
     const referenceAutocomplete = new ReferenceAutocomplete(holder, {
       graph: () => referenceLookupGraphRef.current,
     })
+    // `/` at the start of an empty block offers date inserts; the picker
+    // command hands its block to the calendar dialog rendered below.
+    const slashMenu = new SlashMenu(holder, {
+      onRequestDate: (target) => handleDateRequest(target),
+      onInsertBlock: (block, target) => replaceParagraphWithBlock(target, block.type, block.data),
+      onInsertImage: (target) => requestSlashImage(target),
+    })
     // Editor.js's own official tools and our local tools don't satisfy the
     // strict `ToolConstructable` type (e.g. render signature variance), but
     // they are the documented, working integrations — cast the config.
@@ -722,6 +760,7 @@ function withTrailingNewline(markdown: string): string {
     return () => {
       cancelPendingEmit()
       referenceAutocomplete.destroy()
+      slashMenu.destroy()
       listRunSelector.detach(holder)
       removeExecCommandFanOut()
       editorRef.current = null
@@ -982,7 +1021,7 @@ function withTrailingNewline(markdown: string): string {
 
     // Date links open the entry for that date.
     const dateMatch = href.includes('#flow-date?') ? new URLSearchParams(href.split('?')[1] ?? '').get('date') : null
-    if (dateMatch && /^\\d{4}-\\d{2}-\\d{2}$/.test(dateMatch)) {
+    if (dateMatch && /^\d{4}-\d{2}-\d{2}$/.test(dateMatch)) {
       event.preventDefault()
       onDateOpen?.(dateMatch)
       setSelectedAssetForToolbar(null)
@@ -1221,21 +1260,160 @@ function withTrailingNewline(markdown: string): string {
   // Date picker
   // ---------------------------------------------------------------------------
 
-  function handleDateRequest() {
+  /** The block the slash menu asked a date for; null when the dialog came from
+   *  elsewhere. Insertion targets it, so the chosen day lands where the writer
+   *  typed `/`, not in whichever block holds focus after the dialog closes. */
+  const datePickerTargetRef = useRef<HTMLElement | null>(null)
+  // The dialog collects both halves before writing: choosing a day only
+  // highlights it, and "Insert" commits the pair.
+  const [datePickerDate, setDatePickerDate] = useState<Date | undefined>(undefined)
+  const [datePickerTime, setDatePickerTime] = useState('')
+  // Days that already carry an entry somewhere in the workspace, so the picker
+  // shows the same dots the Calendar pane does. Loaded when the dialog opens.
+  const [datePickerEntryDates, setDatePickerEntryDates] = useState<Date[]>([])
+  // The visible month. Controlled so every opening starts on the month that
+  // matters (today, or the nearest entry) instead of wherever the last visit
+  // left the calendar.
+  const [datePickerMonth, setDatePickerMonth] = useState<Date>(startOfMonth(new Date()))
+  // Set the moment the writer picks a day or navigates: the entry list arrives
+  // asynchronously and must not yank a month or day they already chose.
+  const datePickerTouchedRef = useRef(false)
+
+  useEffect(() => {
+    if (!datePickerOpen) return
+    let cancelled = false
+    void loadCalendarDocuments()
+      .then((documents) => {
+        if (cancelled) return
+        const dates = new Set<string>()
+        for (const document of documents) {
+          for (const date of datesWithEntries(document.body)) dates.add(date)
+        }
+        const entryDates = Array.from(dates).map((date) => {
+          const [year, month, day] = date.split('-').map(Number)
+          return new Date(year, month - 1, day)
+        })
+        setDatePickerEntryDates(entryDates)
+        const today = new Date()
+        // Nothing to see in this month: open where the entries are, so the dots
+        // (and the day they sit on) are visible without paging.
+        if (datePickerTouchedRef.current || entryDates.some((date) => sameMonth(date, today))) return
+        const nearest = nearestEntryDate(entryDates, today)
+        if (nearest === null) return
+        setDatePickerMonth(startOfMonth(nearest))
+        setDatePickerDate(nearest)
+      })
+      .catch(() => {
+        // No dots without the list; picking a day still works.
+        if (!cancelled) setDatePickerEntryDates([])
+      })
+    return () => { cancelled = true }
+  }, [datePickerOpen])
+
+  function handleDateRequest(target?: HTMLElement) {
+    datePickerTargetRef.current = target ?? null
+    const now = new Date()
+    setDatePickerDate(now)
+    setDatePickerTime(formatClock(now))
+    setDatePickerMonth(startOfMonth(now))
+    datePickerTouchedRef.current = false
     setDatePickerOpen(true)
   }
-  void handleDateRequest // wired into the toolbox by the task-3 tools layer
 
-  function handleDateSelect(date: Date | undefined) {
+  function handleDatePickerSelect(date: Date | undefined) {
+    datePickerTouchedRef.current = true
+    setDatePickerDate(date)
+  }
+
+  function handleDatePickerMonthChange(month: Date) {
+    datePickerTouchedRef.current = true
+    setDatePickerMonth(month)
+  }
+
+  function handleDatePickerOpenChange(open: boolean) {
+    if (open) {
+      setDatePickerOpen(true)
+      return
+    }
     setDatePickerOpen(false)
-    const editorInstance = editorRef.current
-    if (!date || !editorInstance) return
-    // Insert the ISO date at the caret of the current block.
+    datePickerTargetRef.current = null
+  }
+
+  function handleDateConfirm(): void {
+    const target = datePickerTargetRef.current
+    const date = datePickerDate
+    setDatePickerOpen(false)
+    datePickerTargetRef.current = null
+    if (date === undefined || target === null || !target.isConnected) return
+    const time = datePickerTime.trim()
+    writeDatedEntry(target, toISODateString(date), time === '' ? null : time)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Slash-menu block commands
+  // ---------------------------------------------------------------------------
+
+  /** Index of the block that contains `element`, in Editor.js block order. */
+  function blockIndexForElement(element: HTMLElement): number {
     const holder = editorHolderRef.current
-    holder?.focus()
-    const selection = window.getSelection()
-    if (selection && selection.rangeCount > 0) {
-      document.execCommand('insertText', false, date.toISOString().slice(0, 10))
+    const block = element.closest('.ce-block')
+    if (holder === null || block === null) return -1
+    return Array.from(holder.querySelectorAll<HTMLElement>('.ce-block')).indexOf(block as HTMLElement)
+  }
+
+  /**
+   * Replace the empty paragraph that held `/` with the chosen block. Editor.js
+   * has no generic "convert to any tool" path (conversion needs per-tool
+   * configs), so the block is inserted at the paragraph's index and the
+   * paragraph is removed from underneath it.
+   */
+  function replaceParagraphWithBlock(
+    target: HTMLElement,
+    type: string,
+    data: Record<string, unknown>,
+  ): void {
+    const editorInstance = editorRef.current
+    if (editorInstance === null) return
+    const index = blockIndexForElement(target)
+    if (index < 0) return
+    suppressEmitRef.current = true
+    try {
+      editorInstance.blocks.insert(type, data as never, undefined, index, false)
+      editorInstance.blocks.delete(index + 1)
+    } finally {
+      suppressEmitRef.current = false
+    }
+    try {
+      editorInstance.caret.setToBlock(index, 'start')
+    } catch {
+      // Blocks without an editable root (images, tables) have no caret target.
+    }
+    emitLiveEditor()
+  }
+
+  const slashImageTargetRef = useRef<HTMLElement | null>(null)
+  const slashImageInputRef = useRef<HTMLInputElement | null>(null)
+
+  function requestSlashImage(target: HTMLElement): void {
+    slashImageTargetRef.current = target
+    slashImageInputRef.current?.click()
+  }
+
+  async function handleSlashImageChange(event: React.ChangeEvent<HTMLInputElement>): Promise<void> {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    // Clearing lets the same file be chosen again on the next insert.
+    input.value = ''
+    const target = slashImageTargetRef.current
+    slashImageTargetRef.current = null
+    if (file === undefined || target === null || !target.isConnected) return
+    try {
+      const upload = createFlowImageUploader(getDocumentPath)
+      const url = await upload({ file, onProgress: () => {} })
+      replaceParagraphWithBlock(target, 'image', { file: { url }, caption: '' })
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error('[flow] slash image upload failed', { name: file.name, error })
     }
   }
 
@@ -1335,15 +1513,52 @@ function withTrailingNewline(markdown: string): string {
           }}
         />
       </div>
-      <Dialog open={datePickerOpen} onOpenChange={(open) => { if (!open) handleDateSelect(undefined) }}>
+      <Dialog open={datePickerOpen} onOpenChange={handleDatePickerOpenChange}>
         <DialogContent className="w-auto p-0 overflow-hidden">
-          <DialogTitle className="sr-only">Pick a date</DialogTitle>
+          <DialogTitle className="sr-only">Pick a date and time</DialogTitle>
           <Calendar
             mode="single"
-            onSelect={handleDateSelect}
+            selected={datePickerDate}
+            onSelect={handleDatePickerSelect}
+            month={datePickerMonth}
+            onMonthChange={handleDatePickerMonthChange}
+            modifiers={{ hasEntry: datePickerEntryDates }}
+            modifiersClassNames={{ hasEntry: 'rdp-day-has-entry' }}
           />
+          <div className="flex items-center gap-2 border-t border-border px-3 py-2.5">
+            <label htmlFor="flow-date-picker-time" className="text-xs text-muted-foreground">Time</label>
+            <Input
+              id="flow-date-picker-time"
+              type="time"
+              value={datePickerTime}
+              onChange={(event) => setDatePickerTime(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  handleDateConfirm()
+                }
+              }}
+              aria-label="Time of day"
+              className="h-8 w-28"
+            />
+            <div className="ml-auto flex items-center gap-1.5">
+              <Button type="button" variant="ghost" size="sm" onClick={() => handleDatePickerOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button type="button" size="sm" disabled={datePickerDate === undefined} onClick={handleDateConfirm}>
+                Insert
+              </Button>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
+      <input
+        ref={slashImageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(event) => { void handleSlashImageChange(event) }}
+      />
     </div>
   )
 })

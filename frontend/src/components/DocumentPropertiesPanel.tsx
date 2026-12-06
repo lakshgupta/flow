@@ -35,6 +35,11 @@ function summarizeLinks(links: DocumentLinkStat[]): string {
   }).join(", ");
 }
 
+function describeIncomingLink(link: DocumentLinkStat): string {
+  const parts = [link.linkType.trim(), link.context.trim()].filter((value) => value !== "");
+  return parts.length === 0 ? "No type or context" : parts.join(" · ");
+}
+
 export interface DocumentPropertiesPanelProps {
   selectedDocument: DocumentResponse;
   formState: DocumentFormState;
@@ -62,6 +67,7 @@ export function DocumentPropertiesPanel({
   updateFormField,
 }: DocumentPropertiesPanelProps) {
   const [newLinkTarget, setNewLinkTarget] = useState<string>("");
+  const isTypedDocument = selectedDocument.type === "task" || selectedDocument.type === "command";
 
   function handleAddOutgoingLink(): void {
     const nextTarget = newLinkTarget.trim();
@@ -75,14 +81,14 @@ export function DocumentPropertiesPanel({
 
   return (
     <div className="center-document-properties">
-      <section className="center-document-properties-section">
-        <h5>Core</h5>
+      <section className="center-document-properties-section" aria-label="Document details">
+        <h5>Details</h5>
         <label className="center-document-properties-field editor-field">
           <span>Description</span>
           <textarea
             aria-label="Document description"
             placeholder="Add a brief description…"
-            rows={4}
+            rows={3}
             value={formState.description}
             onChange={(event) => updateFormField("description", event.target.value)}
           />
@@ -92,7 +98,7 @@ export function DocumentPropertiesPanel({
           <textarea
             aria-label="Document tags"
             placeholder="Add tags, one per line or comma separated"
-            rows={4}
+            rows={2}
             value={formState.tags}
             onChange={(event) => updateFormField("tags", event.target.value)}
           />
@@ -122,107 +128,10 @@ export function DocumentPropertiesPanel({
             ))}
           </div>
         </section>
-        <section className="center-document-properties-link-stats" aria-label="Document link stats">
-          <div
-            className="center-document-link-stat"
-            title={`Outgoing links: ${summarizeLinks(linkStats.outgoing)}`}
-          >
-            <ArrowUpRight size={14} aria-hidden="true" />
-            <span>{formatLinkCount(linkStats.outgoing.length, "outgoing")}</span>
-          </div>
-          <div
-            className="center-document-link-stat"
-            title={`Incoming links: ${summarizeLinks(linkStats.incoming)}`}
-          >
-            <ArrowDownLeft size={14} aria-hidden="true" />
-            <span>{formatLinkCount(linkStats.incoming.length, "incoming")}</span>
-          </div>
-        </section>
-
-        <section className="center-document-properties-links" aria-label="Editable outgoing links">
-          <h6>Outgoing link details</h6>
-          <div className="center-document-properties-link-add-row">
-            <Input
-              aria-label="Add outgoing link target"
-              placeholder="Target document ID"
-              value={newLinkTarget}
-              onChange={(event) => setNewLinkTarget(event.target.value)}
-              list="document-link-target-options"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Add outgoing link"
-              onClick={handleAddOutgoingLink}
-            >
-              <Plus size={14} aria-hidden="true" />
-              Add
-            </Button>
-            <datalist id="document-link-target-options">
-              {availableLinkTargets.map((target) => (
-                <option key={target} value={target} />
-              ))}
-            </datalist>
-          </div>
-          {editableOutgoingLinks.length === 0 ? (
-            <p className="center-document-properties-links-empty">No outgoing links.</p>
-          ) : (
-            editableOutgoingLinks.map((link) => (
-              <div key={link.nodeId} className="center-document-properties-link-row">
-                <div className="center-document-properties-link-row-header">
-                  <p className="center-document-properties-link-node">{link.nodeId}</p>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove link to ${link.nodeId}`}
-                    onClick={() => onRemoveOutgoingLink(link.nodeId)}
-                  >
-                    <X size={14} aria-hidden="true" />
-                  </Button>
-                </div>
-                <label className="center-document-properties-field editor-field">
-                  <span>Type</span>
-                  <Input
-                    aria-label={`Link type for ${link.nodeId}`}
-                    placeholder="depends-on, references"
-                    value={link.linkType}
-                    onChange={(event) => onUpdateLinkDetail(link.nodeId, "linkType", event.target.value)}
-                  />
-                </label>
-                <label className="center-document-properties-field editor-field">
-                  <span>Context</span>
-                  <Input
-                    aria-label={`Link context for ${link.nodeId}`}
-                    placeholder="Optional context"
-                    value={link.context}
-                    onChange={(event) => onUpdateLinkDetail(link.nodeId, "context", event.target.value)}
-                  />
-                </label>
-              </div>
-            ))
-          )}
-        </section>
-
-        <section className="center-document-properties-links" aria-label="Incoming links details">
-          <h6>Incoming link details</h6>
-          {linkStats.incoming.length === 0 ? (
-            <p className="center-document-properties-links-empty">No incoming links.</p>
-          ) : (
-            linkStats.incoming.map((link) => (
-              <div key={link.nodeId} className="center-document-properties-link-row">
-                <p className="center-document-properties-link-node">{link.nodeId}</p>
-                <p className="center-document-properties-link-meta">Type: {link.linkType.trim() === "" ? "None" : link.linkType}</p>
-                <p className="center-document-properties-link-meta">Context: {link.context.trim() === "" ? "None" : link.context}</p>
-              </div>
-            ))
-          )}
-        </section>
       </section>
 
-      {(selectedDocument.type === "task" || selectedDocument.type === "command") && (
-        <section className="center-document-properties-section">
+      {isTypedDocument && (
+        <section className="center-document-properties-section" aria-label="Document type fields">
           <h5>{selectedDocument.type === "task" ? "Task" : "Command"}</h5>
 
           {selectedDocument.type === "task" ? (
@@ -245,25 +154,22 @@ export function DocumentPropertiesPanel({
           ) : null}
 
           {selectedDocument.type === "command" ? (
-            <label className="center-document-properties-field editor-field">
-              <span>Name</span>
-              <Input
-                aria-label="Command name"
-                placeholder="Command name"
-                value={formState.name}
-                onChange={(event) => updateFormField("name", event.target.value)}
-              />
-            </label>
-          ) : null}
-
-          {selectedDocument.type === "command" ? (
             <>
+              <label className="center-document-properties-field editor-field">
+                <span>Name</span>
+                <Input
+                  aria-label="Command name"
+                  placeholder="Command name"
+                  value={formState.name}
+                  onChange={(event) => updateFormField("name", event.target.value)}
+                />
+              </label>
               <label className="center-document-properties-field editor-field">
                 <span>Env</span>
                 <textarea
                   aria-label="Command environment variables"
                   placeholder="KEY=value, one per line"
-                  rows={4}
+                  rows={3}
                   value={formState.env}
                   onChange={(event) => updateFormField("env", event.target.value)}
                 />
@@ -273,7 +179,7 @@ export function DocumentPropertiesPanel({
                 <textarea
                   aria-label="Command run script"
                   placeholder="Shell command/script body"
-                  rows={4}
+                  rows={3}
                   value={formState.run}
                   onChange={(event) => updateFormField("run", event.target.value)}
                 />
@@ -282,6 +188,102 @@ export function DocumentPropertiesPanel({
           ) : null}
         </section>
       )}
+
+      <section className="center-document-properties-section" aria-label="Editable outgoing links">
+        <h5>Links</h5>
+        <section className="center-document-properties-link-stats" aria-label="Document link stats">
+          <div
+            className="center-document-link-stat"
+            title={`Outgoing links: ${summarizeLinks(linkStats.outgoing)}`}
+          >
+            <ArrowUpRight size={14} aria-hidden="true" />
+            <span>{formatLinkCount(linkStats.outgoing.length, "outgoing")}</span>
+          </div>
+          <div
+            className="center-document-link-stat"
+            title={`Incoming links: ${summarizeLinks(linkStats.incoming)}`}
+          >
+            <ArrowDownLeft size={14} aria-hidden="true" />
+            <span>{formatLinkCount(linkStats.incoming.length, "incoming")}</span>
+          </div>
+        </section>
+        <div className="center-document-properties-link-add-row">
+          <Input
+            aria-label="Add outgoing link target"
+            placeholder="Target document ID"
+            value={newLinkTarget}
+            onChange={(event) => setNewLinkTarget(event.target.value)}
+            list="document-link-target-options"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Add outgoing link"
+            onClick={handleAddOutgoingLink}
+          >
+            <Plus size={14} aria-hidden="true" />
+            Add
+          </Button>
+          <datalist id="document-link-target-options">
+            {availableLinkTargets.map((target) => (
+              <option key={target} value={target} />
+            ))}
+          </datalist>
+        </div>
+        {editableOutgoingLinks.length === 0 ? (
+          <p className="center-document-properties-links-empty">No outgoing links yet.</p>
+        ) : (
+          editableOutgoingLinks.map((link) => (
+            <div key={link.nodeId} className="center-document-properties-link-row">
+              <div className="center-document-properties-link-row-header">
+                <p className="center-document-properties-link-node">{link.nodeId}</p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Remove link to ${link.nodeId}`}
+                  onClick={() => onRemoveOutgoingLink(link.nodeId)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </div>
+              <label className="center-document-properties-field editor-field">
+                <span>Type</span>
+                <Input
+                  aria-label={`Link type for ${link.nodeId}`}
+                  placeholder="depends-on, references"
+                  value={link.linkType}
+                  onChange={(event) => onUpdateLinkDetail(link.nodeId, "linkType", event.target.value)}
+                />
+              </label>
+              <label className="center-document-properties-field editor-field">
+                <span>Context</span>
+                <Input
+                  aria-label={`Link context for ${link.nodeId}`}
+                  placeholder="Optional context"
+                  value={link.context}
+                  onChange={(event) => onUpdateLinkDetail(link.nodeId, "context", event.target.value)}
+                />
+              </label>
+            </div>
+          ))
+        )}
+      </section>
+
+      <section className="center-document-properties-section" aria-label="Incoming links details">
+        <h5>Backlinks</h5>
+        {linkStats.incoming.length === 0 ? (
+          <p className="center-document-properties-links-empty">No incoming links yet.</p>
+        ) : (
+          linkStats.incoming.map((link) => (
+            <div key={link.nodeId} className="center-document-properties-link-row">
+              <p className="center-document-properties-link-node">{link.nodeId}</p>
+              <p className="center-document-properties-link-meta">{describeIncomingLink(link)}</p>
+            </div>
+          ))
+        )}
+      </section>
     </div>
   );
 }
