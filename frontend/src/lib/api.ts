@@ -1,4 +1,4 @@
-import type { CalendarDocumentResponse, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
+import type { CalendarDocumentResponse, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, PinnedPage, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
 
 function normalizeGraphTreeResponse(response: GraphTreeResponse): GraphTreeResponse {
   return {
@@ -44,6 +44,33 @@ export async function requestJSON<T>(path: string, init?: RequestInit): Promise<
  * example — instead of matching on message text.
  */
 export type ResponseError = Error & { status?: number };
+
+/** Fetch one page of pinned blocks, newest-created first. */
+export async function loadPinnedPage(offset: number, limit: number): Promise<PinnedPage> {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return requestJSON<PinnedPage>(`/api/pins?${query.toString()}`);
+}
+
+/** Block ids pinned in one document, for the editor's Pin/Unpin menu state. */
+export async function loadPinnedBlockIds(documentId: string): Promise<string[]> {
+  const query = new URLSearchParams({ documentId });
+  const response = await requestJSON<{ blockIds?: string[] }>(`/api/pins?${query.toString()}`);
+  return response.blockIds ?? [];
+}
+
+/** Pin one block of a document. */
+export async function pinBlock(documentId: string, blockId: string): Promise<void> {
+  await requestJSON('/api/pins', {
+    method: 'POST',
+    body: JSON.stringify({ documentId, blockId }),
+  });
+}
+
+/** Remove one pin. */
+export async function unpinBlock(documentId: string, blockId: string): Promise<void> {
+  const query = new URLSearchParams({ documentId, blockId });
+  await requestJSON(`/api/pins?${query.toString()}`, { method: 'DELETE' });
+}
 
 function responseError(status: number, message: string): ResponseError {
   const error = new Error(message) as ResponseError;

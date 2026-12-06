@@ -6,6 +6,7 @@ import { useLatestRef } from "./useLatestRef";
 export type SidebarNavigationActions = {
   selectWorkspace: (workspacePath: string) => void;
   selectHome: () => void;
+  selectPinned: () => void;
   selectGraph: (graphPath: string) => void;
   openGraphViolations: (graphPath: string) => void;
   openDocument: (documentId: string, graphPath: string) => void;
@@ -27,6 +28,7 @@ export type SidebarNavigationActions = {
 type UseSidebarNavigationActionsArgs = {
   handleWorkspaceSelection: (workspacePath: string) => Promise<void> | void;
   handleSelectHome: () => Promise<void> | void;
+  handleSelectPinned: () => Promise<void> | void;
   handleSelectGraph: (graphPath: string) => Promise<void> | void;
   handleOpenGraphViolations: (graphPath: string) => Promise<void> | void;
   handleSelectDocument: (documentId: string, graphPath: string) => void;
@@ -48,6 +50,7 @@ type UseSidebarNavigationActionsArgs = {
 export function useSidebarNavigationActions({
   handleWorkspaceSelection,
   handleSelectHome,
+  handleSelectPinned,
   handleSelectGraph,
   handleOpenGraphViolations,
   handleSelectDocument,
@@ -68,6 +71,7 @@ export function useSidebarNavigationActions({
   const actionRefs = useLatestRef<UseSidebarNavigationActionsArgs>({
     handleWorkspaceSelection,
     handleSelectHome,
+    handleSelectPinned,
     handleSelectGraph,
     handleOpenGraphViolations,
     handleSelectDocument,
@@ -92,6 +96,10 @@ export function useSidebarNavigationActions({
 
   const selectHome = useCallback(() => {
     void actionRefs.current.handleSelectHome();
+  }, []);
+
+  const selectPinned = useCallback(() => {
+    void actionRefs.current.handleSelectPinned();
   }, []);
 
   const selectGraph = useCallback((graphPath: string) => {
@@ -161,6 +169,7 @@ export function useSidebarNavigationActions({
   return useMemo(() => ({
     selectWorkspace,
     selectHome,
+    selectPinned,
     selectGraph,
     openGraphViolations,
     openDocument,
@@ -191,6 +200,7 @@ export function useSidebarNavigationActions({
     renameNode,
     selectGraph,
     selectHome,
+    selectPinned,
     selectWorkspace,
     downloadGraph,
     setGraphColor,

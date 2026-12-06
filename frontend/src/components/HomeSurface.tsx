@@ -60,6 +60,7 @@ function HomeSurfaceComponent({
           <RichTextEditor
             ariaLabel="Home body editor"
             className="home-editor"
+            pinDocumentId="home"
             inlineReferences={homeInlineReferences}
             ref={homeDocumentEditorRef}
             blocks={homeFormState.blocks}

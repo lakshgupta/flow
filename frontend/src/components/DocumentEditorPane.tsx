@@ -203,6 +203,7 @@ function DocumentEditorPaneComponent({
 							{selectedDocument.type === "command" ? (
 								<RichTextEditor
 									ariaLabel="Taskfile YAML editor"
+									pinDocumentId={selectedDocument.id}
 									documentPath={selectedDocument.path}
 									inlineReferences={selectedDocument.inlineReferences}
 									onChange={(value) => {
@@ -233,6 +234,7 @@ function DocumentEditorPaneComponent({
 							) : (
 								<RichTextEditor
 									ariaLabel="Context document editor"
+									pinDocumentId={selectedDocument.id}
 									documentPath={selectedDocument.path}
 									inlineReferences={selectedDocument.inlineReferences}
 									blocks={formState.blocks}

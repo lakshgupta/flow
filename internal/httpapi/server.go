@@ -497,6 +497,12 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleHome(writer, request)
 	case request.URL.Path == "/api/home" && request.Method == http.MethodPut:
 		handler.handleUpdateHome(writer, request)
+	case request.URL.Path == "/api/pins" && request.Method == http.MethodGet:
+		handler.handlePins(writer, request)
+	case request.URL.Path == "/api/pins" && request.Method == http.MethodPost:
+		handler.handlePinBlock(writer, request)
+	case request.URL.Path == "/api/pins" && request.Method == http.MethodDelete:
+		handler.handleUnpinBlock(writer, request)
 	case request.URL.Path == "/api/calendar-documents" && request.Method == http.MethodGet:
 		handler.handleCalendarDocuments(writer, request)
 	case request.URL.Path == "/api/workspace" && request.Method == http.MethodPut:

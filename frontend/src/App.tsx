@@ -12,6 +12,7 @@ import { GraphEmptyState } from "./components/GraphEmptyState";
 import type { GraphCanvasSurfaceLazyEntry } from "./components/GraphCanvasSurface";
 import { HomeSurface } from "./components/HomeSurface";
 import { MiddleContent } from "./components/MiddleContent";
+import { PinnedSurface } from "./components/PinnedSurface";
 import { RightRailControls } from "./components/RightRailControls";
 import { RightSidebarPanel } from "./components/RightSidebarPanel";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
@@ -22,6 +23,8 @@ import type { EdgeToolbarState, GraphCanvasOverlayController } from "./component
 import { RightRailCalendarPanel, RightRailSearchPanel } from "./components/RightRailPanels";
 import { ThreadPanelStack } from "./components/ThreadPanels";
 import { LocalSearchBar } from "./components/LocalSearchBar";
+import { requestBlockScroll } from "./lib/blockScrollTarget";
+import { loadPinnedPage } from "./lib/api";
 import { Badge } from "./components/ui/badge";
 import {
   Breadcrumb,
@@ -381,6 +384,7 @@ function FlowApp() {
   const [edgeToolbar, setEdgeToolbar] = useState<EdgeToolbarState | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>("");
   const [hoveredEdgeTooltip, setHoveredEdgeTooltip] = useState<{ edgeId: string; context: string; x: number; y: number } | null>(null);
+  const [pinnedCount, setPinnedCount] = useState(0);
   const [homeFormState, setHomeFormState] = useState<HomeFormState>(emptyHomeFormState);
   const [calendarDocuments, setCalendarDocuments] = useState<CalendarDocumentResponse[]>([]);
   const [calendarError, setCalendarError] = useState<string>("");
@@ -3544,6 +3548,46 @@ function FlowApp() {
     setGraphCanvasPositions(positions);
   }, []);
 
+  async function handleSelectPinned(): Promise<void> {
+    if (activeSurface.kind === "pinned") return
+    // Leaving an editor surface flushes its live content first, like Home and
+    // graph selection do, so switching to Pinned cannot drop a pending edit.
+    await syncDocumentBodyFromActiveEditor()
+    await syncHomeBodyFromEditor()
+
+    if (documentAutoSaveTimerRef.current !== undefined) {
+      window.clearTimeout(documentAutoSaveTimerRef.current)
+      documentAutoSaveTimerRef.current = undefined
+      if (selectedDocumentRef.current !== null) {
+        void handleSaveDocument(selectedDocumentRef.current, formStateRef.current)
+      }
+    }
+    let hasPendingHomeSave = false
+    if (homeAutoSaveTimerRef.current !== undefined) {
+      window.clearTimeout(homeAutoSaveTimerRef.current)
+      homeAutoSaveTimerRef.current = undefined
+      hasPendingHomeSave = true
+    }
+
+    startTransition(() => {
+      // The Pinned page replaces the document/Home surface, so the center
+      // thread stack must close for it to be visible.
+      clearContextPanel()
+      setActiveSurface({ kind: "pinned" })
+    })
+
+    if (hasPendingHomeSave) {
+      void handleSaveHomeContent(homeFormStateRef.current)
+    }
+  }
+
+  function handleOpenPinnedBlock(documentId: string, graphPath: string, blockId: string): void {
+    // The document editor mounts and renders asynchronously; the pending
+    // target is consumed by whichever editor renders this document.
+    requestBlockScroll(documentId, blockId)
+    void openDocumentInCenter(documentId, graphPath)
+  }
+
   function handleSelectDocument(documentId: string, graphPath: string): void {
     if (sidebarView === "content" && selectedDocumentId === documentId) {
       setSidebarView("toc");
@@ -5235,6 +5279,7 @@ function FlowApp() {
   const sidebarNavigationActions = useSidebarNavigationActions({
     handleWorkspaceSelection,
     handleSelectHome,
+    handleSelectPinned,
     handleSelectGraph,
     handleOpenGraphViolations,
     handleSelectDocument,
@@ -5252,6 +5297,28 @@ function FlowApp() {
     handleSidebarSetNodeColor: handleSetNodeColor,
     handleSidebarRebuildIndex: handleRebuildIndex,
   });
+
+  // Sidebar badge: pinned blocks are workspace-wide, so refresh on mount,
+  // workspace switch and after any pin/unpin (the editor and Pinned page emit
+  // `flow:pins-changed`).
+  useEffect(() => {
+    let cancelled = false
+    const refreshPinnedCount = () => {
+      void loadPinnedPage(0, 1)
+        .then((page) => {
+          if (!cancelled) setPinnedCount(page.total)
+        })
+        .catch(() => {
+          // The Pinned page surfaces its own error; the badge can stay stale.
+        })
+    }
+    refreshPinnedCount()
+    window.addEventListener("flow:pins-changed", refreshPinnedCount)
+    return () => {
+      cancelled = true
+      window.removeEventListener("flow:pins-changed", refreshPinnedCount)
+    }
+  }, [workspace?.workspacePath])
 
   const { graphCanvasOverlayActions, graphCanvasSurfaceActions } = useGraphCanvasSurfaceActions({
     clearEdgeClickTimer,
@@ -5914,6 +5981,7 @@ function FlowApp() {
             actions={sidebarNavigationActions}
             onReorderGraph={handleReorderGraph}
             onReorderFile={handleReorderFile}
+            pinnedCount={pinnedCount}
             sidebarView={sidebarView}
             tocTitle={sidebarTOCTitle}
             tocItems={tocItems}
@@ -6007,6 +6075,9 @@ function FlowApp() {
             editorScrollTarget={editorScrollTarget}
             homeFormState={homeFormState}
             homeSurfaceActions={homeSurfaceActions}
+            pinnedSurface={
+              <PinnedSurface onOpenBlock={handleOpenPinnedBlock} />
+            }
             searchQuery={editorSearchQuery}
             searchIndex={editorLocalSearchIndex}
             graphCanvasShellRef={graphCanvasShellRef}

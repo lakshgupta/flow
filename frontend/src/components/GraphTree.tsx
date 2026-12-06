@@ -1,4 +1,4 @@
-import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
+import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
@@ -655,6 +655,8 @@ type GraphTreeProps = {
   activeSurface: SurfaceState;
   selectedDocumentId: string;
   onSelectHome: () => void;
+  onSelectPinned?: () => void;
+  pinnedCount?: number;
   onSelectGraph: (graphName: string) => void;
   onOpenGraphViolations: (graphPath: string) => void;
   onOpenDocument: (documentId: string, graphPath: string) => void;
@@ -680,7 +682,7 @@ type GraphTreeProps = {
   workspacePath?: string;
 };
 
-export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
+export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectPinned = () => {}, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
   const { toggleFavorite, isFavorite } = useFavorites();
   const [contentExpanded, setContentExpanded] = useState(true);
   const [favoritesExpanded, setFavoritesExpanded] = useState(true);
@@ -857,6 +859,23 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
             <span className="graph-button-labels">
               <strong>{graphTree?.home.title ?? "Home"}</strong>
             </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            className="graph-button graph-button-pinned"
+            isActive={activeSurface.kind === "pinned"}
+            onClick={onSelectPinned}
+            type="button"
+          >
+            <Pin size={16} />
+            <span className="graph-button-labels">
+              <strong>Pinned</strong>
+            </span>
+            {pinnedCount > 0 && (
+              <span className="graph-section-count">{pinnedCount}</span>
+            )}
           </SidebarMenuButton>
         </SidebarMenuItem>
 

@@ -76,6 +76,8 @@ type MdastNode = {
 export interface FlowBlock {
   type: string
   data: Record<string, unknown>
+  /** Editor.js tune data; carries `flowBlock: { blockId, createdAt }`. */
+  tunes?: Record<string, unknown>
 }
 
 /**

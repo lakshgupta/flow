@@ -31,6 +31,7 @@ import { ReferenceInline, type ReferenceDocumentCandidate } from './blocktools/R
 import { FlowAttachment } from './blocktools/FlowAttachment'
 import { FlowPDF } from './blocktools/FlowPDF'
 import { FlowCommand, type FlowCommandCandidate } from './blocktools/FlowCommand'
+import { BlockPinTune, type BlockPinController } from './blocktools/BlockPinTune'
 
 /**
  * Block types the markdown codec can emit (see `blockEditor/markdownCodec.ts`
@@ -78,6 +79,8 @@ export interface FlowEditorToolOptions {
   commandDocuments?: FlowCommandCandidate[]
   /** Opens a PDF in the right-rail thread panel (the existing viewer). */
   openPDFInPanel?: (url: string, name: string) => void
+  /** Pin state and pin/unpin actions for the global block tune. */
+  pinController?: BlockPinController
 }
 
 /** Build the Editor.js `tools` config for the Flow block editor. */
@@ -149,6 +152,9 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
       class: ReferenceInline,
       config: { documents: options.referenceDocuments, graph: options.referenceGraph },
     },
+    // Global tune (enabled for every block through the editor's `tunes` list):
+    // durable block identity/creation time plus the Pin/Unpin menu entry.
+    flowBlock: { class: BlockPinTune, config: { controller: options.pinController } },
     rawMarkdown: RawMarkdown,
   }
 }

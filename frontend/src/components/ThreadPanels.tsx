@@ -294,6 +294,7 @@ const ActiveHomePanel = memo(function ActiveHomePanel({
           <RichTextEditor
             ariaLabel="Home body editor"
             className="home-editor"
+            pinDocumentId={homeThreadDocumentId}
             searchQuery={searchQuery}
             searchIndex={searchIndex}
             inlineReferences={homeInlineReferences}
@@ -541,6 +542,7 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
             {panelDocument.type === "command" ? (
               <RichTextEditor
                 ariaLabel="Taskfile YAML editor"
+                pinDocumentId={panel.documentId}
                 inlineReferences={panelDocument.inlineReferences}
                 onChange={(value) => {
                   // The editor shows only the fenced YAML block; recompose the
@@ -569,6 +571,7 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
             ) : (
               <RichTextEditor
                 ariaLabel="Document body editor"
+                pinDocumentId={panel.documentId}
                 inlineReferences={panelDocument.inlineReferences}
                 blocks={formState.blocks}
                 onChange={(value, blocks) => {
@@ -578,6 +581,10 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
 										handleFieldChange("body", value);
 									}
 									actions.updateThreadBlocks(panel.documentId, blocks);
+									// Block-only changes (list style, toggle state, freshly minted
+									// block metadata) leave the markdown untouched, so the text
+									// path never schedules them. Persist them explicitly.
+									scheduleSave();
 								}}
                 onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
                 onDateOpen={actions.openDate}

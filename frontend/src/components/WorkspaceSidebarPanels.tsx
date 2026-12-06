@@ -60,6 +60,8 @@ type GraphTreePanelProps = {
   onBackToContent?: () => void;
   onNavigateTOC?: (headingSlug: string) => void;
   onShowTOC?: () => void;
+  /** Total pinned blocks, shown as a badge on the Pinned row. */
+  pinnedCount?: number;
   /** When set, the content tree expands and scrolls to this graph row. */
   revealGraphPath?: string;
   onGraphRevealed?: () => void;
@@ -114,6 +116,7 @@ function GraphTreePanelComponent({
   onBackToContent = () => {},
   onNavigateTOC = () => {},
   onShowTOC = () => {},
+  pinnedCount = 0,
   revealGraphPath = "",
   onGraphRevealed,
   workspacePath = "",
@@ -125,6 +128,10 @@ function GraphTreePanelComponent({
     }
 
     actions.selectHome();
+  };
+
+  const handleSelectPinned = () => {
+    actions.selectPinned();
   };
 
   const handleOpenDocument = (documentId: string, graphPath: string) => {
@@ -142,6 +149,8 @@ function GraphTreePanelComponent({
       activeSurface={activeSurface}
       selectedDocumentId={selectedDocumentId}
       onSelectHome={handleSelectHome}
+      onSelectPinned={handleSelectPinned}
+      pinnedCount={pinnedCount}
       onSelectGraph={actions.selectGraph}
       onOpenGraphViolations={actions.openGraphViolations}
       onOpenDocument={handleOpenDocument}

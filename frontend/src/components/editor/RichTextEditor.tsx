@@ -23,6 +23,13 @@ import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
+import type { BlockPinController } from './blocktools/BlockPinTune'
+import { loadPinnedBlockIds, pinBlock, unpinBlock } from '../../lib/api'
+import {
+  clearBlockScrollTarget,
+  currentBlockScrollTarget,
+  subscribeBlockScrollTarget,
+} from '../../lib/blockScrollTarget'
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
 import { formatClock, SlashMenu, writeDatedEntry } from './blocktools/SlashMenu'
 import { datesWithEntries, toISODateString } from '../../lib/dateEntries'
@@ -143,6 +150,9 @@ export interface RichTextEditorProps {
   /** The canonical relative path of the document being edited (e.g. data/content/design/note.md).
    *  When set, uploaded images are saved alongside the document. */
   documentPath?: string
+  /** Stable document id pins are keyed on ("home" for the Home surface).
+   *  When absent, the Pin/Unpin menu entry is inert. */
+  pinDocumentId?: string
   searchQuery?: string
   searchIndex?: number
 }
@@ -187,6 +197,53 @@ function nearestEntryDate(entries: Date[], today: Date): Date | null {
 /** Stable key for comparing block content without re-serializing every render. */
 function serializeBlocks(blocks: FlowBlock[]): string {
   return JSON.stringify(blocks ?? [])
+}
+
+/**
+ * Put each rendered block's durable `flowBlock.blockId` onto its DOM node. The
+ * editor's own `data-id` is regenerated per mount, so it cannot be a scroll
+ * target; this attribute is what the Pinned page navigation looks up.
+ */
+/**
+ * Pin a block, tolerating the short window between a document render (which
+ * mints `flowBlock` metadata) and the detail-only autosave that stores it: the
+ * API validates the block against stored JSON, so a very fast pin can see a
+ * 404 until that save lands.
+ */
+async function pinBlockWithRetry(documentId: string, blockId: string): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      await pinBlock(documentId, blockId)
+      return
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (status !== 404 || attempt === 3) throw error
+      await new Promise((resolve) => window.setTimeout(resolve, 250))
+    }
+  }
+}
+
+function blocksNeedBlockMetadata(blocks: FlowBlock[]): boolean {
+  return blocks.some((block) => {
+    const tune = block.tunes?.['flowBlock'] as { blockId?: unknown; createdAt?: unknown } | undefined
+    return (
+      typeof tune?.blockId !== 'string' ||
+      tune.blockId === '' ||
+      typeof tune?.createdAt !== 'string' ||
+      tune.createdAt === ''
+    )
+  })
+}
+
+function stampBlockIds(holder: HTMLElement, blocks: FlowBlock[]): void {
+  const elements = holder.querySelectorAll<HTMLElement>('.ce-block')
+  elements.forEach((element, index) => {
+    const tune = blocks[index]?.tunes?.['flowBlock'] as { blockId?: unknown } | undefined
+    const blockId = tune?.blockId
+    if (typeof blockId === 'string' && blockId !== '') {
+      element.dataset.flowBlockId = blockId
+    }
+  })
 }
 
 function createInlineReferenceRenderKey(inlineReferences?: InlineReference[]): string {
@@ -295,7 +352,7 @@ function focusCaretEditable(): void {
 }
 
 export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
-  { value, blocks, onChange, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
+  { value, blocks, onChange, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, pinDocumentId, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
   ref,
 ) {
   const [datePickerOpen, setDatePickerOpen] = useState(false)
@@ -332,6 +389,46 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const onAssetOpenInThreadRef = useRef(onAssetOpenInThread)
   onAssetOpenInThreadRef.current = onAssetOpenInThread
 
+  // Pin state for this document. The set is loaded from the API and then kept
+  // current optimistically by the block tune's toggle.
+  const pinDocumentIdRef = useRef(pinDocumentId)
+  pinDocumentIdRef.current = pinDocumentId
+  const pinnedBlockIdsRef = useRef<Set<string>>(new Set())
+  const pinController = useRef<BlockPinController>({
+    isPinned: (blockId) => pinnedBlockIdsRef.current.has(blockId),
+    toggle: async (blockId, nextPinned) => {
+      const documentId = pinDocumentIdRef.current
+      if (documentId === undefined || documentId === '') return false
+      if (nextPinned) {
+        await pinBlockWithRetry(documentId, blockId)
+        pinnedBlockIdsRef.current.add(blockId)
+      } else {
+        await unpinBlock(documentId, blockId)
+        pinnedBlockIdsRef.current.delete(blockId)
+      }
+      window.dispatchEvent(new Event('flow:pins-changed'))
+      return nextPinned
+    },
+  }).current
+
+  useEffect(() => {
+    pinnedBlockIdsRef.current = new Set()
+    if (pinDocumentId === undefined || pinDocumentId === '') return
+    let cancelled = false
+    void loadPinnedBlockIds(pinDocumentId)
+      .then((ids) => {
+        if (cancelled) return
+        pinnedBlockIdsRef.current = new Set(ids)
+      })
+      .catch(() => {
+        // Pin state is progressive: an unreachable pins endpoint leaves the
+        // menu showing "Pin block" and does not block editing.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [pinDocumentId])
+
   // The markdown this editor most recently emitted (echo-skip marker) and the
   // last markdown known to be good for durability (returned by getMarkdown()
   // even while a serialization is in flight).
@@ -351,6 +448,9 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // then, so dropping them lost the file the user had just dropped mid-remount.
   const pendingBlockInsertsRef = useRef<Array<{ type: string; data: unknown }>>([])
   const pendingEmitRef = useRef(false)
+  // Set once the live-emit helper exists; the first render uses it to persist
+  // freshly minted block metadata (see `blocksNeedBlockMetadata`).
+  const emitLiveEditorRef = useRef<() => void>(() => {})
 
   const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
   const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
@@ -460,6 +560,27 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     focusCaretEditable()
   }, [])
 
+  /** Reveal a block requested through the pending-scroll channel. */
+  const tryScrollToPendingBlock = useCallback((): void => {
+    const target = currentBlockScrollTarget()
+    const holder = editorHolderRef.current
+    if (target === null || holder === null) return
+    // Another document's editor may mount first; only the owner scrolls.
+    if (pinDocumentIdRef.current !== target.documentId) return
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(target.blockId)
+        : target.blockId
+    const block = holder.querySelector<HTMLElement>(`.ce-block[data-flow-block-id="${escaped}"]`)
+    if (block === null) return
+    block.scrollIntoView({ block: 'center' })
+    block.classList.add('flow-block-scroll-flash')
+    window.setTimeout(() => block.classList.remove('flow-block-scroll-flash'), 1600)
+    clearBlockScrollTarget(target.documentId, target.blockId)
+  }, [])
+
+  useEffect(() => subscribeBlockScrollTarget(() => tryScrollToPendingBlock()), [tryScrollToPendingBlock])
+
   const renderIntoEditor = useCallback((editorInstance: EditorJS, nextBlocks: FlowBlock[]): Promise<void> => {
     const run = async (): Promise<void> => {
       // A queued render outlives its editor when the host remounts or tears
@@ -495,11 +616,29 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // (or its first block) can be addressed. A render that replaced the blocks
       // while the writer was focused gets the caret back.
       placeCaretForCurrentDocument(editorInstance, hadFocus)
+      // Tag rendered blocks with their durable ids so a pin can scroll here,
+      // then satisfy any reveal request that arrived while this render ran.
+      if (holder !== null) {
+        stampBlockIds(holder, nextBlocks)
+        tryScrollToPendingBlock()
+      }
+      // Stored blocks without `flowBlock` tune data (legacy content, or a
+      // document created from markdown) have just been given an id/creation
+      // time in memory. Persist them at once so Pin can validate the block
+      // against stored data without waiting for the writer's first edit.
+      const pinDocumentID = pinDocumentIdRef.current
+      if (
+        pinDocumentID !== undefined &&
+        pinDocumentID !== '' &&
+        blocksNeedBlockMetadata(nextBlocks)
+      ) {
+        emitLiveEditorRef.current()
+      }
     }
     const next = renderChainRef.current.then(run, run)
     renderChainRef.current = next.catch(() => {})
     return next
-  }, [placeCaretForCurrentDocument])
+  }, [placeCaretForCurrentDocument, tryScrollToPendingBlock])
 
 /**
  * Markdown files in this workspace conventionally end with a newline; the
@@ -573,6 +712,8 @@ function withTrailingNewline(markdown: string): string {
     }
     emitNow(editorInstance)
   }, [emitNow])
+
+  emitLiveEditorRef.current = emitLiveEditor
 
   /** Apply insertions queued while the live instance was still initializing
    *  (see {@link insertBlock}), then emit once so the parent — and with it the
@@ -688,6 +829,7 @@ function withTrailingNewline(markdown: string): string {
       referenceGraph: () => referenceLookupGraphRef.current,
       // Reuse the asset viewer the thread panel already opens PDFs with.
       openPDFInPanel: (url, name) => onAssetOpenInThreadRef.current?.(url, name, 'pdf'),
+      pinController,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any
     // Global inline toolbar: standard marks, the Flow reference picker, the
@@ -707,6 +849,9 @@ function withTrailingNewline(markdown: string): string {
         'textColor',
       ],
       tools,
+      // One global tune gives every block (including paragraph and the
+      // built-in tools) a durable id/creation time and the Pin/Unpin entry.
+      tunes: ['flowBlock'],
       onChange: () => {
         if (suppressEmitRef.current) return
         const current = editorRef.current

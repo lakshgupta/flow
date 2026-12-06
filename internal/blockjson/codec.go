@@ -16,9 +16,13 @@ package blockjson
 import "encoding/json"
 
 // Block mirrors the Editor.js block envelope: a tool name plus its data.
+// Tunes carries per-block tune data, including Flow's durable
+// `flowBlock: { blockId, createdAt }` metadata; it is opaque to the Markdown
+// codec and must round-trip unchanged.
 type Block struct {
-	Type string         `json:"type"`
-	Data map[string]any `json:"data"`
+	Type  string         `json:"type"`
+	Data  map[string]any `json:"data"`
+	Tunes map[string]any `json:"tunes,omitempty"`
 }
 
 // ListItem is one (possibly nested) entry of a `nested-list` block. `Ordered`

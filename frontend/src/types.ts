@@ -178,7 +178,29 @@ export type WorkspaceSnapshot = {
 
 export type SurfaceState =
   | { kind: "home" }
-  | { kind: "graph"; graphPath: string };
+  | { kind: "graph"; graphPath: string }
+  | { kind: "pinned" };
+
+/** One pinned block row on the Pinned page. */
+export type PinnedBlock = {
+  documentId: string;
+  documentTitle: string;
+  documentPath: string;
+  graph: string;
+  blockId: string;
+  blockType: string;
+  snippet: string;
+  blockCreatedAt: string;
+  pinnedAt: string;
+};
+
+/** One page of pinned blocks, newest-created first. */
+export type PinnedPage = {
+  items: PinnedBlock[];
+  total: number;
+  offset: number;
+  limit: number;
+};
 
 export type GraphCanvasPosition = {
   x: number;

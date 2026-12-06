@@ -588,6 +588,9 @@ func deleteDocumentTx(transaction *sql.Tx, id string) error {
 	if _, err := transaction.Exec(`DELETE FROM attachments WHERE document_id = ?`, id); err != nil {
 		return fmt.Errorf("store: delete attachments for %s: %w", id, err)
 	}
+	if err := deletePinsForDocumentTx(transaction, id); err != nil {
+		return err
+	}
 
 	result, err := transaction.Exec(`DELETE FROM documents WHERE id = ?`, id)
 	if err != nil {

@@ -178,8 +178,8 @@ func indexExists(t *testing.T, s *Store, name string) bool {
 // upgrade exercises six steps (v2 adds the export columns, v3 adds the path
 // index, v4 drops the duplicated graph projections, v5 makes the store the
 // configuration source of truth, v6 moves asset bytes into the store, v7 adds
-// the workspace_state version singleton) and must leave seven recorded versions
-// behind.
+// the workspace_state version singleton, v8 adds pinned blocks and block
+// metadata) and must leave eight recorded versions behind.
 func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".flow", "config", "flow.db")
 	writeVersion1Database(t, path)
@@ -191,7 +191,7 @@ func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	versions := migrationVersions(t, s)
-	want := []int{1, 2, 3, 4, 5, 6, 7}
+	want := []int{1, 2, 3, 4, 5, 6, 7, 8}
 	if len(versions) != len(want) {
 		t.Fatalf("recorded versions = %v, want %v", versions, want)
 	}
@@ -258,7 +258,7 @@ func TestOpenMigratesAVersion1DatabaseStepByStep(t *testing.T) {
 	if fetched.ID != "notes/migrated" {
 		t.Fatalf("fetched.ID = %q, want notes/migrated", fetched.ID)
 	}
-	if versions := migrationVersions(t, reopened); len(versions) != 7 {
+	if versions := migrationVersions(t, reopened); len(versions) != 8 {
 		t.Fatalf("reopen recorded versions = %v, want the migration to be a no-op", versions)
 	}
 }

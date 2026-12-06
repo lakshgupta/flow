@@ -40,7 +40,10 @@ import (
 //	    database through a non-migrating inspection open instead of a
 //	    `.flow/config/version` file. The table is never dropped, so the version
 //	    survives every later migration.
-const schemaVersion = 7
+//	8 — added pinned_blocks for pinned-block bookmarks, and backfilled
+//	    per-block identity/creation metadata (`tunes.flowBlock`) into every
+//	    stored block so legacy content can be pinned and grouped by date.
+const schemaVersion = 8
 
 // schemaMigration is one ordered schema step. Steps run inside a single
 // transaction and each applied version is recorded, so the bookkeeping shows
@@ -59,6 +62,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 5, apply: migrateToVersion5},
 	{version: 6, apply: migrateToVersion6},
 	{version: 7, apply: migrateToVersion7},
+	{version: 8, apply: migrateToVersion8},
 }
 
 // migrateToVersion2 adds the document path and preserved frontmatter columns.
@@ -135,6 +139,72 @@ func migrateToVersion7(transaction *sql.Tx) error {
 	}
 	return nil
 }
+
+// migrateToVersion8 adds pinned-block bookmarks and gives every stored block
+// the identity/creation metadata pins are keyed on. Blocks are stored as an
+// array of Editor.js block objects; the metadata lives in each block's tune
+// data because Editor.js drops its own block id from saved output while tune
+// data round-trips. A block that already has `tunes.flowBlock` keeps its
+// values, so the step is idempotent and re-running it cannot re-date content.
+func migrateToVersion8(transaction *sql.Tx) error {
+	if _, err := transaction.Exec(pinnedBlocksTableSQL); err != nil {
+		return fmt.Errorf("create pinned_blocks: %w", err)
+	}
+
+	rows, err := transaction.Query(`SELECT id, created_at, body_json FROM documents`)
+	if err != nil {
+		return fmt.Errorf("read documents for block metadata: %w", err)
+	}
+	type documentBody struct {
+		id        string
+		createdAt string
+		body      []byte
+	}
+	var documents []documentBody
+	for rows.Next() {
+		var document documentBody
+		var body string
+		if err := rows.Scan(&document.id, &document.createdAt, &body); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan document for block metadata: %w", err)
+		}
+		document.body = []byte(body)
+		documents = append(documents, document)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate documents for block metadata: %w", err)
+	}
+	_ = rows.Close()
+
+	for _, document := range documents {
+		body, changed, err := backfillBlockMetadata(document.body, document.createdAt)
+		if err != nil {
+			return fmt.Errorf("backfill block metadata for %s: %w", document.id, err)
+		}
+		if !changed {
+			continue
+		}
+		if _, err := transaction.Exec(`UPDATE documents SET body_json = ? WHERE id = ?`, string(body), document.id); err != nil {
+			return fmt.Errorf("write block metadata for %s: %w", document.id, err)
+		}
+	}
+
+	return nil
+}
+
+// pinnedBlocksTableSQL creates the pin table. Shared by the initial schema and
+// the v8 migration so a fresh database and a migrated one agree.
+const pinnedBlocksTableSQL = `
+CREATE TABLE IF NOT EXISTS pinned_blocks (
+	document_id TEXT NOT NULL,
+	block_id TEXT NOT NULL,
+	pinned_at TEXT NOT NULL,
+	PRIMARY KEY (document_id, block_id)
+);
+
+CREATE INDEX IF NOT EXISTS pinned_blocks_pinned_idx ON pinned_blocks(pinned_at);
+`
 
 // workspaceStateTableSQL creates the workspace version singleton. It is shared
 // by the initial schema and the v7 migration so both paths produce the same
@@ -248,6 +318,7 @@ CREATE TABLE IF NOT EXISTS workspace_graph_directory_colors (
 	updated_at TEXT NOT NULL
 );
 
+` + pinnedBlocksTableSQL + `
 ` + workspaceConfigTableSQL + `
 ` + workspaceStateTableSQL + `
 `

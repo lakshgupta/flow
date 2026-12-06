@@ -102,6 +102,10 @@ Nested checklists and toggle lists share one keyboard model inside the editor:
 - `Backspace` on an empty item that still has children removes the item without leaving the list, and `Backspace` inside item text deletes characters normally.
 - A toggle item expands or collapses when you click its chevron or its label row; the chevron shows a hover/focus tooltip with the action it will take. Insert a toggle list with `Ctrl/Cmd + Shift + O` and a checklist with `Ctrl/Cmd + Shift + C`.
 
+### Pinned blocks
+
+Pin a block from its settings menu (`⋮⋮` → **Pin block**). Pinned blocks appear on the **Pinned** page in the sidebar, between Home and Favorites. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, lists, checklists, toggles, quotes, tables, code and embeds.
+
 ### Block authoring without the GUI
 
 Every block the `/` menu inserts is authored through a document's Markdown body, so `flow create --body`, `flow update --body`, and `flow node update --body` (or their `--body-file`/stdin forms) cover the whole menu from the CLI. The markdown spellings are the contract (`internal/blockjson` and `frontend/src/blockEditor/markdownCodec.ts` implement both sides):
