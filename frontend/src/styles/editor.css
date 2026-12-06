@@ -37,17 +37,6 @@
   text-transform: uppercase;
 }
 
-.sidebar-toc-title {
-  margin: 0;
-  overflow: hidden;
-  color: var(--foreground);
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .sidebar-toc-content {
   min-width: 0;
   overflow: auto;

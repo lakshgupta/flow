@@ -1151,12 +1151,6 @@ function FlowApp() {
 
     return generateTOC(formState.body);
   }, [activeSurface.kind, formState.body, homeFormState.body, selectedDocument, selectedDocumentId]);
-  const sidebarTOCTitle = activeSurface.kind === "home"
-    ? homeFormState.title || "Home"
-    : selectedDocument?.id === selectedDocumentId
-      ? selectedDocument.title
-      : threadDocumentsById[selectedDocumentId]?.title ?? "Current document";
-
   useEffect(() => {
     documentThreadRef.current = documentThread;
   }, [documentThread]);
@@ -5983,7 +5977,6 @@ function FlowApp() {
             onReorderFile={handleReorderFile}
             pinnedCount={pinnedCount}
             sidebarView={sidebarView}
-            tocTitle={sidebarTOCTitle}
             tocItems={tocItems}
             onBackToContent={handleBackToContentTree}
             onNavigateTOC={handleTOCNavigate}

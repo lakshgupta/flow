@@ -55,7 +55,6 @@ type GraphTreePanelProps = {
   onReorderGraph?: (sourceGraphPath: string, targetGraphPath: string) => void;
   onReorderFile?: (graphPath: string, sourceFileId: string, targetFileId: string) => void;
   sidebarView?: SidebarView;
-  tocTitle?: string;
   tocItems?: TOCItem[];
   onBackToContent?: () => void;
   onNavigateTOC?: (headingSlug: string) => void;
@@ -69,12 +68,10 @@ type GraphTreePanelProps = {
 };
 
 function SidebarTOCPanel({
-  title,
   items,
   onBack,
   onNavigate,
 }: {
-  title: string;
   items: TOCItem[];
   onBack: () => void;
   onNavigate: (headingSlug: string) => void;
@@ -86,15 +83,14 @@ function SidebarTOCPanel({
         variant="ghost"
         size="sm"
         className="sidebar-toc-back"
-        aria-label="Back to content tree"
+        aria-label="Back to content"
         onClick={onBack}
       >
         <ArrowLeft size={14} aria-hidden="true" />
-        <span>Back to content tree</span>
+        <span>Back to content</span>
       </Button>
       <div className="sidebar-toc-header">
         <p className="sidebar-toc-eyebrow">Table of Contents</p>
-        <h3 className="sidebar-toc-title">{title}</h3>
       </div>
       <div className="sidebar-toc-content">
         <TableOfContents items={items} onNavigate={onNavigate} />
@@ -111,7 +107,6 @@ function GraphTreePanelComponent({
   onReorderGraph,
   onReorderFile,
   sidebarView = "content",
-  tocTitle = "Current document",
   tocItems = [],
   onBackToContent = () => {},
   onNavigateTOC = () => {},
@@ -182,7 +177,6 @@ function GraphTreePanelComponent({
       </div>
       {sidebarView === "toc" ? (
         <SidebarTOCPanel
-          title={tocTitle}
           items={tocItems}
           onBack={onBackToContent}
           onNavigate={onNavigateTOC}

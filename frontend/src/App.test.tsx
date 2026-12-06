@@ -2873,7 +2873,7 @@ describe("App graph canvas flows", () => {
     const titleInput = await screen.findByRole("textbox", { name: "Document title" });
     fireEvent.change(titleInput, { target: { value: "Overview updated" } });
 
-    await user.click(screen.getByRole("button", { name: "Back to content tree" }));
+    await user.click(screen.getByRole("button", { name: "Back to content" }));
     const followUpButton = (await screen.findByText("follow-up.md")).closest('[data-sidebar="menu-sub-button"]');
     if (followUpButton === null) {
       throw new Error("missing follow-up file button");
@@ -3052,7 +3052,7 @@ describe("App graph canvas flows", () => {
       expect(JSON.stringify(requestBody.blocks)).toContain("alpha");
     }, { timeout: 2000 });
 
-    await user.click(screen.getByRole("button", { name: "Back to content tree" }));
+    await user.click(screen.getByRole("button", { name: "Back to content" }));
     const followUpButton = await findSidebarTreeButton("follow-up.md", "file");
     await user.click(followUpButton);
     await screen.findByText("Follow up body");
@@ -4704,7 +4704,7 @@ describe("App graph canvas flows", () => {
     // The Settings dialog remains open after the refresh action; close it
     // before interacting with the sidebar behind the modal.
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Back to content tree" }));
+    await user.click(screen.getByRole("button", { name: "Back to content" }));
     expect(await screen.findByText("refreshed-overview.md")).toBeInTheDocument();
     expect(await screen.findByText("Refreshed body")).toBeInTheDocument();
     // The confirmation renders in both the header chip and the editor pane.
@@ -4853,7 +4853,7 @@ describe("App graph canvas flows", () => {
     await user.click(screen.getByRole("button", { name: "Home" }));
 
     const toc = await screen.findByTestId("sidebar-toc-view");
-    expect(within(toc).getByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(within(toc).queryByRole("heading")).not.toBeInTheDocument();
     expect(await within(toc).findByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
     await user.click(within(toc).getByRole("button", { name: "Details" }));
@@ -4863,7 +4863,7 @@ describe("App graph canvas flows", () => {
       expect(editorSurface.contains(document.activeElement)).toBe(true);
     });
 
-    await user.click(within(toc).getByRole("button", { name: "Back to content tree" }));
+    await user.click(within(toc).getByRole("button", { name: "Back to content" }));
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
     expect(screen.getByText("Content")).toBeInTheDocument();
 
@@ -4871,7 +4871,7 @@ describe("App graph canvas flows", () => {
     const restoredTOC = await screen.findByTestId("sidebar-toc-view");
     expect(within(restoredTOC).getByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
-    await user.click(within(restoredTOC).getByRole("button", { name: "Back to content tree" }));
+    await user.click(within(restoredTOC).getByRole("button", { name: "Back to content" }));
     await user.click(screen.getByRole("button", { name: "Home" }));
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
   });
@@ -4993,14 +4993,14 @@ describe("App graph canvas flows", () => {
       expect(editorSurface.contains(document.activeElement)).toBe(true);
     });
 
-    await user.click(within(sidebarTOC).getByRole("button", { name: "Back to content tree" }));
+    await user.click(within(sidebarTOC).getByRole("button", { name: "Back to content" }));
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
 
     const footerTOC = screen.getByRole("button", { name: /Show table of contents/ });
     await user.click(footerTOC);
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to content tree" }));
+    await user.click(screen.getByRole("button", { name: "Back to content" }));
     await waitFor(() => {
       expect(fileButton.closest("[hidden]")).toBeNull();
     });
