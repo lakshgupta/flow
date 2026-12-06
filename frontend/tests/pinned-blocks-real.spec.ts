@@ -54,10 +54,20 @@ test('pin a block, list it on the Pinned page, navigate and unpin', async ({ pag
     const settings = editor.locator('.ce-toolbar__settings-btn').first()
     await expect(settings).toBeVisible()
     await settings.click()
-    const pinButton = page.locator('.flow-pin-tune-button:visible').first()
-    await expect(pinButton).toHaveText('Pin block')
+    await page.screenshot({ path: '/tmp/pinned-menu.png' })
+    const pinButton = page.locator('.flow-pin-tune:visible').first()
+    await expect(pinButton).toHaveText('Pin')
     await pinButton.click()
-    await expect(pinButton).toHaveText('Unpin block')
+    await expect(pinButton).toHaveText('Unpin')
+
+    // The pinned block shows a marker at its start.
+    await page.keyboard.press('Escape')
+    await page.mouse.move(1200, 200)
+    const pinnedBlock = editor.locator('.ce-block.flow-block-pinned').first()
+    await expect(pinnedBlock.locator('.flow-pinned-block-marker')).toHaveCount(1)
+    await expect(pinnedBlock.locator('.flow-pinned-block-marker')).toHaveCSS('opacity', '1')
+    await expect(editor.locator('.flow-pinned-block-marker')).toHaveCount(1)
+    await page.screenshot({ path: '/tmp/pinned-marker.png' })
 
     // Tune metadata must be persisted with the document.
     await expect.poll(async () => {
@@ -84,6 +94,7 @@ test('pin a block, list it on the Pinned page, navigate and unpin', async ({ pag
     await expect.poll(async () => {
       return page.locator('.ce-block.flow-block-scroll-flash, .ce-block[data-flow-block-id]').count()
     }, { timeout: 10_000 }).toBeGreaterThan(0)
+    await expect(page.locator('.ce-block.flow-block-pinned .flow-pinned-block-marker')).toHaveCount(1)
 
     // Unpin from the list and confirm it is gone after a reload.
     const backToTree = page.getByRole('button', { name: 'Back to content tree' })

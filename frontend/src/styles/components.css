@@ -5737,38 +5737,50 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
   color: var(--muted-foreground);
 }
 
-/* Block settings menu: Pin/Unpin entry rendered by the global flowBlock tune. */
+/* Block settings menu: Pin/Unpin entry rendered by the global flowBlock tune.
+   The item uses Editor.js's own popover classes for typography and spacing;
+   only the pressed-state weight is Flow's. */
 .flow-pin-tune {
-  display: flex;
   width: 100%;
 }
 
-.flow-pin-tune-button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 0.45rem 0.6rem;
-  border: 0;
-  border-radius: var(--radius-sm, 0.375rem);
-  background: transparent;
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.flow-pin-tune-button:hover {
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
-
-.flow-pin-tune-button-pinned {
+.flow-pin-tune.ce-popover-item--active .ce-popover-item__title {
   font-weight: 500;
 }
 
-.flow-pin-tune-button:disabled {
-  opacity: 0.6;
+.flow-pin-tune.ce-popover-item--disabled {
   cursor: progress;
+}
+
+.flow-pin-tune.ce-popover-item--disabled .ce-popover-item__title {
+  opacity: 0.6;
+}
+
+/* Marker shown at the start of a pinned block. */
+.ce-block.flow-block-pinned {
+  position: relative;
+}
+
+.flow-pinned-block-marker {
+  position: absolute;
+  left: -1.55rem;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+/* The Editor.js block toolbar occupies the same gutter; the marker yields to it. */
+.ce-block.flow-block-pinned:hover .flow-pinned-block-marker,
+.ce-block.flow-block-pinned.ce-block--selected .flow-pinned-block-marker {
+  opacity: 0;
+}
+
+.flow-pinned-block-marker svg {
+  display: block;
 }
 
 /* Brief highlight after jumping to a pinned block. */

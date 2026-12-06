@@ -223,6 +223,34 @@ async function pinBlockWithRetry(documentId: string, blockId: string): Promise<v
   }
 }
 
+const PINNED_MARKER_HTML =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>'
+
+/**
+ * Show or hide the little pin at the start of each pinned block. Kept in the
+ * DOM (rather than a CSS pseudo-element) so it can carry a title and follow
+ * the same state updates as the menu entry.
+ */
+function syncPinnedBlockDecorations(holder: HTMLElement | null, pinnedIds: Set<string>): void {
+  if (holder === null) return
+  holder.querySelectorAll<HTMLElement>('.ce-block[data-flow-block-id]').forEach((block) => {
+    const blockId = block.dataset.flowBlockId ?? ''
+    const pinned = pinnedIds.has(blockId)
+    block.classList.toggle('flow-block-pinned', pinned)
+    const existing = block.querySelector<HTMLElement>(':scope > .flow-pinned-block-marker')
+    if (pinned && existing === null) {
+      const marker = document.createElement('span')
+      marker.className = 'flow-pinned-block-marker'
+      marker.title = 'Pinned'
+      marker.dataset.flowPinnedMarker = ''
+      marker.innerHTML = PINNED_MARKER_HTML
+      block.appendChild(marker)
+    } else if (!pinned && existing !== null) {
+      existing.remove()
+    }
+  })
+}
+
 function blocksNeedBlockMetadata(blocks: FlowBlock[]): boolean {
   return blocks.some((block) => {
     const tune = block.tunes?.['flowBlock'] as { blockId?: unknown; createdAt?: unknown } | undefined
@@ -406,6 +434,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         await unpinBlock(documentId, blockId)
         pinnedBlockIdsRef.current.delete(blockId)
       }
+      syncPinnedBlockDecorations(editorHolderRef.current, pinnedBlockIdsRef.current)
       window.dispatchEvent(new Event('flow:pins-changed'))
       return nextPinned
     },
@@ -419,6 +448,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       .then((ids) => {
         if (cancelled) return
         pinnedBlockIdsRef.current = new Set(ids)
+        syncPinnedBlockDecorations(editorHolderRef.current, pinnedBlockIdsRef.current)
       })
       .catch(() => {
         // Pin state is progressive: an unreachable pins endpoint leaves the
@@ -620,6 +650,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // then satisfy any reveal request that arrived while this render ran.
       if (holder !== null) {
         stampBlockIds(holder, nextBlocks)
+        syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
         tryScrollToPendingBlock()
       }
       // Stored blocks without `flowBlock` tune data (legacy content, or a

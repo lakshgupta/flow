@@ -49,24 +49,22 @@ describe('BlockPinTune', () => {
 
     const element = tune.render()
     document.body.appendChild(element)
-    const button = element.querySelector<HTMLButtonElement>('.flow-pin-tune-button')
-    if (button === null) throw new Error('missing pin button')
-    expect(button.textContent).toBe('Pin block')
+    const button = element
+    expect(button.textContent).toBe('Pin')
 
     button.click()
-    await vi.waitFor(() => expect(button.textContent).toBe('Unpin block'))
+    await vi.waitFor(() => expect(button.textContent).toBe('Unpin'))
     expect(controller.toggle).toHaveBeenCalledWith('block-1', true)
 
     button.click()
-    await vi.waitFor(() => expect(button.textContent).toBe('Pin block'))
+    await vi.waitFor(() => expect(button.textContent).toBe('Pin'))
     expect(controller.toggle).toHaveBeenCalledWith('block-1', false)
   })
 
   it('is inert without a controller', () => {
     const tune = new BlockPinTune({ data: { blockId: 'block-2', createdAt: '2026-01-01T00:00:00Z' } })
-    const button = tune.render().querySelector<HTMLButtonElement>('.flow-pin-tune-button')
-    if (button === null) throw new Error('missing pin button')
+    const button = tune.render()
     button.click()
-    expect(button.textContent).toBe('Pin block')
+    expect(button.textContent).toBe('Pin')
   })
 })
