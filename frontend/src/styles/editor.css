@@ -2225,17 +2225,6 @@
   color: inherit;
 }
 
-/*
- * A whole-run list selection (`lib/listSelection`). The browser paints the text
- * of the range it was given, but a run is item-granular, so mark the items
- * themselves — the run then reads as one unit instead of as a few stray lines
- * of highlighted text.
- */
-.flow-editor-content .cdx-nested-list__item[data-flow-list-selected] {
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
-  border-radius: var(--radius-sm);
-}
-
 /* The palette button keeps a hint of the feature's tone. */
 .flow-ink-tool-button {
   font-weight: 600;

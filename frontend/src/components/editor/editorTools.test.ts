@@ -6,7 +6,6 @@ import { createFlowEditorTools, FLOW_BLOCK_TOOL_KEYS, FLOW_INLINE_TOOL_KEYS } fr
 // The tool classes pull in Editor.js internals that cannot run in jsdom; only
 // the registered keys matter here, so stub the modules.
 vi.mock('@editorjs/header', () => ({ default: class {} }))
-vi.mock('@editorjs/nested-list', () => ({ default: class {} }))
 vi.mock('@editorjs/quote', () => ({ default: class {} }))
 vi.mock('@editorjs/table', () => ({ default: class {} }))
 vi.mock('@editorjs/image', () => ({ default: class {} }))
@@ -14,7 +13,6 @@ vi.mock('@editorjs/delimiter', () => ({ default: class {} }))
 vi.mock('@editorjs/inline-code', () => ({ default: class {} }))
 vi.mock('./blocktools/CodeWithLang', () => ({ CodeWithLang: class {} }))
 vi.mock('./blocktools/RawMarkdown', () => ({ RawMarkdown: class {} }))
-vi.mock('./blocktools/NestedChecklist', () => ({ NestedChecklist: class {} }))
 vi.mock('./blocktools/MermaidBlock', () => ({ MermaidBlock: class {} }))
 vi.mock('./blocktools/ExcalidrawBlock', () => ({ ExcalidrawBlock: class {} }))
 vi.mock('./blocktools/MathBlock', () => ({ MathBlock: class {} }))
@@ -130,9 +128,11 @@ describe('createFlowEditorTools', () => {
     expect(header.inlineToolbar).toBe(true)
   })
 
-  it('uses the exact stored block type for list blocks', () => {
+  it('registers one list-item tool and no tree-list tools', () => {
     const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
-    expect(Object.keys(tools)).toContain('nested-list')
-    expect(Object.keys(tools)).not.toContain('nestedList')
+    expect(Object.keys(tools)).toContain('list-item')
+    for (const legacy of ['nested-list', 'checklist', 'toggle-list']) {
+      expect(Object.keys(tools)).not.toContain(legacy)
+    }
   })
 })

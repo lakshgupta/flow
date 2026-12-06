@@ -6,7 +6,7 @@ import type { FlowBlock } from './markdownCodec'
 function sampleBlocks(): FlowBlock[] {
   return [
     {
-      type: 'nested-list',
+      type: 'list-item',
       data: {
         style: 'unordered',
         items: [{ content: 'Parent', items: [{ content: 'Child', items: [] }] }],

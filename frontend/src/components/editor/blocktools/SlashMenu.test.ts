@@ -159,19 +159,19 @@ describe('SlashMenu', () => {
     typeQuery('bullet')
     press(paragraph, 'Enter')
     const first = onInsertBlock.mock.calls[0][0] as { type: string; data: Record<string, unknown> }
-    expect(first.type).toBe('nested-list')
+    expect(first.type).toBe('list-item')
 
     // A tool that keeps and mutates the object it was given must not change
     // what the next insertion of the same command receives.
-    ;(first.data.items as unknown[]).push({ content: 'Left over', items: [] })
-    first.data.style = 'ordered'
+    ;(first.data as Record<string, unknown>).content = 'Left over'
+    first.data.marker = 'ordered'
 
     caretIn(paragraph)
     press(paragraph, '/')
     typeQuery('bullet')
     press(paragraph, 'Enter')
     const second = onInsertBlock.mock.calls[1][0] as { data: Record<string, unknown> }
-    expect(second.data).toEqual({ style: 'unordered', items: [{ content: '', items: [] }] })
+    expect(second.data).toEqual({ marker: 'bullet', depth: 0, content: '' })
   })
 
   it('asks the host for an image file', () => {

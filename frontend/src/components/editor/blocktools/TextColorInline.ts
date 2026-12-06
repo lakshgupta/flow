@@ -27,7 +27,6 @@ import {
   unwrapElement,
   type InkTone,
 } from '../../../lib/editorInkPalette'
-import { applyPerItem } from '../../../lib/listSelection'
 
 const PICKER_CLASS = 'flow-ink-picker'
 const OPTION_CLASS = 'flow-ink-picker-option'
@@ -93,46 +92,41 @@ export class TextColorInline implements InlineTool {
   }
 
   /**
-   * Wrap the selection per selected item, then open the palette for every span
-   * it created, so one tone colours a whole run of list items (see
-   * `lib/listSelection`).
+   * Wrap the selection and open the palette on the span it created. Each list
+   * item is its own editing host, so a tone applies to the current item.
    */
   surround(range: Range): void {
     if (!range || range.collapsed) return
     const spans: HTMLElement[] = []
+    const part = range
 
-    applyPerItem(range, (part) => {
-      // applyPerItem moves the selection onto this part, so the tool's usual
-      // "is this run already coloured?" lookup still sees the right span.
-      const anchor = window.getSelection()?.anchorNode ?? part.startContainer
-      const existing = findInkSpan(anchor)
-      const span = document.createElement('span')
+    const anchor = window.getSelection()?.anchorNode ?? part.startContainer
+    const existing = findInkSpan(anchor)
+    const span = document.createElement('span')
 
-      if (existing !== null) {
-        // Recolour the whole run: move its content into a fresh span and replace
-        // the old one, so changing a tone can never nest spans.
-        stripInkSpans(existing)
-        const contents = document.createDocumentFragment()
-        while (existing.firstChild !== null) {
-          contents.appendChild(existing.firstChild)
-        }
-        span.appendChild(contents)
-        existing.replaceWith(span)
-      } else {
-        const contents = part.extractContents()
-        // A selection that only partly covers a coloured run leaves the remainder
-        // behind; the covered part must not keep a span inside the new one.
-        stripInkSpans(contents)
-        span.appendChild(contents)
-        part.insertNode(span)
-        const block = span.closest('.ce-block') ?? span.parentElement
-        if (block !== null) pruneEmptyInkSpans(block)
+    if (existing !== null) {
+      // Recolour the whole run: move its content into a fresh span and replace
+      // the old one, so changing a tone can never nest spans.
+      stripInkSpans(existing)
+      const contents = document.createDocumentFragment()
+      while (existing.firstChild !== null) {
+        contents.appendChild(existing.firstChild)
       }
+      span.appendChild(contents)
+      existing.replaceWith(span)
+    } else {
+      const contents = part.extractContents()
+      // A selection that only partly covers a coloured run leaves the remainder
+      // behind; the covered part must not keep a span inside the new one.
+      stripInkSpans(contents)
+      span.appendChild(contents)
+      part.insertNode(span)
+      const block = span.closest('.ce-block') ?? span.parentElement
+      if (block !== null) pruneEmptyInkSpans(block)
+    }
 
-      this.api.selection.expandToTag(span)
-      spans.push(span)
-    })
-
+    this.api.selection.expandToTag(span)
+    spans.push(span)
     if (spans.length > 0) this.openPicker(spans)
   }
 
@@ -197,9 +191,7 @@ export class TextColorInline implements InlineTool {
     for (const span of spans) {
       if (span.isConnected) span.setAttribute('style', inkStyleDeclaration(tone))
     }
-    // A single run expands to its span as before; a multi-item run keeps the
-    // whole-run selection `applyPerItem` restored, so the palette can be
-    // reopened on all of it.
+    // Re-select the new span so the palette can be reopened on the same text.
     const only = spans.length === 1 ? spans[0] : null
     if (only !== null && only.isConnected) this.api.selection.expandToTag(only)
     this.closePicker()

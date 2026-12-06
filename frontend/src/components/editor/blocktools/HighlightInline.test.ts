@@ -24,27 +24,6 @@ function buildEditor(html: string): HTMLElement {
   return document.getElementById('ed') as HTMLElement
 }
 
-/**
- * A `nested-list` block: one editing host per item, the shape a browser clamps
- * a selection to (see `lib/listSelection`).
- */
-function buildList(): HTMLElement {
-  document.body.innerHTML = `<div class="ce-block"><div class="ce-block__content">
-    <ul class="cdx-nested-list">
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">alpha item</div>
-      </div></li>
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">bravo item</div>
-      </div></li>
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">charlie item</div>
-      </div></li>
-    </ul>
-  </div></div>`
-  return document.querySelector<HTMLElement>('.cdx-nested-list') as HTMLElement
-}
-
 function select(start: Node, startOffset: number, end: Node, endOffset: number): Range {
   const range = document.createRange()
   range.setStart(start, startOffset)
@@ -82,25 +61,6 @@ describe('HighlightInline', () => {
 
     expect(findParentTag).toHaveBeenCalledWith('MARK')
     expect(editor.innerHTML).toBe('Hello world')
-  })
-
-  it('highlights every item of a list run', () => {
-    const list = buildList()
-    const contents = list.querySelectorAll<HTMLElement>('.cdx-nested-list__item-content')
-    const { api, expandToTag } = createApi()
-    const range = document.createRange()
-    range.setStart(contents[0].firstChild as Text, 0)
-    range.setEnd(contents[2].firstChild as Text, (contents[2].firstChild as Text).data.length)
-
-    new HighlightInline({ api }).surround(range)
-
-    // A single host-spanning `insertNode` would lift the whole <li> list into the
-    // mark; marking item by item keeps each <li> where the list tool reads it.
-    expect(list.querySelectorAll('.cdx-nested-list__item-content > mark')).toHaveLength(3)
-    expect(expandToTag).toHaveBeenCalledTimes(3)
-    for (const item of list.querySelectorAll('.cdx-nested-list__item')) {
-      expect(item.getAttribute('data-flow-list-selected')).toBe('true')
-    }
   })
 
   it('leaves a collapsed selection alone', () => {

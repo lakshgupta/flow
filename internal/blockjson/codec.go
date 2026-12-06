@@ -3,9 +3,8 @@
 //
 // It is the Go port of the frontend codec
 // (`frontend/src/blockEditor/markdownCodec.ts`) so the server and the editor
-// agree on block shapes: paragraph, header, nested-list, checklist, quote,
-// code, table, image, delimiter, attachment, pdf, command, and the
-// raw-markdown fallback. Custom Flow content (mermaid, excalidraw, math) is
+// agree on block shapes: paragraph, header, list-item, quote, code, table,
+// image, delimiter, attachment, pdf, command, and the raw-markdown fallback. Custom Flow content (mermaid, excalidraw, math) is
 // stored as its own block type with a `{ code, lang }` payload.
 //
 // The codec is lossless on parse: any top-level construct it does not model
@@ -23,22 +22,6 @@ type Block struct {
 	Type  string         `json:"type"`
 	Data  map[string]any `json:"data"`
 	Tunes map[string]any `json:"tunes,omitempty"`
-}
-
-// ListItem is one (possibly nested) entry of a `nested-list` block. `Ordered`
-// records the style of the group the item belongs to so mixed ordered and
-// unordered nesting survives round-trips.
-type ListItem struct {
-	Content string     `json:"content"`
-	Items   []ListItem `json:"items"`
-	Ordered bool       `json:"ordered"`
-}
-
-// CheckItem is one (possibly nested) entry of a `checklist` block.
-type CheckItem struct {
-	Text    string      `json:"text"`
-	Checked bool        `json:"checked"`
-	Items   []CheckItem `json:"items"`
 }
 
 const (
@@ -65,35 +48,6 @@ func BlocksToMarkdown(blocks []Block) string {
 	return serializeBlocks(blocks)
 }
 
-// dataListItems reads a `nested-list` items array, tolerating values that were
-// decoded from JSON (maps) as well as typed values built in Go.
-func dataListItems(data map[string]any) []ListItem {
-	switch value := data["items"].(type) {
-	case []ListItem:
-		return value
-	case []any:
-		var items []ListItem
-		remarshal(value, &items)
-		return items
-	default:
-		return nil
-	}
-}
-
-// dataCheckItems reads a `checklist` items array (typed or JSON-decoded).
-func dataCheckItems(data map[string]any) []CheckItem {
-	switch value := data["items"].(type) {
-	case []CheckItem:
-		return value
-	case []any:
-		var items []CheckItem
-		remarshal(value, &items)
-		return items
-	default:
-		return nil
-	}
-}
-
 // dataTableRows reads a `table` content matrix (typed or JSON-decoded).
 func dataTableRows(data map[string]any) [][]string {
 	switch value := data["content"].(type) {
@@ -106,6 +60,11 @@ func dataTableRows(data map[string]any) [][]string {
 	default:
 		return nil
 	}
+}
+
+func dataBool(data map[string]any, key string) bool {
+	value, _ := data[key].(bool)
+	return value
 }
 
 func dataString(data map[string]any, key string) string {

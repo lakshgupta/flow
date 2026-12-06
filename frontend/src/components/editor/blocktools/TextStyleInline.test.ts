@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import NestedList from '@editorjs/nested-list'
 import type { API, BlockAPI } from '@editorjs/editorjs'
 
 import { TextStyleInline, textStyleOf } from './TextStyleInline'
@@ -25,6 +24,7 @@ function blockApi(block: FakeBlock): BlockAPI {
       : `<${block.tag} class="ce-header">text</${block.tag}>`
   const data: Record<string, unknown> = {}
   if (block.text !== undefined) data['text'] = block.text
+  if (block.name === 'list-item' && block.text !== undefined) data['content'] = block.text
   if (block.items !== undefined) data['items'] = block.items
   return {
     id: block.id,
@@ -89,14 +89,6 @@ function pick(key: string): void {
   option.click()
 }
 
-/** What the list tool itself would export for the same data. */
-function listExport(items: unknown[]): string {
-  const nestedList = NestedList as unknown as {
-    conversionConfig: { export: (data: { items: unknown[] }) => string }
-  }
-  return nestedList.conversionConfig.export({ items })
-}
-
 afterEach(() => {
   document.body.innerHTML = ''
   window.getSelection()?.removeAllRanges()
@@ -108,7 +100,7 @@ describe('textStyleOf', () => {
     expect(textStyleOf(blockApi({ id: 'b', name: 'header', tag: 'h1' }))).toBe('h1')
     expect(textStyleOf(blockApi({ id: 'b', name: 'header', tag: 'h3' }))).toBe('h3')
     // List and quote are sources too: the menu converts away from them.
-    expect(textStyleOf(blockApi({ id: 'b', name: 'nested-list' }))).toBe('list')
+    expect(textStyleOf(blockApi({ id: 'b', name: 'list-item' }))).toBe('list')
     expect(textStyleOf(blockApi({ id: 'b', name: 'quote' }))).toBe('quote')
   })
 
@@ -145,7 +137,7 @@ describe('TextStyleInline', () => {
   it('labels paragraph, list and quote with their own glyph', () => {
     const cases: Array<[string, string]> = [
       ['paragraph', '¶'],
-      ['nested-list', '•'],
+      ['list-item', '•'],
       ['quote', '“'],
     ]
     for (const [name, label] of cases) {
@@ -215,7 +207,7 @@ describe('TextStyleInline', () => {
   it('marks the block the caret is in as the current style', () => {
     const cases: Array<[FakeBlock, string]> = [
       [{ id: 'block-1', name: 'header', tag: 'h3' }, 'h3'],
-      [{ id: 'block-1', name: 'nested-list' }, 'list'],
+      [{ id: 'block-1', name: 'list-item' }, 'list'],
       [{ id: 'block-1', name: 'quote' }, 'quote'],
     ]
     for (const [block, key] of cases) {
@@ -269,7 +261,7 @@ describe('TextStyleInline', () => {
     })
   })
 
-  it('turns a paragraph into a list, in the field shape the list tool builds', async () => {
+  it('turns a paragraph into a list item', async () => {
     const { api, convert } = createApi([
       { id: 'block-7', name: 'paragraph', text: 'Turn <mark>this</mark> into a list.' },
     ])
@@ -277,10 +269,10 @@ describe('TextStyleInline', () => {
     pick('list')
 
     await vi.waitFor(() => expect(convert).toHaveBeenCalledTimes(1))
-    // `items` is the list tool's data field, so the marks ride in the item's
-    // `content` — a `text` override would be ignored by the tool's own import.
-    expect(convert).toHaveBeenCalledWith('block-7', 'nested-list', {
-      items: [{ content: 'Turn <mark>this</mark> into a list.', items: [] }],
+    expect(convert).toHaveBeenCalledWith('block-7', 'list-item', {
+      marker: 'bullet',
+      depth: 0,
+      content: 'Turn <mark>this</mark> into a list.',
     })
   })
 
@@ -297,21 +289,15 @@ describe('TextStyleInline', () => {
     })
   })
 
-  it('reads a list the way the list tool exports it, so nothing is lost on the way out', async () => {
-    const items = [
-      { content: 'one <mark>a</mark>', items: [{ content: 'nested', items: [] }] },
-      { content: 'two', items: [] },
-    ]
-    const { api, convert } = createApi([{ id: 'block-7', name: 'nested-list', items }])
+  it('reads a list item text when converting away from it', async () => {
+    const { api, convert } = createApi([
+      { id: 'block-7', name: 'list-item', text: 'one <mark>a</mark>' },
+    ])
     new TextStyleInline({ api }).surround()
     pick('paragraph')
 
     await vi.waitFor(() => expect(convert).toHaveBeenCalledTimes(1))
-    // Same string the list tool's own `conversionConfig.export` produces, which
-    // is exactly what Editor.js would have converted from.
-    expect(convert).toHaveBeenCalledWith('block-7', 'paragraph', { text: listExport(items) })
-    const [, , overrides] = convert.mock.calls[0] as unknown as [string, string, { text: string }]
-    expect(overrides.text).toContain('<mark>a</mark>')
+    expect(convert).toHaveBeenCalledWith('block-7', 'paragraph', { text: 'one <mark>a</mark>' })
   })
 
   it('does nothing when the block already has the picked style', () => {

@@ -62,7 +62,7 @@ const TEXT_STYLES: TextStyleOption[] = [
   { key: 'h1', label: 'H1', title: 'Heading 1', type: 'header', level: 1 },
   { key: 'h2', label: 'H2', title: 'Heading 2', type: 'header', level: 2 },
   { key: 'h3', label: 'H3', title: 'Heading 3', type: 'header', level: 3 },
-  { key: 'list', label: '•', title: 'List', type: 'nested-list' },
+  { key: 'list', label: '•', title: 'List', type: 'list-item' },
   { key: 'quote', label: '“', title: 'Quote', type: 'quote' },
 ]
 
@@ -84,7 +84,7 @@ const HEADING_KEYS: BlockStyleKey[] = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']
 /** Block tool name → the style it currently holds. */
 const BLOCK_STYLE: Record<string, BlockStyleKey> = {
   paragraph: 'paragraph',
-  'nested-list': 'list',
+  'list-item': 'list',
   quote: 'quote',
 }
 
@@ -114,28 +114,13 @@ function optionFor(key: TextStyleKey): TextStyleOption {
 /**
  * The inline HTML a block exports, read from its saved data.
  *
- * A paragraph, a heading and a quote export their own `text`. The nested list
- * exports its items' `content`, joined the way the list tool joins them
- * (`content`, a space, then its children — trailing space included, which is
- * what its own `conversionConfig` produces). Mirroring the join is what keeps a
- * whole list's inline marks when it is converted into another block; the unit
- * suite pins the result against the list tool's own export.
+ * A paragraph, a heading and a quote export their own `text`; a list item
+ * exports its `content`. Every item is its own block, so converting one item
+ * carries exactly the text of that item.
  */
 function contentHTML(blockName: string, data: BlockToolData): string | null {
-  if (blockName === 'nested-list') return joinListContent(data['items'])
-  const text = data['text']
-  return typeof text === 'string' ? text : null
-}
-
-function joinListContent(items: unknown): string {
-  if (!Array.isArray(items)) return ''
-  return items
-    .map((item) => {
-      const entry = (item ?? {}) as { content?: unknown; items?: unknown }
-      const content = typeof entry.content === 'string' ? entry.content : ''
-      return `${content} ${joinListContent(entry.items)}`
-    })
-    .join('')
+  const field = blockName === 'list-item' ? data['content'] : data['text']
+  return typeof field === 'string' ? field : null
 }
 
 /**
@@ -158,8 +143,8 @@ function conversionOverrides(
   data: BlockToolData,
 ): BlockToolData {
   const html = contentHTML(block.name, data)
-  if (style.type === 'nested-list') {
-    return { items: [{ content: html ?? '', items: [] }] }
+  if (style.type === 'list-item') {
+    return { marker: 'bullet', depth: 0, content: html ?? '' }
   }
   const overrides: BlockToolData = {}
   if (html !== null) overrides['text'] = html

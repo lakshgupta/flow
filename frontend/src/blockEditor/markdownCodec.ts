@@ -25,9 +25,7 @@
  *
  *   paragraph      { text }                       (built-in default tool)
  *   header         { text, level: 1|2|3 }         @editorjs/header
- *   nested-list    { style, items: ListItem[] }   @editorjs/nested-list
- *   toggle-list    { items: ListItem[] }          local ToggleList tool
- *   checklist      { items: CheckItem[] }         local NestedTaskList tool
+ *   list-item      { marker, depth, content, checked?, collapsed? }  local ListItem tool
  *   quote          { text }                       @editorjs/quote
  *   code           { code, lang }                 @editorjs/code
  *   table          { content: string[][] }        @editorjs/table
@@ -92,20 +90,20 @@ export interface FlowAssetLink {
   isPDF: boolean
 }
 
-/** One (possibly nested) entry of a `nested-list` block. `ordered` records
- *  the style of the group this item belongs to, so mixed ordered/unordered
- *  nesting survives round-trips (extra field, ignored by the official tool). */
-export interface FlowListItem {
-  content: string
-  items: FlowListItem[]
-  ordered?: boolean
-}
+/** Glyphs that mark a bullet item as a collapsible toggle. */
+export const TOGGLE_OPEN_GLYPH = '▾'
+export const TOGGLE_CLOSED_GLYPH = '▸'
 
-/** One (possibly nested) entry of a `checklist` block. */
-export interface FlowCheckItem {
-  text: string
-  checked: boolean
-  items: FlowCheckItem[]
+/** A list item's marker style. One block type covers all four. */
+export type ListMarker = 'bullet' | 'ordered' | 'check' | 'toggle'
+
+/** One list item block. `depth` is the indent level (0 = top level). */
+export interface FlowListItemData {
+  marker: ListMarker
+  depth: number
+  content: string
+  checked?: boolean
+  collapsed?: boolean
 }
 
 const parser = unified().use(remarkParse).use(remarkGfm)
@@ -169,22 +167,7 @@ function appendBlockForNode(node: MdastNode, source: string, out: FlowBlock[]): 
       return
     }
     case 'list': {
-      const hasChecked = (node.children ?? []).some((item) => item.checked != null)
-      if (hasChecked) {
-        out.push({ type: 'checklist', data: { items: toCheckItems(node.children ?? []) } })
-      } else if (!node.ordered && isToggleListItems(node.children ?? [])) {
-        // A bullet list whose items start with a disclosure glyph is a toggle
-        // list; the glyph stays in the item content so both codecs round-trip.
-        out.push({ type: 'toggle-list', data: { items: toListItems(node.children ?? [], false) } })
-      } else {
-        out.push({
-          type: 'nested-list',
-          data: {
-            style: node.ordered ? 'ordered' : 'unordered',
-            items: toListItems(node.children ?? [], node.ordered === true),
-          },
-        })
-      }
+      out.push(...listItemBlocks(node))
       return
     }
     case 'blockquote': {
@@ -312,59 +295,75 @@ function inlineHTML(node: MdastNode): string {
   return mdastInlineChildrenToHTML(node.children as never)
 }
 
-/** Convert list items into nested-list items (content = inline HTML).
- *  `ordered` marks the style of the group these items form. */
-function toListItems(items: MdastNode[], ordered: boolean): FlowListItem[] {
-  return items.map((item) => {
-    const contentParts: string[] = []
-    const nested: FlowListItem[] = []
-    for (const child of item.children ?? []) {
-      if (child.type === 'list') {
-        nested.push(...toListItems(child.children ?? [], child.ordered === true))
-      } else if (child.type === 'paragraph') {
-        contentParts.push(inlineHTML(child))
-      } else {
-        // Rare block content inside a list item (code, quote, …):
-        // preserve it as an HTML-escaped markdown line inside the item.
-        const text = serializeChildToText(child)
-        if (text) contentParts.push(escapeTextLine(text))
-      }
-    }
-    return { content: contentParts.join('<br>'), items: nested, ordered }
-  })
+/** Parse a Markdown list into one block per item, depth-first. */
+function listItemBlocks(node: MdastNode): FlowBlock[] {
+  return (node.children ?? []).flatMap((item) => itemBlocks(item, listBaseMarker(node), 0))
 }
 
-/** Glyphs that mark a bullet-list item as a collapsible toggle. */
-export const TOGGLE_OPEN_GLYPH = '▾'
-export const TOGGLE_CLOSED_GLYPH = '▸'
-
-/** True when a bullet list carries toggle items (leading disclosure glyph). */
-function isToggleListItems(items: MdastNode[]): boolean {
-  return items.some((item) => {
-    const paragraph = (item.children ?? []).find((child) => child.type === 'paragraph')
-    if (paragraph === undefined) return false
-    const content = inlineHTML(paragraph).trimStart()
-    return content.startsWith(TOGGLE_OPEN_GLYPH) || content.startsWith(TOGGLE_CLOSED_GLYPH)
-  })
+/** The marker inherited from a list node; individual items may override it. */
+function listBaseMarker(node: MdastNode): ListMarker {
+  return node.ordered ? 'ordered' : 'bullet'
 }
 
-/** Convert list items into checklist entries (checkbox states preserved). */
-function toCheckItems(items: MdastNode[]): FlowCheckItem[] {
-  return items.map((item) => {
-    const textParts: string[] = []
-    const nested: FlowCheckItem[] = []
-    for (const child of item.children ?? []) {
-      if (child.type === 'list') {
-        nested.push(...toCheckItems(child.children ?? []))
-      } else if (child.type === 'paragraph') {
-        textParts.push(inlineHTML(child))
-      } else {
-        const text = serializeChildToText(child)
-        if (text) textParts.push(escapeTextLine(text))
-      }
+/**
+ * A Markdown list merged across blank lines can mix bullets, task items and
+ * toggle items, so the marker belongs to the item rather than the list.
+ */
+function markerForItem(item: MdastNode, base: ListMarker): ListMarker {
+  if (item.checked != null) return 'check'
+  if (base === 'bullet') {
+    const content = itemContent(item).content.trimStart()
+    if (content.startsWith(TOGGLE_OPEN_GLYPH) || content.startsWith(TOGGLE_CLOSED_GLYPH)) return 'toggle'
+  }
+  return base
+}
+
+function itemBlocks(item: MdastNode, base: ListMarker, depth: number): FlowBlock[] {
+  const marker = markerForItem(item, base)
+  const { content, nested } = itemContent(item)
+  const data: Record<string, unknown> = { marker, depth, content }
+  if (marker === 'check') {
+    data.checked = item.checked === true
+  } else if (marker === 'toggle') {
+    const parsed = splitToggleGlyph(content)
+    data.content = parsed.body
+    data.collapsed = parsed.collapsed
+  }
+  const blocks: FlowBlock[] = [{ type: 'list-item', data }]
+  for (const child of nested) {
+    const childBase = listBaseMarker(child)
+    blocks.push(...(child.children ?? []).flatMap((entry) => itemBlocks(entry, childBase, depth + 1)))
+  }
+  return blocks
+}
+
+/** An item's own text (paragraphs joined with <br>) and its nested lists. */
+function itemContent(item: MdastNode): { content: string; nested: MdastNode[] } {
+  const contentParts: string[] = []
+  const nested: MdastNode[] = []
+  for (const child of item.children ?? []) {
+    if (child.type === 'list') {
+      nested.push(child)
+    } else if (child.type === 'paragraph') {
+      contentParts.push(inlineHTML(child))
+    } else {
+      const text = serializeChildToText(child)
+      if (text) contentParts.push(escapeTextLine(text))
     }
-    return { text: textParts.join('<br>'), checked: item.checked === true, items: nested }
-  })
+  }
+  return { content: contentParts.join('<br>'), nested }
+}
+
+/** Strip a leading disclosure glyph, returning the label and closed state. */
+function splitToggleGlyph(content: string): { body: string; collapsed: boolean } {
+  const trimmed = content.replace(/^[ \t]+/, '')
+  if (trimmed.startsWith(TOGGLE_CLOSED_GLYPH)) {
+    return { body: trimmed.slice(TOGGLE_CLOSED_GLYPH.length).replace(/^[ \t]+/, ''), collapsed: true }
+  }
+  if (trimmed.startsWith(TOGGLE_OPEN_GLYPH)) {
+    return { body: trimmed.slice(TOGGLE_OPEN_GLYPH.length).replace(/^[ \t]+/, ''), collapsed: false }
+  }
+  return { body: content, collapsed: false }
 }
 
 /** Table rows as string[][] (plain text cells; cell formatting flattened). */
@@ -433,10 +432,34 @@ function listItemsToPlainText(list: MdastNode): string {
 /** Serialize Editor.js block data back into a markdown document. */
 export function blocksToMarkdown(blocks: FlowBlock[]): string {
   const parts: string[] = []
+  let listLines: string[] = []
+  let numbers: Record<number, number> = {}
+  let childIndents: Record<number, string> = {}
+  let topMarker = ''
+  const flushList = () => {
+    if (listLines.length === 0) return
+    parts.push(listLines.join('\n'))
+    listLines = []
+    numbers = {}
+    childIndents = {}
+    topMarker = ''
+  }
   for (const block of blocks ?? []) {
+    if (block?.type === 'list-item') {
+      const depth = itemDepth(block.data)
+      const marker = itemMarker(block.data)
+      if (depth === 0) {
+        if (listLines.length > 0 && topMarker !== '' && marker !== topMarker) flushList()
+        if (topMarker === '') topMarker = marker
+      }
+      listLines.push(listItemMarkdown(block, numbers, childIndents))
+      continue
+    }
+    flushList()
     const md = blockToMarkdown(block)
     if (md !== '') parts.push(md)
   }
+  flushList()
   return parts.join('\n\n')
 }
 
@@ -449,16 +472,8 @@ function blockToMarkdown(block: FlowBlock): string {
       const level = Math.min(Math.max(Number(block.data.level) || 1, 1), 6)
       return `${'#'.repeat(level)} ${htmlInlineToMarkdown(str(block.data.text))}`.trimEnd()
     }
-    case 'nested-list': {
-      return listItemsToMarkdown(block.data.items as FlowListItem[] | undefined, block.data.style === 'ordered', 0)
-    }
-    case 'toggle-list': {
-      // The disclosure glyph is part of each item's content, so the plain list
-      // serializer emits the exact spelling the parser reads back.
-      return listItemsToMarkdown(block.data.items as FlowListItem[] | undefined, false, 0)
-    }
-    case 'checklist': {
-      return checkItemsToMarkdown(block.data.items as FlowCheckItem[] | undefined, 0)
+    case 'list-item': {
+      return listItemMarkdown(block, {}, {})
     }
     case 'quote': {
       const text = htmlInlineToMarkdown(str(block.data.text))
@@ -535,45 +550,60 @@ function blockToMarkdown(block: FlowBlock): string {
   }
 }
 
-/**
- * Serialize list items to markdown. Nested content is indented by the exact
- * width of the parent's marker (e.g. `- ` → 2 spaces, `1. ` → 3, `10. ` → 4)
- * so remark re-parses the same nesting depth. Consecutive sibling items with
- * the same `ordered` flag form one list node (remark guarantees groups are
- * homogeneous, so no splitting is needed beyond grouping by flag).
- */
-function listItemsToMarkdown(items: FlowListItem[] | undefined, parentOrdered: boolean, depth: number): string {
-  const lines: string[] = []
-  let index = 0
-  for (const item of items ?? []) {
-    index += 1
-    const ordered = item.ordered ?? parentOrdered
-    const marker = ordered ? `${index}.` : '-'
-    const indent = '  '.repeat(depth)
-    const childIndent = `${indent}${' '.repeat(marker.length + 1)}`
-    const content = htmlInlineToMarkdown(item.content)
-    const contentLines = content.split('\n')
-    for (let i = 0; i < contentLines.length; i += 1) {
-      lines.push(i === 0 ? `${indent}${marker} ${contentLines[i]}` : `${childIndent}${contentLines[i]}`)
-    }
-    const nested = listItemsToMarkdown(item.items, ordered, 0)
-    if (nested !== '') {
-      for (const nestedLine of nested.split('\n')) {
-        lines.push(`${childIndent}${nestedLine}`)
-      }
-    }
-  }
-  return lines.join('\n')
+function itemDepth(data: Record<string, unknown>): number {
+  const value = Number(data.depth)
+  return Number.isFinite(value) ? Math.min(Math.max(Math.trunc(value), 0), 12) : 0
 }
 
-function checkItemsToMarkdown(items: FlowCheckItem[] | undefined, depth: number): string {
-  const lines: string[] = []
-  for (const item of items ?? []) {
-    const indent = '  '.repeat(depth)
-    const box = item.checked ? '[x]' : '[ ]'
-    lines.push(`${indent}- ${box} ${htmlInlineToMarkdown(item.text)}`)
-    lines.push(...checkItemsToMarkdown(item.items, depth + 1).split('\n').filter(Boolean))
+function itemMarker(data: Record<string, unknown>): ListMarker {
+  switch (data.marker) {
+    case 'ordered':
+    case 'check':
+    case 'toggle':
+      return data.marker
+    default:
+      return 'bullet'
   }
+}
+
+/**
+ * Serialize one item block into a list line. Indentation follows the parent
+ * marker's width (2 columns for bullets/checks/toggles, digits + space for
+ * ordered markers), which is what makes remark nest the next item correctly.
+ */
+function listItemMarkdown(
+  block: FlowBlock,
+  numbers: Record<number, number>,
+  childIndents: Record<number, string>,
+): string {
+  const depth = itemDepth(block.data)
+  const marker = itemMarker(block.data)
+  for (const level of Object.keys(childIndents)) {
+    if (Number(level) > depth) delete childIndents[Number(level)]
+  }
+
+  let prefix = '-'
+  if (marker === 'ordered') {
+    numbers[depth] = (numbers[depth] ?? 0) + 1
+    prefix = `${numbers[depth]}.`
+  } else if (marker === 'check') {
+    numbers[depth] = 0
+    prefix = `- ${block.data.checked === true ? '[x]' : '[ ]'}`
+  } else if (marker === 'toggle') {
+    numbers[depth] = 0
+    prefix = `- ${block.data.collapsed === true ? TOGGLE_CLOSED_GLYPH : TOGGLE_OPEN_GLYPH}`
+  } else {
+    numbers[depth] = 0
+  }
+
+  const indent = childIndents[depth - 1] ?? '  '.repeat(depth)
+  const content = htmlInlineToMarkdown(str(block.data.content))
+  const contentLines = content.split('\n')
+  const childWidth = marker === 'ordered' ? prefix.length + 1 : 2
+  const childIndent = `${indent}${' '.repeat(childWidth)}`
+  childIndents[depth] = childIndent
+  const lines = [`${indent}${prefix} ${contentLines[0]}`]
+  for (const line of contentLines.slice(1)) lines.push(`${childIndent}${line}`)
   return lines.join('\n')
 }
 

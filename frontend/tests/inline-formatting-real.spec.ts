@@ -310,7 +310,7 @@ test.describe('Inline formatting with a real backend', () => {
 
       // 3. A list item, where the control is now the only way back to another
       // style: it shows the list glyph instead of hiding itself.
-      await selectWord(page, 'list with a word here', 'with', '.cdx-nested-list__item-content')
+      await selectWord(page, 'list with a word here', 'with', '.flow-list-item-text')
       await expect(toolbarItem(page, 'textStyle')).toBeVisible()
       await expect(styleLabel(page)).toHaveText('•')
       await expect(toolbarItem(page, 'highlight')).toBeVisible()
@@ -380,8 +380,8 @@ test.describe('Inline formatting with a real backend', () => {
     /** The first block's `type` and the inline HTML that carries the mark. */
     const storedBlock = async (): Promise<{ type: string; html: string }> => {
       const block = (await readDocument(workspace.url, workspace.note.id)).blocks[0]
-      const data = (block.data ?? {}) as { text?: string; items?: Array<{ content?: string }> }
-      const html = block.type === 'nested-list' ? String(data.items?.[0]?.content ?? '') : String(data.text ?? '')
+      const data = (block.data ?? {}) as { text?: string; content?: string }
+      const html = block.type === 'list-item' ? String(data.content ?? '') : String(data.text ?? '')
       return { type: block.type, html }
     }
 
@@ -409,24 +409,21 @@ test.describe('Inline formatting with a real backend', () => {
       await menu.locator('[data-style="list"]').click()
       await expect(menu).toHaveCount(0)
 
-      const listItem = editor(page).locator('.cdx-nested-list__item-content').first()
+      const listItem = editor(page).locator('.flow-list-item-text').first()
       await expect(listItem).toHaveText('Style this paragraph.')
       await expect(listItem.locator('mark')).toHaveText('this')
       await expect.poll(storedBlock).toEqual({
-        type: 'nested-list',
+        type: 'list-item',
         html: 'Style <mark>this</mark> paragraph.',
       })
       await expect.poll(storedBlockData).toEqual({
-        type: 'nested-list',
-        data: {
-          items: [{ content: 'Style <mark>this</mark> paragraph.', items: [] }],
-          style: 'unordered',
-        },
+        type: 'list-item',
+        data: { marker: 'bullet', depth: 0, content: 'Style <mark>this</mark> paragraph.' },
       })
 
       // List -> quote. The list exports its items' content; the quote stores it
       // in `text`.
-      await selectWord(page, 'Style this paragraph.', 'this', '.cdx-nested-list__item-content')
+      await selectWord(page, 'Style this paragraph.', 'this', '.flow-list-item-text')
       await activateTool(page, 'textStyle')
       await expect(page.locator('.flow-turn-into-option[data-style="list"]')).toHaveAttribute(
         'aria-current',
@@ -438,13 +435,11 @@ test.describe('Inline formatting with a real backend', () => {
       const quote = editor(page).locator('.cdx-quote__text').first()
       await expect(quote).toHaveText('Style this paragraph.')
       await expect(quote.locator('mark')).toHaveText('this')
-      // The trailing space is the list tool's own: its export joins each item as
-      // `content + ' ' + children`, so the last item ends with one. The control
-      // carries exactly what Editor.js's own conversion would have carried —
-      // the unit suite pins that against the list tool's `conversionConfig`.
+      // A list item exports exactly its own content string, so the quote
+      // receives no list scaffolding or trailing space.
       await expect.poll(storedBlock).toEqual({
         type: 'quote',
-        html: 'Style <mark>this</mark> paragraph. ',
+        html: 'Style <mark>this</mark> paragraph.',
       })
 
       // Quote -> paragraph, back where it started.
@@ -456,7 +451,7 @@ test.describe('Inline formatting with a real backend', () => {
       await expect(editor(page).locator('.ce-paragraph mark')).toHaveText('this')
       await expect.poll(storedBlock).toEqual({
         type: 'paragraph',
-        html: 'Style <mark>this</mark> paragraph. ',
+        html: 'Style <mark>this</mark> paragraph.',
       })
     } finally {
       await workspace.cleanup()

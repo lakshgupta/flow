@@ -2820,7 +2820,7 @@
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 
-/* ===== Nested-list toggles (read-only renderers) =====
+/* ===== Read-only list toggles =====
    RenderedMarkdown adds a small text-chevron button on items with nested
    lists; the editor-side collapse controls were removed with ProseKit. */
 
@@ -3103,36 +3103,51 @@ body > .ct {
   overflow-x: auto;
 }
 
-.flow-nested-checklist .flow-checklist-item {
+/* One list item per block. The marker column is fixed so indented text stays
+   aligned; `decorateListItems` sets the ordered number/bullet and depth. */
+.flow-list-item {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  padding-block: 0.12rem;
-}
-
-/* Collapsible toggle list: a disclosure chevron and its nested children. */
-.flow-toggle-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.flow-toggle-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.3rem;
+  gap: 0.45rem;
   padding-block: 0.1rem;
+  outline: none;
 }
 
-.flow-toggle-chevron {
+.flow-list-item-marker-slot {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: center;
+  width: 1.2rem;
+}
+
+.flow-list-item-marker {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  text-align: right;
+  user-select: none;
+}
+
+.flow-list-item-checkbox {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  accent-color: var(--primary);
+  box-sizing: border-box;
+}
+
+.flow-list-item-chevron {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* A comfortable hit target: 28px square, centred against the label line. */
-  width: 1.75rem;
-  height: 1.75rem;
-  margin: -0.15rem 0 0;
+  width: 1.2rem;
+  height: 1.55rem;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -3142,49 +3157,23 @@ body > .ct {
   cursor: pointer;
 }
 
-.flow-toggle-chevron:hover {
+.flow-list-item-chevron:hover {
   background: var(--accent);
   color: var(--accent-foreground);
 }
 
-.flow-toggle-chevron:focus-visible {
+.flow-list-item-chevron:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 
-/* Hover/focus tooltip, appended to <body> so the editor's scroll box cannot
-   clip it. */
-.flow-toggle-tooltip {
-  position: fixed;
-  z-index: 60;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-float);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.flow-toggle-item-text {
+.flow-list-item-text {
   flex: 1;
   min-width: 0;
   outline: none;
 }
 
-.flow-toggle-children[hidden] {
-  display: none;
-}
-
-.flow-nested-checklist .flow-checklist-item-text {
-  flex: 1;
-  min-width: 0;
-  outline: none;
-}
-
-.flow-nested-checklist .flow-checklist-item--checked .flow-checklist-item-text {
+.flow-list-item--checked .flow-list-item-text {
   color: var(--muted-foreground);
   text-decoration: line-through;
 }

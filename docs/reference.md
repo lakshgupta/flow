@@ -91,20 +91,20 @@ Editing behavior:
 - Selecting text opens a floating toolbar for inline formatting such as bold, italic, links, and highlight.
 - Highlight is persisted as inline HTML `<mark>` inside the canonical Markdown body.
 - Rendered markdown views include fold/unfold toggles for nested list branches.
+- The editor stores one `list-item` block per bullet, numbered, checklist or toggle item; the Markdown body remains the source for CLI authoring and export.
 
-### Checklist and toggle list keyboard model
+### List item keyboard model
 
-Nested checklists and toggle lists share one keyboard model inside the editor:
+Bullets, numbered lists, checklists and toggle lists are made of one block per item and share one keyboard model:
 
-- `Enter` adds a sibling item after the caret item; `Tab` indents it under the previous sibling and `Shift+Tab` outdents it to the grandparent level.
-- `Enter` or `Backspace` on an empty item that has no children leaves the list: the empty item is removed, an empty paragraph is inserted after the block, and the caret moves into that paragraph. When the item was the block's only one, the paragraph replaces the block.
-- Leaving from an empty item in the middle splits the list: items above it stay in the block, and the items below it (with their nested children, and their checked state for a checklist) move into a second list under the new paragraph. For an empty nested item the split happens at the top level, so its ancestors and their remaining children stay in the first block.
-- `Backspace` on an empty item that still has children removes the item without leaving the list, and `Backspace` inside item text deletes characters normally.
-- A toggle item expands or collapses when you click its chevron or its label row; the chevron shows a hover/focus tooltip with the action it will take. Insert a toggle list with `Ctrl/Cmd + Shift + O` and a checklist with `Ctrl/Cmd + Shift + C`.
+- `Enter` splits at the caret and inserts a sibling item after the current item's subtree; `Tab` indents the item (and every following deeper item) and `Shift+Tab` outdents it.
+- `Enter` on an empty item with no children leaves the list: the item becomes an empty paragraph and the caret moves into it. `Backspace` at the start of an item outdents it; on an empty item with no children it also leaves the list, and on an empty item with children it removes the item but keeps the children in the list.
+- A toggle item expands or collapses when you click its chevron; collapsed items hide every following block deeper than themselves. Insert a toggle item with `Ctrl/Cmd + Shift + O` and a checklist item with `Ctrl/Cmd + Shift + C`, or use the `/` menu.
+- Each item has its own identity and creation date, so pinning acts on one item, not the whole list. Dragging a block moves that item alone; its deeper followers stay in place, and inline formatting applies within the current item only.
 
 ### Pinned blocks
 
-Pin a block from its settings menu (`⋮⋮` → **Pin**); the entry becomes **Unpin** while the block is pinned, and a small pin appears at the start of the block. Pinned blocks appear on the **Pinned** page in the sidebar, between Home and Favorites. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, lists, checklists, toggles, quotes, tables, code and embeds.
+Pin a block from its settings menu (`⋮⋮` → **Pin**); the entry becomes **Unpin** while the block is pinned, and a small pin appears at the start of the block. Pinned blocks appear on the **Pinned** page in the sidebar, between Home and Favorites. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, list items, quotes, tables, code and embeds.
 
 ### Block authoring without the GUI
 
@@ -113,8 +113,8 @@ Every block the `/` menu inserts is authored through a document's Markdown body,
 | `/` menu block | Body spelling |
 |---|---|
 | Paragraph, Heading 1–3 | plain text; `#` through `###` (deeper headings stay a `rawMarkdown` block) |
-| List, Checklist | `-` / `1.` nesting by indentation; `- [ ]` / `- [x]` for tasks |
-| Toggle list | a `-` list whose item text starts with `▾` (open) or `▸` (closed), children nested by indentation, e.g. `- ▾ Project` then `  - child` |
+| List item (bullet, numbered, checklist) | `-` / `1.` nesting by indentation; `- [ ]` / `- [x]` for tasks. Every item imports as its own `list-item` block |
+| Toggle item | a `-` list item whose text starts with `▾` (open) or `▸` (closed), children nested by indentation, e.g. `- ▾ Project` then `  - child` |
 | Quote | `>` lines |
 | Code | a fenced block with the language after the backticks |
 | Table | a pipe table with a ` --- ` header row |

@@ -7,12 +7,48 @@ import (
 
 func serializeBlocks(blocks []Block) string {
 	parts := make([]string, 0, len(blocks))
+	// Consecutive list-item blocks form one Markdown list: lines are joined
+	// with a single newline, while every other block keeps a blank line around
+	// it. Ordered numbers are derived from position at serialization time.
+	listLines := make([]string, 0)
+	numbers := map[int]int{}
+	childIndents := map[int]string{}
+	topMarker := ""
+	flushList := func() {
+		if len(listLines) == 0 {
+			return
+		}
+		parts = append(parts, strings.Join(listLines, "\n"))
+		listLines = listLines[:0]
+		numbers = map[int]int{}
+		childIndents = map[int]string{}
+		topMarker = ""
+	}
 	for _, block := range blocks {
-		rendered := blockToMarkdown(block)
-		if rendered != "" {
+		if block.Type == "list-item" {
+			// A different marker at the top level starts a new Markdown list;
+			// keep the blank line so separate lists stay readable and the
+			// export matches the source.
+			if depth := dataInt(block.Data, "depth"); depth == 0 {
+				marker := dataString(block.Data, "marker")
+				if len(listLines) > 0 && topMarker != "" && marker != topMarker {
+					flushList()
+				}
+				if topMarker == "" {
+					topMarker = marker
+				}
+			}
+			if line := listItemMarkdown(block, numbers, childIndents); line != "" {
+				listLines = append(listLines, line)
+			}
+			continue
+		}
+		flushList()
+		if rendered := blockToMarkdown(block); rendered != "" {
 			parts = append(parts, rendered)
 		}
 	}
+	flushList()
 	return strings.Join(parts, "\n\n")
 }
 
@@ -32,16 +68,8 @@ func blockToMarkdown(block Block) string {
 		line := strings.Repeat("#", level) + " " + htmlInlineToMarkdown(dataString(block.Data, "text"))
 		return strings.TrimRight(line, " ")
 
-	case "nested-list":
-		return listItemsToMarkdown(dataListItems(block.Data), 0)
-
-	case "toggle-list":
-		// Toggle items carry their disclosure glyph (`▾` open / `▸` closed) in
-		// the item content, so the list spelling is already the markdown form.
-		return listItemsToMarkdown(dataListItems(block.Data), 0)
-
-	case "checklist":
-		return checkItemsToMarkdown(dataCheckItems(block.Data), 0)
+	case "list-item":
+		return listItemMarkdown(block, map[int]int{}, map[int]string{})
 
 	case "quote":
 		text := htmlInlineToMarkdown(dataString(block.Data, "text"))
@@ -121,58 +149,71 @@ func blockToMarkdown(block Block) string {
 	}
 }
 
-// listItemsToMarkdown serializes nested list items. Nested content is indented
-// by the exact width of the parent marker (`- ` → 2 spaces, `1. ` → 3, `10. ` →
-// 4) so the parser re-creates the same nesting depth.
-func listItemsToMarkdown(items []ListItem, depth int) string {
-	lines := make([]string, 0)
-	index := 0
-	for _, item := range items {
-		index++
-		marker := "-"
-		if item.Ordered {
-			marker = fmt.Sprintf("%d.", index)
-		}
-		indent := strings.Repeat("  ", depth)
-		childIndent := indent + strings.Repeat(" ", len(marker)+1)
-
-		contentLines := strings.Split(htmlInlineToMarkdown(item.Content), "\n")
-		for lineIndex, line := range contentLines {
-			if lineIndex == 0 {
-				lines = append(lines, indent+marker+" "+line)
-				continue
-			}
-			lines = append(lines, childIndent+line)
-		}
-
-		nested := listItemsToMarkdown(item.Items, 0)
-		if nested != "" {
-			for _, nestedLine := range strings.Split(nested, "\n") {
-				lines = append(lines, childIndent+nestedLine)
-			}
+// listItemMarkdown serializes one item block into a Markdown list line (plus
+// continuation lines for multi-line content). `numbers` keeps the ordered
+// counter per depth so indenting or reordering renumbers the visible list.
+func listItemMarkdown(block Block, numbers map[int]int, childIndents map[int]string) string {
+	depth := dataInt(block.Data, "depth")
+	if depth < 0 {
+		depth = 0
+	}
+	if depth > 12 {
+		depth = 12
+	}
+	for level := range numbers {
+		if level > depth {
+			delete(numbers, level)
 		}
 	}
-	return strings.Join(lines, "\n")
-}
 
-func checkItemsToMarkdown(items []CheckItem, depth int) string {
-	lines := make([]string, 0)
-	for _, item := range items {
-		indent := strings.Repeat("  ", depth)
+	marker := dataString(block.Data, "marker")
+	prefix := "-"
+	switch marker {
+	case "ordered":
+		numbers[depth]++
+		prefix = fmt.Sprintf("%d.", numbers[depth])
+	case "check":
+		numbers[depth] = 0
 		box := "[ ]"
-		if item.Checked {
+		if dataBool(block.Data, "checked") {
 			box = "[x]"
 		}
-		lines = append(lines, indent+"- "+box+" "+htmlInlineToMarkdown(item.Text))
-
-		nested := checkItemsToMarkdown(item.Items, depth+1)
-		if nested != "" {
-			for _, nestedLine := range strings.Split(nested, "\n") {
-				if nestedLine != "" {
-					lines = append(lines, nestedLine)
-				}
-			}
+		prefix = "- " + box
+	case "toggle":
+		numbers[depth] = 0
+		glyph := "▾"
+		if dataBool(block.Data, "collapsed") {
+			glyph = "▸"
 		}
+		prefix = "- " + glyph
+	default:
+		numbers[depth] = 0
+	}
+
+	indent, ok := childIndents[depth-1]
+	if depth == 0 || !ok {
+		indent = strings.Repeat("  ", depth)
+	}
+	for level := range childIndents {
+		if level >= depth {
+			delete(childIndents, level)
+		}
+	}
+	content := htmlInlineToMarkdown(dataString(block.Data, "content"))
+	contentLines := strings.Split(content, "\n")
+	// A child list starts at the parent's content column: the bullet marker is
+	// two columns wide; an ordered marker adds its digits and the following
+	// space. Checkboxes and toggle glyphs are content, not marker width.
+	childWidth := 2
+	if marker == "ordered" {
+		childWidth = len(prefix) + 1
+	}
+	childIndent := indent + strings.Repeat(" ", childWidth)
+	childIndents[depth] = childIndent
+	lines := make([]string, 0, len(contentLines))
+	lines = append(lines, indent+prefix+" "+contentLines[0])
+	for _, line := range contentLines[1:] {
+		lines = append(lines, childIndent+line)
 	}
 	return strings.Join(lines, "\n")
 }

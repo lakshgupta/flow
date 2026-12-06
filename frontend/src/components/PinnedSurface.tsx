@@ -10,9 +10,7 @@ const PAGE_SIZE = 20;
 const BLOCK_TYPE_LABELS: Record<string, string> = {
   paragraph: "Text",
   header: "Heading",
-  "nested-list": "List",
-  checklist: "Checklist",
-  "toggle-list": "Toggle list",
+  "list-item": "List item",
   quote: "Quote",
   code: "Code",
   table: "Table",
@@ -66,7 +64,12 @@ function dayLabel(key: string): string {
   });
 }
 
-function blockTypeLabel(type: string): string {
+function blockTypeLabel(type: string, marker?: string): string {
+  if (type === "list-item") {
+    if (marker === "check") return "Checklist";
+    if (marker === "toggle") return "Toggle list";
+    if (marker === "ordered") return "Numbered list";
+  }
   return BLOCK_TYPE_LABELS[type] ?? type;
 }
 
@@ -198,7 +201,7 @@ export function PinnedSurface({ onOpenBlock }: PinnedSurfaceProps) {
                     >
                       <span className="pinned-row-snippet">{item.snippet}</span>
                       <span className="pinned-row-meta">
-                        <span className="pinned-row-type">{blockTypeLabel(item.blockType)}</span>
+                        <span className="pinned-row-type">{blockTypeLabel(item.blockType, item.blockMarker)}</span>
                         <span className="pinned-row-separator" aria-hidden="true">
                           ·
                         </span>

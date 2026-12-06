@@ -21,7 +21,6 @@
     "@editorjs/header": "^2.8.9",
     "@editorjs/image": "^2.10.3",
     "@editorjs/inline-code": "^1.5.2",
-    "@editorjs/nested-list": "^1.4.3",
     "@editorjs/quote": "^2.7.6",
     "@editorjs/table": "^2.4.6",
     "@excalidraw/excalidraw": "^0.18.1",

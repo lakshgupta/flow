@@ -31,10 +31,10 @@ import {
   subscribeBlockScrollTarget,
 } from '../../lib/blockScrollTarget'
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
+import { decorateListItems } from './blocktools/ListItem'
 import { formatClock, SlashMenu, writeDatedEntry } from './blocktools/SlashMenu'
 import { datesWithEntries, toISODateString } from '../../lib/dateEntries'
 import { loadCalendarDocuments } from '../../lib/api'
-import { ListRunSelector, installExecCommandFanOut } from '../../lib/listSelection'
 import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
 
 /**
@@ -635,7 +635,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         await editorInstance.render({
           time: Date.now(),
           // The editor owns whatever objects it renders: some tools (for
-          // example `nested-list`) write into the data they were given, so a
+          // example `list-item`) write into the data they were given, so a
           // copy keeps those mutations out of the caller's block state.
           blocks: cloneBlocks(resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current)),
         } as never)
@@ -651,6 +651,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       if (holder !== null) {
         stampBlockIds(holder, nextBlocks)
         syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
+        decorateListItems(holder)
         tryScrollToPendingBlock()
       }
       // Stored blocks without `flowBlock` tune data (legacy content, or a
@@ -831,11 +832,6 @@ function withTrailingNewline(markdown: string): string {
   // ---------------------------------------------------------------------------
 
   const editorRef = useRef<EditorJS | null>(null)
-  // One selector per editor instance; the run itself is document-global (see
-  // `lib/listSelection`), which is what lets the thread panel and the main
-  // editor share the same behaviour without double-handling a gesture.
-  const [listRunSelector] = useState(() => new ListRunSelector())
-
   useEffect(() => {
     const holder = editorHolderRef.current
     if (!holder) return
@@ -887,6 +883,7 @@ function withTrailingNewline(markdown: string): string {
         if (suppressEmitRef.current) return
         const current = editorRef.current
         if (!current) return
+        decorateListItems(holder)
         // Durability refs first: a flush path that runs before the debounced
         // emit (typing then immediately switching documents) has to read the
         // newest content, not the previous snapshot.
@@ -900,12 +897,6 @@ function withTrailingNewline(markdown: string): string {
       placeholder: '',
       minHeight: 40,
     })
-
-    // A drag (or shift-click) inside a nested list selects the whole run of
-    // items: the browser clamps a selection to one item's editing host, so the
-    // shell owns the run instead (see `lib/listSelection`).
-    listRunSelector.attach(holder)
-    const removeExecCommandFanOut = installExecCommandFanOut()
 
     editorRef.current = instance
 
@@ -937,8 +928,6 @@ function withTrailingNewline(markdown: string): string {
       cancelPendingEmit()
       referenceAutocomplete.destroy()
       slashMenu.destroy()
-      listRunSelector.detach(holder)
-      removeExecCommandFanOut()
       editorRef.current = null
       // The next mount creates a fresh instance whose holder is empty; keep the
       // render chain from carrying this instance's state across the remount.

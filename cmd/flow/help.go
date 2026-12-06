@@ -151,7 +151,7 @@ func writeUpdateHelp(w io.Writer) {
 func writeBlockAuthoringHelp(w io.Writer) {
 	fmt.Fprintln(w, "The body is Markdown; these spellings become the blocks the editor's `/` menu inserts:")
 	fmt.Fprintln(w, "  paragraph, heading 1-3   plain text; `# ` .. `### ` (deeper headings stay raw)")
-	fmt.Fprintln(w, "  list, checklist        `- ` and `1. ` nesting by indentation; `- [ ]` / `- [x]`")
+	fmt.Fprintln(w, "  list items             `- `, `1. ` and `- [ ]` / `- [x]`; indentation nests; `▾ ` starts a toggle")
 	fmt.Fprintln(w, "  quote                   `> ` lines")
 	fmt.Fprintln(w, "  code                    a ``` fence, with the language after the backticks")
 	fmt.Fprintln(w, "  table                   a pipe table with a ` --- ` header row")

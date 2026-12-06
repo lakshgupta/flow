@@ -133,8 +133,11 @@ func TestVersion8BackfillsBlockMetadata(t *testing.T) {
 	); err != nil {
 		t.Fatalf("strip metadata: %v", err)
 	}
-	if _, err := database.DB().Exec(`UPDATE schema_migrations SET version = 7 WHERE version = 8`); err != nil {
+	if _, err := database.DB().Exec(`DELETE FROM schema_migrations WHERE version > 7`); err != nil {
 		t.Fatalf("rewind migrations: %v", err)
+	}
+	if _, err := database.DB().Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(7, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("record version 7: %v", err)
 	}
 	if err := database.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)

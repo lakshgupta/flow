@@ -13,7 +13,6 @@
 import type { API, InlineTool } from '@editorjs/editorjs'
 
 import { unwrapElement } from '../../../lib/editorInkPalette'
-import { applyPerItem } from '../../../lib/listSelection'
 
 const TAG = 'MARK'
 
@@ -63,26 +62,21 @@ export class HighlightInline implements InlineTool {
     return button
   }
 
-  /**
-   * Toggle `<mark>` per item, so a run of selected list items highlights as a
-   * whole instead of losing every item but the first (see `lib/listSelection`).
-   */
+  /** Toggle `<mark>` around the selection. */
   surround(range: Range): void {
     if (!range || range.collapsed) return
 
-    applyPerItem(range, (part) => {
-      // Toggle: a second activation on already highlighted text removes the mark.
-      const existing = this.api.selection.findParentTag(TAG)
-      if (existing) {
-        unwrapElement(existing)
-        return
-      }
+    // Toggle: a second activation on already highlighted text removes the mark.
+    const existing = this.api.selection.findParentTag(TAG)
+    if (existing) {
+      unwrapElement(existing)
+      return
+    }
 
-      const mark = document.createElement('mark')
-      mark.appendChild(part.extractContents())
-      part.insertNode(mark)
-      this.api.selection.expandToTag(mark)
-    })
+    const mark = document.createElement('mark')
+    mark.appendChild(range.extractContents())
+    range.insertNode(mark)
+    this.api.selection.expandToTag(mark)
   }
 
   checkState(): boolean {

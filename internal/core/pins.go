@@ -25,6 +25,7 @@ type PinnedBlock struct {
 	Graph          string `json:"graph"`
 	BlockID        string `json:"blockId"`
 	BlockType      string `json:"blockType"`
+	BlockMarker    string `json:"blockMarker,omitempty"`
 	Snippet        string `json:"snippet"`
 	BlockCreatedAt string `json:"blockCreatedAt"`
 	PinnedAt       string `json:"pinnedAt"`
@@ -85,6 +86,7 @@ func ListPinnedBlocks(storePath string, offset int, limit int) (PinnedPage, erro
 			Graph:          pin.Graph,
 			BlockID:        pin.BlockID,
 			BlockType:      stringValue(block["type"]),
+			BlockMarker:    blockMarker(block),
 			Snippet:        blockSnippet(block),
 			BlockCreatedAt: metadata.CreatedAt,
 			PinnedAt:       pin.PinnedAt.UTC().Format(time.RFC3339Nano),
@@ -204,6 +206,16 @@ func blockMetadata(block map[string]any) (store.BlockMetadata, bool) {
 		return store.BlockMetadata{}, false
 	}
 	return metadata, true
+}
+
+// blockMarker reports a list item's marker so the Pinned page can label a row
+// as a list item, checklist or toggle item.
+func blockMarker(block map[string]any) string {
+	if stringValue(block["type"]) != "list-item" {
+		return ""
+	}
+	data, _ := block["data"].(map[string]any)
+	return stringValue(data["marker"])
 }
 
 // blockSnippet flattens a block's text-bearing fields into one preview line.

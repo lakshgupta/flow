@@ -31,27 +31,32 @@ describe('block mapping', () => {
     expect(blocks[0].data.text).toBe('hello <b>world</b>')
   })
 
-  it('maps lists to nested-list blocks with style', () => {
-    expect(blockTypes('- a\n- b')).toEqual(['nested-list'])
-    const blocks = markdownToBlocks('1. one\n2. two')
-    expect(blocks[0].type).toBe('nested-list')
-    expect(blocks[0].data.style).toBe('ordered')
+  it('maps every list item to its own block', () => {
+    const bullets = markdownToBlocks('- a\n- b')
+    expect(bullets.map((block) => block.type)).toEqual(['list-item', 'list-item'])
+    expect(bullets.map((block) => block.data)).toEqual([
+      { marker: 'bullet', depth: 0, content: 'a' },
+      { marker: 'bullet', depth: 0, content: 'b' },
+    ])
+    const ordered = markdownToBlocks('1. one\n2. two')
+    expect(ordered.every((block) => block.data.marker === 'ordered')).toBe(true)
   })
 
-  it('maps bullet lists with disclosure glyphs to toggle-list blocks', () => {
+  it('maps bullet lists with disclosure glyphs to toggle items', () => {
     const markdown = '- ▾ Project\n  - child\n\n- ▸ Later\n  - child'
-    expect(blockTypes(markdown)).toEqual(['toggle-list'])
-    // One list block, so the blank line between items is not preserved.
+    const blocks = markdownToBlocks(markdown)
+    expect(blocks.map((block) => block.type)).toEqual(['list-item', 'list-item', 'list-item', 'list-item'])
+    expect(blocks[0].data).toEqual({ marker: 'toggle', depth: 0, content: 'Project', collapsed: false })
+    expect(blocks[1].data).toMatchObject({ marker: 'bullet', depth: 1, content: 'child' })
+    expect(blocks[2].data).toEqual({ marker: 'toggle', depth: 0, content: 'Later', collapsed: true })
     expect(roundTrip(markdown)).toBe('- ▾ Project\n  - child\n- ▸ Later\n  - child')
   })
 
-  it('maps task lists to checklist blocks', () => {
-    expect(blockTypes('- [x] done\n- [ ] todo')).toEqual(['checklist'])
-    const items = markdownToBlocks('- [x] done\n- [ ] todo')[0].data.items as { text: string; checked: boolean; items: unknown[] }[]
-    expect(items).toEqual([
-      { text: 'done', checked: true, items: [] },
-      { text: 'todo', checked: false, items: [] },
-    ])
+  it('maps task lists to checklist items', () => {
+    const blocks = markdownToBlocks('- [x] done\n- [ ] todo')
+    expect(blocks.map((block) => block.type)).toEqual(['list-item', 'list-item'])
+    expect(blocks[0].data).toEqual({ marker: 'check', depth: 0, content: 'done', checked: true })
+    expect(blocks[1].data).toEqual({ marker: 'check', depth: 0, content: 'todo', checked: false })
   })
 
   it('maps blockquote, code, table, thematic break, image', () => {
@@ -107,7 +112,7 @@ describe('round-trips (parse → serialize → parse equality)', () => {
 
   it('mixed ordered/unordered nesting keeps content, depth, and per-level styles', () => {
     const blocks = markdownToBlocks('1. one\n   - bullet under ordered\n     1. deep')
-    expect(blocks[0].type).toBe('nested-list')
+    expect(blocks.map((block) => block.type)).toEqual(['list-item', 'list-item', 'list-item'])
     const out = blocksToMarkdown(blocks)
     const lines = out.split('\n')
     expect(lines[0]).toBe('1. one')
@@ -352,5 +357,25 @@ describe('embed blocks (attachment, PDF, command)', () => {
 
   it('keeps unknown fence languages lossless through the raw fallback', () => {
     expect(blockTypes('```mystery\npayload\n```')).toEqual(['code'])
+  })
+})
+
+describe('per-item list markers', () => {
+  it('keeps a merged Markdown list mixed: bullets, tasks, toggles', () => {
+    const blocks = markdownToBlocks('- alpha\n- beta\n\n- [ ] task\n- [x] done\n\n- ▾ toggle\n  - child')
+    expect(blocks.map((block) => [block.data.marker, block.data.content, block.data.depth])).toEqual([
+      ['bullet', 'alpha', 0],
+      ['bullet', 'beta', 0],
+      ['check', 'task', 0],
+      ['check', 'done', 0],
+      ['toggle', 'toggle', 0],
+      ['bullet', 'child', 1],
+    ])
+  })
+
+  it('parses a nested ordered list below a bullet item as ordered', () => {
+    const blocks = markdownToBlocks('- parent\n  1. first\n  2. second')
+    expect(blocks.map((block) => block.data.marker)).toEqual(['bullet', 'ordered', 'ordered'])
+    expect(blocks[1].data.depth).toBe(1)
   })
 })

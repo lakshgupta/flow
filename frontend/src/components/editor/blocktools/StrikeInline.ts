@@ -9,7 +9,6 @@
 
 import type { API, InlineTool } from '@editorjs/editorjs'
 
-import { applyPerItem } from '../../../lib/listSelection'
 
 export class StrikeInline implements InlineTool {
   private api: API
@@ -38,31 +37,26 @@ export class StrikeInline implements InlineTool {
     return button
   }
 
-  /**
-   * Toggle `<s>` per item, so a run of selected list items strikes through as a
-   * whole (see `lib/listSelection`).
-   */
+  /** Toggle `<s>` around the selection. */
   surround(range: Range): void {
     if (!range) return
-    applyPerItem(range, (part) => {
-      // Toggle: if the selection is already inside a <s>, unwrap it.
-      const existing = this.api.selection.findParentTag(this.tag)
-      if (existing) {
-        this.api.selection.expandToTag(existing)
-        const contents = part.extractContents()
-        const nested = contents.querySelector?.('s')
-        if (nested) {
-          while (nested.firstChild) nested.parentNode?.insertBefore(nested.firstChild, nested)
-          nested.remove()
-        }
-        part.insertNode(contents)
-        return
+    // Toggle: if the selection is already inside a <s>, unwrap it.
+    const existing = this.api.selection.findParentTag(this.tag)
+    if (existing) {
+      this.api.selection.expandToTag(existing)
+      const contents = range.extractContents()
+      const nested = contents.querySelector?.('s')
+      if (nested) {
+        while (nested.firstChild) nested.parentNode?.insertBefore(nested.firstChild, nested)
+        nested.remove()
       }
-      const wrapper = document.createElement(this.tag)
-      wrapper.appendChild(part.extractContents())
-      part.insertNode(wrapper)
-      this.api.selection.expandToTag(wrapper)
-    })
+      range.insertNode(contents)
+      return
+    }
+    const wrapper = document.createElement(this.tag)
+    wrapper.appendChild(range.extractContents())
+    range.insertNode(wrapper)
+    this.api.selection.expandToTag(wrapper)
   }
 
   checkState(): boolean {

@@ -19,31 +19,35 @@
     }
   },
   {
-    "type": "nested-list",
+    "type": "list-item",
     "data": {
-      "items": [
-        {
-          "content": "\u003ccode\u003enpx tsc --noEmit\u003c/code\u003e passes with the new module and deps installed.",
-          "items": [],
-          "ordered": false
-        },
-        {
-          "content": "Round-trip unit tests pass: for each supported construct, \u003ccode\u003eblocksToMarkdown(markdownToBlocks(md))\u003c/code\u003e re-parses to an equivalent AST (normalized); nested lists (3 levels), ordered lists, mixed nested lists included.",
-          "items": [],
-          "ordered": false
-        },
-        {
-          "content": "Raw fallback: a doc containing H4 and an unsupported construct round-trips byte-identical for those slices.",
-          "items": [],
-          "ordered": false
-        },
-        {
-          "content": "Empty string → single empty paragraph block; empty blocks → \u003ccode\u003e\"\"\u003c/code\u003e.",
-          "items": [],
-          "ordered": false
-        }
-      ],
-      "style": "unordered"
+      "content": "\u003ccode\u003enpx tsc --noEmit\u003c/code\u003e passes with the new module and deps installed.",
+      "depth": 0,
+      "marker": "bullet"
+    }
+  },
+  {
+    "type": "list-item",
+    "data": {
+      "content": "Round-trip unit tests pass: for each supported construct, \u003ccode\u003eblocksToMarkdown(markdownToBlocks(md))\u003c/code\u003e re-parses to an equivalent AST (normalized); nested lists (3 levels), ordered lists, mixed nested lists included.",
+      "depth": 0,
+      "marker": "bullet"
+    }
+  },
+  {
+    "type": "list-item",
+    "data": {
+      "content": "Raw fallback: a doc containing H4 and an unsupported construct round-trips byte-identical for those slices.",
+      "depth": 0,
+      "marker": "bullet"
+    }
+  },
+  {
+    "type": "list-item",
+    "data": {
+      "content": "Empty string → single empty paragraph block; empty blocks → \u003ccode\u003e\"\"\u003c/code\u003e.",
+      "depth": 0,
+      "marker": "bullet"
     }
   },
   {
@@ -53,16 +57,11 @@
     }
   },
   {
-    "type": "nested-list",
+    "type": "list-item",
     "data": {
-      "items": [
-        {
-          "content": "\u003ccode\u003ecd frontend \u0026amp;\u0026amp; npx vitest run src/blockEditor/markdownCodec.test.ts\u003c/code\u003e green; \u003ccode\u003enpx tsc --noEmit\u003c/code\u003e clean; outputs recorded in the task body at close.",
-          "items": [],
-          "ordered": false
-        }
-      ],
-      "style": "unordered"
+      "content": "\u003ccode\u003ecd frontend \u0026amp;\u0026amp; npx vitest run src/blockEditor/markdownCodec.test.ts\u003c/code\u003e green; \u003ccode\u003enpx tsc --noEmit\u003c/code\u003e clean; outputs recorded in the task body at close.",
+      "depth": 0,
+      "marker": "bullet"
     }
   }
 ]

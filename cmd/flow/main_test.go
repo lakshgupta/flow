@@ -3030,8 +3030,8 @@ func TestFlowBodyFileReadsMultiLineBlockBodies(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("LoadDocumentReadModel() error = %v, found = %v", err, found)
 	}
-	if !strings.Contains(document.BlocksJSON, `"type":"checklist"`) {
-		t.Fatalf("stored blocks = %q, want a checklist block", document.BlocksJSON)
+	if !strings.Contains(document.BlocksJSON, `"type":"list-item"`) || !strings.Contains(document.BlocksJSON, `"marker":"check"`) {
+		t.Fatalf("stored blocks = %q, want a checklist list-item block", document.BlocksJSON)
 	}
 
 	// Passing both body flags is ambiguous and must be rejected.

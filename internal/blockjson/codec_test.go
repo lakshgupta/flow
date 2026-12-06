@@ -151,37 +151,67 @@ func TestUnsupportedConstructIsPreservedVerbatim(t *testing.T) {
 
 func TestNestedListStructure(t *testing.T) {
 	blocks := MarkdownToBlocks("- alpha\n  - beta\n    - gamma")
-	if blocks[0].Type != "nested-list" || dataString(blocks[0].Data, "style") != "unordered" {
-		t.Fatalf("block = %#v, want unordered nested-list", blocks[0])
+	if len(blocks) != 3 {
+		t.Fatalf("blocks = %#v, want one block per item", blocks)
 	}
-
-	items := dataListItems(blocks[0].Data)
-	if len(items) != 1 || items[0].Content != "alpha" {
-		t.Fatalf("top items = %#v, want [alpha]", items)
-	}
-	if len(items[0].Items) != 1 || items[0].Items[0].Content != "beta" {
-		t.Fatalf("second level = %#v, want [beta]", items[0].Items)
-	}
-	if len(items[0].Items[0].Items) != 1 || items[0].Items[0].Items[0].Content != "gamma" {
-		t.Fatalf("third level = %#v, want [gamma]", items[0].Items[0].Items)
+	for index, want := range []struct {
+		content string
+		depth   int
+	}{{"alpha", 0}, {"beta", 1}, {"gamma", 2}} {
+		block := blocks[index]
+		if block.Type != "list-item" || dataString(block.Data, "marker") != "bullet" || dataString(block.Data, "content") != want.content || dataInt(block.Data, "depth") != want.depth {
+			t.Fatalf("block %d = %#v, want bullet %q at depth %d", index, block, want.content, want.depth)
+		}
 	}
 }
 
 func TestNestedTaskListStructure(t *testing.T) {
 	blocks := MarkdownToBlocks("- [ ] parent\n  - [x] child\n    - [ ] grandchild")
-	if blocks[0].Type != "checklist" {
-		t.Fatalf("block type = %q, want checklist", blocks[0].Type)
+	if len(blocks) != 3 {
+		t.Fatalf("blocks = %#v, want one block per item", blocks)
 	}
+	want := []struct {
+		content string
+		checked bool
+		depth   int
+	}{{"parent", false, 0}, {"child", true, 1}, {"grandchild", false, 2}}
+	for index, expected := range want {
+		block := blocks[index]
+		if block.Type != "list-item" || dataString(block.Data, "marker") != "check" || dataString(block.Data, "content") != expected.content || dataBool(block.Data, "checked") != expected.checked || dataInt(block.Data, "depth") != expected.depth {
+			t.Fatalf("block %d = %#v, want check %q checked=%v depth=%d", index, block, expected.content, expected.checked, expected.depth)
+		}
+	}
+}
 
-	items := dataCheckItems(blocks[0].Data)
-	if len(items) != 1 || items[0].Text != "parent" || items[0].Checked {
-		t.Fatalf("top item = %#v, want unchecked parent", items)
+func TestListMarkersStayPerItemInAMergedMarkdownList(t *testing.T) {
+	blocks := MarkdownToBlocks("- alpha\n- beta\n\n- [ ] task\n- [x] done\n\n- ▾ toggle\n  - child")
+	want := []struct {
+		marker  string
+		content string
+		depth   int
+	}{
+		{"bullet", "alpha", 0},
+		{"bullet", "beta", 0},
+		{"check", "task", 0},
+		{"check", "done", 0},
+		{"toggle", "toggle", 0},
+		{"bullet", "child", 1},
 	}
-	if len(items[0].Items) != 1 || items[0].Items[0].Text != "child" || !items[0].Items[0].Checked {
-		t.Fatalf("second level = %#v, want checked child", items[0].Items)
+	if len(blocks) != len(want) {
+		t.Fatalf("blocks = %d, want %d: %#v", len(blocks), len(want), blocks)
 	}
-	if len(items[0].Items[0].Items) != 1 || items[0].Items[0].Items[0].Text != "grandchild" || items[0].Items[0].Items[0].Checked {
-		t.Fatalf("third level = %#v, want unchecked grandchild", items[0].Items[0].Items)
+	for index, expected := range want {
+		block := blocks[index]
+		if block.Type != "list-item" || dataString(block.Data, "marker") != expected.marker || dataString(block.Data, "content") != expected.content || dataInt(block.Data, "depth") != expected.depth {
+			t.Fatalf("block %d = %#v, want %s %q depth %d", index, block, expected.marker, expected.content, expected.depth)
+		}
+	}
+}
+
+func TestOrderedListKeepsNumbersByPosition(t *testing.T) {
+	blocks := MarkdownToBlocks("1. one\n2. two\n   - child\n3. three")
+	if got := BlocksToMarkdown(blocks); got != "1. one\n2. two\n   - child\n3. three" {
+		t.Fatalf("round trip = %q, want numbered list", got)
 	}
 }
 
@@ -393,8 +423,11 @@ func TestRawInlineHTMLPassthrough(t *testing.T) {
 func TestToggleListStructure(t *testing.T) {
 	const markdown = "- ▾ Project\n  - child\n\n- ▸ Later\n  - child"
 	blocks := MarkdownToBlocks(markdown)
-	if len(blocks) != 1 || blocks[0].Type != "toggle-list" {
-		t.Fatalf("blocks = %#v, want one toggle-list", blocks)
+	if len(blocks) != 4 {
+		t.Fatalf("blocks = %#v, want one block per toggle item", blocks)
+	}
+	if dataString(blocks[0].Data, "marker") != "toggle" || dataBool(blocks[0].Data, "collapsed") || dataString(blocks[1].Data, "marker") != "bullet" || !dataBool(blocks[2].Data, "collapsed") {
+		t.Fatalf("toggle blocks = %#v", blocks)
 	}
 	const want = "- ▾ Project\n  - child\n- ▸ Later\n  - child"
 	if got := BlocksToMarkdown(blocks); got != want {

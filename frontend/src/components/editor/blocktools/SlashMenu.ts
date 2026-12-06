@@ -116,8 +116,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     hint: '-',
     keywords: ['unordered', 'ul', 'list'],
     block: {
-      type: 'nested-list',
-      data: { style: 'unordered', items: [{ content: '', items: [] }] },
+      type: 'list-item',
+      data: { marker: 'bullet', depth: 0, content: '' },
     },
   },
   {
@@ -126,8 +126,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     hint: '1.',
     keywords: ['numbered', 'ol', 'list'],
     block: {
-      type: 'nested-list',
-      data: { style: 'ordered', items: [{ content: '', items: [] }] },
+      type: 'list-item',
+      data: { marker: 'ordered', depth: 0, content: '' },
     },
   },
   {
@@ -136,8 +136,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     hint: '[]',
     keywords: ['todo', 'task', 'checkbox', 'list'],
     block: {
-      type: 'checklist',
-      data: { items: [{ text: '', checked: false, items: [] }] },
+      type: 'list-item',
+      data: { marker: 'check', depth: 0, content: '', checked: false },
     },
   },
   {
@@ -146,8 +146,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     hint: '▸',
     keywords: ['collapse', 'fold', 'details', 'disclosure'],
     block: {
-      type: 'toggle-list',
-      data: { items: [{ content: '▾', items: [] }] },
+      type: 'list-item',
+      data: { marker: 'toggle', depth: 0, content: '', collapsed: false },
     },
   },
   {

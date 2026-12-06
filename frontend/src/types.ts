@@ -189,6 +189,7 @@ export type PinnedBlock = {
   graph: string;
   blockId: string;
   blockType: string;
+  blockMarker?: string;
   snippet: string;
   blockCreatedAt: string;
   pinnedAt: string;

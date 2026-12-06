@@ -138,7 +138,6 @@ vi.mock('@editorjs/editorjs', () => ({
 // The real tool classes are unused under the mock (the fake ignores config),
 // but importing them would drag in Editor.js internals; mock them to no-ops.
 vi.mock('@editorjs/header', () => ({ default: class {} }))
-vi.mock('@editorjs/nested-list', () => ({ default: class {} }))
 vi.mock('@editorjs/quote', () => ({ default: class {} }))
 vi.mock('@editorjs/table', () => ({ default: class {} }))
 vi.mock('@editorjs/image', () => ({ default: class {} }))
@@ -274,10 +273,8 @@ describe('RichTextEditor (Editor.js shell)', () => {
     expect(fakeEditorInstances).toHaveLength(1)
     expect(fakeEditorInstances[0].savedBlocks).toEqual([
       { type: 'header', data: { text: 'Title', level: 1 } },
-      { type: 'nested-list', data: { style: 'unordered', items: [
-        { content: 'a', items: [], ordered: false },
-        { content: 'b', items: [], ordered: false },
-      ] } },
+      { type: 'list-item', data: { marker: 'bullet', depth: 0, content: 'a' } },
+      { type: 'list-item', data: { marker: 'bullet', depth: 0, content: 'b' } },
     ])
   })
 

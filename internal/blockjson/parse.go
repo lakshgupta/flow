@@ -46,7 +46,7 @@ func blocksForNode(node ast.Node, source []byte) []Block {
 	case ast.KindHeading:
 		return []Block{headingFromNode(node.(*ast.Heading), source)}
 	case ast.KindList:
-		return []Block{listFromNode(node.(*ast.List), source)}
+		return listItemBlocksFromList(node.(*ast.List), source)
 	case ast.KindBlockquote:
 		return []Block{quoteFromNode(node, source)}
 	case ast.KindFencedCodeBlock:
@@ -192,112 +192,92 @@ func headingFromNode(heading *ast.Heading, source []byte) Block {
 	return rawBlock(heading, source)
 }
 
-func listFromNode(list *ast.List, source []byte) Block {
-	hasCheckbox := false
-	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
-		if _, ok := itemCheckState(item, source); ok {
-			hasCheckbox = true
-			break
-		}
-	}
+func listItemBlocksFromList(list *ast.List, source []byte) []Block {
+	return listItemBlocksFromListAtDepth(list, source, 0)
+}
 
-	if hasCheckbox {
-		return Block{
-			Type: "checklist",
-			Data: map[string]any{"items": checkItemsFromList(list, source)},
-		}
-	}
-
-	style := "unordered"
+func listItemBlocksFromListAtDepth(list *ast.List, source []byte, depth int) []Block {
+	// The marker is per item, not per list: Markdown lists merged by a blank line
+	// can mix plain bullets, task items and toggle items at the same level.
+	baseMarker := "bullet"
 	if list.IsOrdered() {
-		style = "ordered"
+		baseMarker = "ordered"
 	}
-	items := listItemsFromList(list, source, list.IsOrdered())
-	blockType := "nested-list"
-	// A bullet list whose items start with a disclosure glyph is a toggle list;
-	// the glyph lives in the item content, so no extra data field is needed.
-	if !list.IsOrdered() && isToggleListItem(items) {
-		blockType = "toggle-list"
-	}
-	return Block{
-		Type: blockType,
-		Data: map[string]any{
-			"style": style,
-			"items": items,
-		},
-	}
-}
 
-// isToggleListItem reports whether any item opens with the open/closed glyph.
-func isToggleListItem(items []ListItem) bool {
-	for _, item := range items {
-		content := strings.TrimLeft(item.Content, " \t")
-		if strings.HasPrefix(content, "▾") || strings.HasPrefix(content, "▸") {
-			return true
-		}
-	}
-	return false
-}
-
-func listItemsFromList(list ast.Node, source []byte, ordered bool) []ListItem {
-	items := make([]ListItem, 0, list.ChildCount())
+	blocks := make([]Block, 0, list.ChildCount())
 	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
-		items = append(items, listItemFromNode(item, source, ordered))
+		marker := baseMarker
+		if isCheckItem, _ := itemCheckState(item, source); isCheckItem {
+			marker = "check"
+		} else if baseMarker == "bullet" {
+			content, _ := listItemContent(item, source)
+			trimmed := strings.TrimLeft(content, " \t")
+			if strings.HasPrefix(trimmed, "▾") || strings.HasPrefix(trimmed, "▸") {
+				marker = "toggle"
+			}
+		}
+		blocks = append(blocks, listItemBlocksFromNode(item, source, marker, depth)...)
 	}
-	return items
+	return blocks
 }
 
-func listItemFromNode(item ast.Node, source []byte, ordered bool) ListItem {
-	contentParts := make([]string, 0)
-	nested := make([]ListItem, 0)
+// listItemBlocksFromNode flattens one Markdown list item into a block, followed
+// by the blocks of its nested lists (depth-first, so document order is kept).
+func listItemBlocksFromNode(item ast.Node, source []byte, marker string, depth int) []Block {
+	content, nested := listItemContent(item, source)
+	data := map[string]any{
+		"marker":  marker,
+		"depth":   depth,
+		"content": content,
+	}
+	switch marker {
+	case "check":
+		_, checked := itemCheckState(item, source)
+		data["content"] = stripCheckboxMarker(content)
+		data["checked"] = checked
+	case "toggle":
+		body, collapsed := splitToggleGlyph(content)
+		data["content"] = body
+		data["collapsed"] = collapsed
+	}
 
+	blocks := []Block{{Type: "list-item", Data: data}}
+	for _, child := range nested {
+		blocks = append(blocks, listItemBlocksFromListAtDepth(child, source, depth+1)...)
+	}
+	return blocks
+}
+
+// listItemContent reads an item's own text and returns its nested lists.
+func listItemContent(item ast.Node, source []byte) (string, []*ast.List) {
+	contentParts := make([]string, 0)
+	nested := make([]*ast.List, 0)
 	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
 		switch child.Kind() {
 		case ast.KindParagraph, ast.KindTextBlock:
 			contentParts = append(contentParts, renderInlineChildren(child, source))
 		case ast.KindList:
-			nested = append(nested, listItemsFromList(child, source, child.(*ast.List).IsOrdered())...)
+			nested = append(nested, child.(*ast.List))
 		default:
 			if text := blockChildText(child, source); text != "" {
 				contentParts = append(contentParts, escapeHTML(text))
 			}
 		}
 	}
-
-	return ListItem{
-		Content: strings.Join(contentParts, "<br>"),
-		Items:   nested,
-		Ordered: ordered,
-	}
+	return strings.Join(contentParts, "<br>"), nested
 }
 
-func checkItemsFromList(list ast.Node, source []byte) []CheckItem {
-	items := make([]CheckItem, 0, list.ChildCount())
-	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
-		checked, _ := itemCheckState(item, source)
-
-		contentParts := make([]string, 0)
-		nested := make([]CheckItem, 0)
-		for child := item.FirstChild(); child != nil; child = child.NextSibling() {
-			switch child.Kind() {
-			case ast.KindParagraph, ast.KindTextBlock:
-				contentParts = append(contentParts, renderInlineChildren(child, source))
-			case ast.KindList:
-				nested = append(nested, checkItemsFromList(child, source)...)
-			default:
-				if text := blockChildText(child, source); text != "" {
-					contentParts = append(contentParts, escapeHTML(text))
-				}
-			}
-		}
-
-		items = append(items, CheckItem{
-			Text:    stripCheckboxMarker(strings.Join(contentParts, "<br>")),
-			Checked: checked,
-			Items:   nested,
-		})
+// splitToggleGlyph removes a leading disclosure glyph from an item and reports
+// whether it was the closed form.
+func splitToggleGlyph(content string) (string, bool) {
+	trimmed := strings.TrimLeft(content, " \t")
+	if strings.HasPrefix(trimmed, "▸") {
+		return strings.TrimLeft(strings.TrimPrefix(trimmed, "▸"), " \t"), true
 	}
-	return items
+	if strings.HasPrefix(trimmed, "▾") {
+		return strings.TrimLeft(strings.TrimPrefix(trimmed, "▾"), " \t"), false
+	}
+	return content, false
 }
 
 // itemCheckState reports whether a list item carries a task checkbox and
@@ -311,7 +291,7 @@ func itemCheckState(item ast.Node, source []byte) (bool, bool) {
 		if match == nil {
 			return false, false
 		}
-		return match[1] != " ", true
+		return true, match[1] != " "
 	}
 	return false, false
 }

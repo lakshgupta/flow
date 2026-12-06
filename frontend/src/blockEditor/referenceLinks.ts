@@ -23,8 +23,7 @@
  * emits deep-equal blocks, so the save gate stays quiet.
  *
  * Only fields that hold inline HTML the block sanitizer keeps are touched:
- * paragraph/header/quote `text`, nested-list `content` and checklist `text`
- * items (recursively). Code, mermaid, raw markdown, tables and media blocks
+ * paragraph/header/quote `text` and a list item's `content`. Code, mermaid, raw markdown, tables and media blocks
  * are never rewritten, and tokens inside an existing link or code span stay
  * literal.
  */
@@ -37,8 +36,6 @@ import type { FlowBlock } from './markdownCodec'
 /** Block types whose single inline-HTML field is `data.text`. */
 const TEXT_FIELD_BLOCK_TYPES = new Set(['paragraph', 'header', 'quote'])
 
-/** Block types that carry inline HTML in a recursive `data.items` list. */
-const ITEM_LIST_BLOCK_TYPES = new Set(['nested-list', 'checklist'])
 
 /** Rewrites one HTML fragment; returns it untouched when nothing matches. */
 type HtmlTransform = (html: string) => string
@@ -68,49 +65,12 @@ function transformBlock(block: FlowBlock, transform: HtmlTransform): FlowBlock {
     return replaced === value ? block : { ...block, data: { ...data, text: replaced } }
   }
 
-  if (ITEM_LIST_BLOCK_TYPES.has(block.type) && Array.isArray(data.items)) {
-    const items = transformItems(data.items, transform)
-    if (items === null) return block
-    return { ...block, data: { ...data, items } }
+  if (block.type === 'list-item' && typeof data.content === 'string') {
+    const replaced = transform(data.content)
+    return replaced === data.content ? block : { ...block, data: { ...data, content: replaced } }
   }
 
   return block
-}
-
-/** Recursively rewrite list-entry HTML; `null` means nothing changed. */
-function transformItems(items: unknown[], transform: HtmlTransform): unknown[] | null {
-  let changed = false
-  const next = items.map((item) => {
-    if (item === null || typeof item !== 'object') return item
-    const entry = item as Record<string, unknown>
-    let updated = entry
-
-    // nested-list entries carry `content`, checklist entries carry `text`.
-    const field = typeof entry.content === 'string'
-      ? 'content'
-      : typeof entry.text === 'string'
-        ? 'text'
-        : null
-    if (field !== null) {
-      const value = entry[field] as string
-      const replaced = transform(value)
-      if (replaced !== value) {
-        updated = { ...updated, [field]: replaced }
-        changed = true
-      }
-    }
-
-    if (Array.isArray(entry.items)) {
-      const children = transformItems(entry.items, transform)
-      if (children !== null) {
-        updated = { ...updated, items: children }
-        changed = true
-      }
-    }
-
-    return updated
-  })
-  return changed ? next : null
 }
 
 /**

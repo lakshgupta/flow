@@ -55,24 +55,16 @@ describe('resolveReferenceBlocks', () => {
     )
   })
 
-  it('resolves tokens inside nested-list content and checklist text', () => {
+  it('resolves tokens inside list item content', () => {
     const blocks: FlowBlock[] = [
-      {
-        type: 'nested-list',
-        data: { style: 'unordered', items: [{ content: 'intro [[note-2]]', items: [{ content: 'deep [[task-1]]', items: [] }] }] },
-      },
-      {
-        type: 'checklist',
-        data: { items: [{ text: 'do [[task-1]]', checked: false, items: [{ text: 'then [[note-2]]', checked: true, items: [] }] }] },
-      },
+      { type: 'list-item', data: { marker: 'bullet', depth: 0, content: 'intro [[note-2]]' } },
+      { type: 'list-item', data: { marker: 'check', depth: 0, content: 'do [[task-1]]', checked: false } },
     ]
 
     const resolved = resolveReferenceBlocks(blocks, REFERENCES)
 
-    expect((resolved[0].data.items as Array<Record<string, unknown>>)[0].content).toContain('>Design note</a>')
-    expect((resolved[1].data.items as Array<Record<string, unknown>>)[0].text).toContain('Parser retry budget</a>')
-    const nested = (resolved[1].data.items as Array<{ items: Array<Record<string, unknown>> }>)[0].items
-    expect(nested[0].text).toContain('Design note</a>')
+    expect(resolved[0].data.content).toContain('>Design note</a>')
+    expect(resolved[1].data.content).toContain('Parser retry budget</a>')
   })
 
   it('never rewrites code, raw markdown, tables or media blocks', () => {
@@ -163,12 +155,10 @@ describe('unresolveReferenceBlocks', () => {
 
   it('restores tokens inside list items too', () => {
     const blocks: FlowBlock[] = [
-      { type: 'nested-list', data: { style: 'unordered', items: [{ content: 'intro <a href="#flow-reference?target=note-2&token=%5B%5Bnote-2%5D%5D">Design note</a>', items: [] }] } },
+      { type: 'list-item', data: { marker: 'bullet', depth: 0, content: 'intro <a href="#flow-reference?target=note-2&token=%5B%5Bnote-2%5D%5D">Design note</a>' } },
     ]
 
-    expect(unresolveReferenceBlocks(blocks)[0].data.items).toEqual([
-      { content: 'intro [[note-2]]', items: [] },
-    ])
+    expect(unresolveReferenceBlocks(blocks)[0].data.content).toBe('intro [[note-2]]')
   })
 })
 
@@ -177,8 +167,8 @@ describe('round trip', () => {
     const blocks: FlowBlock[] = [
       paragraph('See [[note-2]] and [[task-1]]'),
       paragraph('unresolved [[missing]] stays'),
-      { type: 'nested-list', data: { style: 'ordered', items: [{ content: 'a [[note-2]]', items: [] }] } },
-      { type: 'checklist', data: { items: [{ text: 'b [[task-1]]', checked: true, items: [] }] } },
+      { type: 'list-item', data: { marker: 'ordered', depth: 0, content: 'a [[note-2]]' } },
+      { type: 'list-item', data: { marker: 'check', depth: 0, content: 'b [[task-1]]', checked: true } },
       { type: 'code', data: { code: 'x = "[[note-2]]"', lang: 'python' } },
     ]
 

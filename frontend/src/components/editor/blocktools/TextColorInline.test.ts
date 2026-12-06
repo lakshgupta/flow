@@ -20,27 +20,6 @@ function buildEditor(html: string): HTMLElement {
   return document.getElementById('ed') as HTMLElement
 }
 
-/**
- * A `nested-list` block: one editing host per item, the shape a browser clamps
- * a selection to (see `lib/listSelection`).
- */
-function buildList(): HTMLElement {
-  document.body.innerHTML = `<div class="ce-block"><div class="ce-block__content">
-    <ul class="cdx-nested-list">
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">alpha item</div>
-      </div></li>
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">bravo item</div>
-      </div></li>
-      <li class="cdx-nested-list__item"><div class="cdx-nested-list__item-body">
-        <div class="cdx-nested-list__item-content" contenteditable="true">charlie item</div>
-      </div></li>
-    </ul>
-  </div></div>`
-  return document.querySelector<HTMLElement>('.cdx-nested-list') as HTMLElement
-}
-
 function select(start: Node, startOffset: number, end: Node, endOffset: number): Range {
   const range = document.createRange()
   range.setStart(start, startOffset)
@@ -95,48 +74,6 @@ describe('TextColorInline', () => {
 
     expect(editor.innerHTML).toBe('Hello <span style="color: var(--flow-ink-teal)">world</span>')
     expect(document.querySelector('.flow-ink-picker')).toBeNull()
-  })
-
-  it('colours every item of a list run with one tone', () => {
-    const list = buildList()
-    const contents = list.querySelectorAll<HTMLElement>('.cdx-nested-list__item-content')
-    const { api } = createApi()
-    const range = document.createRange()
-    range.setStart(contents[0].firstChild as Text, 0)
-    range.setEnd(contents[2].firstChild as Text, (contents[2].firstChild as Text).data.length)
-
-    new TextColorInline({ api }).surround(range)
-    // One palette for the whole run, not one per item.
-    expect(document.querySelectorAll('.flow-ink-picker')).toHaveLength(1)
-    chooseTone('violet')
-
-    const spans = list.querySelectorAll<HTMLElement>('.cdx-nested-list__item-content > span')
-    expect(spans).toHaveLength(3)
-    for (const span of spans) {
-      expect(span.getAttribute('style')).toBe('color: var(--flow-ink-violet)')
-    }
-    expect(list.querySelectorAll('.cdx-nested-list__item-content > div')).toHaveLength(0)
-  })
-
-  it('removes the colour from every item of the run', () => {
-    const list = buildList()
-    const contents = list.querySelectorAll<HTMLElement>('.cdx-nested-list__item-content')
-    const { api } = createApi()
-    const range = document.createRange()
-    range.setStart(contents[0].firstChild as Text, 0)
-    range.setEnd(contents[2].firstChild as Text, (contents[2].firstChild as Text).data.length)
-
-    new TextColorInline({ api }).surround(range)
-    chooseTone('teal')
-    // The run is still selected after a tone is applied, so reopening the
-    // palette acts on all three items again.
-    const stillSelected = window.getSelection()
-    expect(stillSelected?.rangeCount).toBe(1)
-    new TextColorInline({ api }).surround((stillSelected as Selection).getRangeAt(0))
-    chooseTone('Default')
-
-    expect(list.querySelectorAll('.cdx-nested-list__item-content > span')).toHaveLength(0)
-    expect(list.querySelectorAll('.cdx-nested-list__item-content')).toHaveLength(3)
   })
 
   it('offers every tone as a swatch painted with the token', () => {

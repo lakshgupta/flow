@@ -4,11 +4,10 @@
  * This lives in its own module (rather than inline in `RichTextEditor`) so the
  * mapping from stored block `type` to tool class can be unit-tested. Editor.js
  * resolves each block through its `type` string, so a tool registered under a
- * different key silently renders as an unknown block — a `nestedList` key
- * against `nested-list` block data left every imported list blank.
+ * different key silently renders as an unknown block, so an old tool name
+ * must never remain registered against current block data.
  */
 import Header from '@editorjs/header'
-import NestedList from '@editorjs/nested-list'
 import Quote from '@editorjs/quote'
 import Table from '@editorjs/table'
 import ImageTool from '@editorjs/image'
@@ -18,8 +17,6 @@ import InlineCode from '@editorjs/inline-code'
 import { createFlowImageUploader } from '../../lib/imageUploader'
 import { CodeWithLang } from './blocktools/CodeWithLang'
 import { RawMarkdown } from './blocktools/RawMarkdown'
-import { NestedChecklist } from './blocktools/NestedChecklist'
-import { ToggleList } from './blocktools/ToggleList'
 import { MermaidBlock } from './blocktools/MermaidBlock'
 import { ExcalidrawBlock } from './blocktools/ExcalidrawBlock'
 import { MathBlock } from './blocktools/MathBlock'
@@ -32,6 +29,7 @@ import { FlowAttachment } from './blocktools/FlowAttachment'
 import { FlowPDF } from './blocktools/FlowPDF'
 import { FlowCommand, type FlowCommandCandidate } from './blocktools/FlowCommand'
 import { BlockPinTune, type BlockPinController } from './blocktools/BlockPinTune'
+import { ListItem } from './blocktools/ListItem'
 
 /**
  * Block types the markdown codec can emit (see `blockEditor/markdownCodec.ts`
@@ -41,9 +39,7 @@ import { BlockPinTune, type BlockPinController } from './blocktools/BlockPinTune
  */
 export const FLOW_BLOCK_TOOL_KEYS = [
   'header',
-  'nested-list',
-  'toggle-list',
-  'checklist',
+  'list-item',
   'quote',
   'code',
   'table',
@@ -108,9 +104,9 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
       shortcut: 'CMD+SHIFT+H',
     },
     // The key must equal the stored block type (see FLOW_BLOCK_TOOL_KEYS).
-    'nested-list': { class: NestedList, inlineToolbar: true, shortcut: 'CMD+SHIFT+L' },
-    'toggle-list': { class: ToggleList, inlineToolbar: true, shortcut: 'CMD+SHIFT+O' },
-    checklist: { class: NestedChecklist, inlineToolbar: false, shortcut: 'CMD+SHIFT+C' },
+    // One block per list item; the marker (bullet/ordered/check/toggle) lives
+    // in the block data.
+    'list-item': { class: ListItem, inlineToolbar: true, shortcut: 'CMD+SHIFT+L' },
     quote: { class: Quote, inlineToolbar: true, shortcut: 'CMD+SHIFT+Q' },
     code: { class: CodeWithLang, shortcut: 'CMD+SHIFT+K' },
     table: { class: Table, shortcut: 'CMD+SHIFT+T' },

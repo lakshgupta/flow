@@ -43,7 +43,7 @@ import (
 //	8 — added pinned_blocks for pinned-block bookmarks, and backfilled
 //	    per-block identity/creation metadata (`tunes.flowBlock`) into every
 //	    stored block so legacy content can be pinned and grouped by date.
-const schemaVersion = 8
+const schemaVersion = 9
 
 // schemaMigration is one ordered schema step. Steps run inside a single
 // transaction and each applied version is recorded, so the bookkeeping shows
@@ -63,6 +63,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 6, apply: migrateToVersion6},
 	{version: 7, apply: migrateToVersion7},
 	{version: 8, apply: migrateToVersion8},
+	{version: 9, apply: migrateToVersion9},
 }
 
 // migrateToVersion2 adds the document path and preserved frontmatter columns.
@@ -193,6 +194,88 @@ func migrateToVersion8(transaction *sql.Tx) error {
 	return nil
 }
 
+// migrateToVersion9 replaces the nested-tree list block shapes with one
+// `list-item` block per item. Documents and revisions are rewritten in place;
+// the first split item keeps the legacy block id and tune data, so pins on a
+// whole list resolve to its first item. The rewrite is idempotent because
+// `list-item` blocks are left untouched.
+func migrateToVersion9(transaction *sql.Tx) error {
+	documents, err := transaction.Query(`SELECT id, created_at, body_json FROM documents`)
+	if err != nil {
+		return fmt.Errorf("read documents for list items: %w", err)
+	}
+	type bodyRow struct {
+		id        string
+		createdAt string
+		body      string
+	}
+	var documentBodies []bodyRow
+	for documents.Next() {
+		var row bodyRow
+		if err := documents.Scan(&row.id, &row.createdAt, &row.body); err != nil {
+			_ = documents.Close()
+			return fmt.Errorf("scan document for list items: %w", err)
+		}
+		documentBodies = append(documentBodies, row)
+	}
+	if err := documents.Err(); err != nil {
+		_ = documents.Close()
+		return fmt.Errorf("iterate documents for list items: %w", err)
+	}
+	_ = documents.Close()
+
+	for _, row := range documentBodies {
+		body, changed, err := splitLegacyListBlocks([]byte(row.body), row.createdAt)
+		if err != nil {
+			return fmt.Errorf("split list blocks for %s: %w", row.id, err)
+		}
+		if !changed {
+			continue
+		}
+		if _, err := transaction.Exec(`UPDATE documents SET body_json = ? WHERE id = ?`, string(body), row.id); err != nil {
+			return fmt.Errorf("write list blocks for %s: %w", row.id, err)
+		}
+	}
+
+	revisions, err := transaction.Query(`SELECT id, created_at, body_json FROM document_revisions`)
+	if err != nil {
+		return fmt.Errorf("read revisions for list items: %w", err)
+	}
+	type revisionRow struct {
+		id        int64
+		createdAt string
+		body      string
+	}
+	var revisionBodies []revisionRow
+	for revisions.Next() {
+		var row revisionRow
+		if err := revisions.Scan(&row.id, &row.createdAt, &row.body); err != nil {
+			_ = revisions.Close()
+			return fmt.Errorf("scan revision for list items: %w", err)
+		}
+		revisionBodies = append(revisionBodies, row)
+	}
+	if err := revisions.Err(); err != nil {
+		_ = revisions.Close()
+		return fmt.Errorf("iterate revisions for list items: %w", err)
+	}
+	_ = revisions.Close()
+
+	for _, row := range revisionBodies {
+		body, changed, err := splitLegacyListBlocks([]byte(row.body), row.createdAt)
+		if err != nil {
+			return fmt.Errorf("split list blocks in revision %d: %w", row.id, err)
+		}
+		if !changed {
+			continue
+		}
+		if _, err := transaction.Exec(`UPDATE document_revisions SET body_json = ? WHERE id = ?`, string(body), row.id); err != nil {
+			return fmt.Errorf("write list blocks in revision %d: %w", row.id, err)
+		}
+	}
+	return nil
+}
+
 // pinnedBlocksTableSQL creates the pin table. Shared by the initial schema and
 // the v8 migration so a fresh database and a migrated one agree.
 const pinnedBlocksTableSQL = `
@@ -239,6 +322,11 @@ CREATE TABLE IF NOT EXISTS workspace_config (
 // schemaSQL creates the canonical store schema. It is executed inside a single
 // transaction and is written with IF NOT EXISTS so a partially applied schema
 // can be completed idempotently.
+//
+//	9 — one list item per block. Every `nested-list`, `checklist` and
+//	    `toggle-list` block in documents and revisions is split into `list-item`
+//	    blocks (marker, depth, content, checked, collapsed). The first item
+//	    keeps the legacy block id and tunes so existing pins follow it.
 //
 // `documents.body_json` holds Editor.js block data; `content_format` records
 // how to interpret it. The workspace configuration and layout tables hold user
