@@ -59,7 +59,7 @@ Layout rules:
 `flow service` opens a desktop-oriented three-panel workspace in the browser.
 
 - The left rail contains search, Home, and the visible graph tree.
-- Search returns a mixed list with explicit type labels such as `Home`, `Note`, `Task`, and `Command`.
+- The Search panel accepts one Elasticsearch-style query string across titles, descriptions, labels, bodies, graph paths, ids, task status, and command names. Results are ranked by field relevance and carry explicit type labels such as `Home`, `Note`, `Task`, and `Command`.
 - The middle panel shows Home by default and switches to the selected graph canvas when you choose a graph.
 - Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so graph and document changes are reflected.
 - While a workspace switch is in flight, the bottom of the left sidebar shows `Loading workspace...` until the refreshed workspace snapshot is applied.
@@ -278,7 +278,7 @@ Core commands:
 - `flow roadmap [--graph <slug>] [--next] [--claim] [--session <token>] [--stale-hours <n>] [--json]`
   - Roadmap summary across development graphs: per-feature progress and readiness gaps, plus the next-ready queue ordered by dependency layer. `--next` prints a full execution packet for the next ready task; `--claim` atomically claims it (status `Running`, session stamped); stale claims surface resume/revert/handoff options instead of blocking.
 - `flow search [--limit <n>] [--graph <graph>] [--feature <feature>] [--type <note|task|command>] [--tag <tag>] [--title <text>] [--description <text>] [--content <text>] [--compact] [query]`
-  - Indexed search with field filters and optional compact ID-only output.
+  - Indexed search using an Elasticsearch-style query string (`title:parser AND -label:archive`, `"retry budget"`, `status:Done AND updated:[2026-09-01 TO *]`, `_exists_:description`). Field filters and the graph/feature/type constraints combine with the query using AND and are applied before `--limit`; `--compact` prints IDs only.
 - `flow run <command-id-or-short-name> [task] [--list]`
   - Runs a command document: the default Taskfile task, a named task, or the task list with `--list`. Legacy `run` command nodes execute their single shell step.
 
@@ -330,10 +330,11 @@ Agent-oriented usage patterns:
   - `flow search --tag planning --type task --compact`
 - Pull only the lines needed for edit context:
   - `flow node content --id task-1 --line-start 80 --line-end 120`
-- Use field filters before opening full node views:
-  - `flow search --title parser --graph development/parser`
-  - `flow search --description migration --feature development`
-  - `flow search --content "retry budget" --type note`
+- Use a query expression before opening full node views:
+  - `flow search 'title:parser' --graph development/parser`
+  - `flow search 'description:migration' --feature development`
+  - `flow search '"retry budget"' --type note`
+  - `flow search 'status:Done AND -label:archive' --compact`
 
 ## Local Development
 

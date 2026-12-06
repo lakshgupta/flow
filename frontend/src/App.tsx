@@ -40,7 +40,6 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/s
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import { buildSearchRequestPath, requestJSON, isDocumentConflict, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
-import type { SearchFilters } from "./lib/api";
 import { getWailsCreate, getWailsCreateGraph, getWailsDelete, getWailsDeleteGraph, getWailsMerge, getWailsRenameGraph, getWailsUpdate, getWailsUpdateGraphCanvasDisabled, getWailsUpdateGraphColor, getWailsUpdateHome, type WailsUpdateDocumentPatch } from "./lib/imageUploader";
 import { useGraphCanvasSurfaceActions } from "./hooks/useGraphCanvasSurfaceActions";
 import { useHomeSurfaceActions } from "./hooks/useHomeSurfaceActions";
@@ -346,20 +345,8 @@ function FlowApp() {
   const [threadFormStates, setThreadFormStates] = useState<Record<string, DocumentFormState>>({});
   const [threadAssetsById, setThreadAssetsById] = useState<Record<string, ThreadAssetEntry>>({});
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [searchTagQuery, setSearchTagQuery] = useState<string>("");
-  const [searchTitleQuery, setSearchTitleQuery] = useState<string>("");
-  const [searchDescriptionQuery, setSearchDescriptionQuery] = useState<string>("");
-  const [searchContentQuery, setSearchContentQuery] = useState<string>("");
   const deferredSearchQuery = useDeferredValue(searchQuery.trim());
-  const deferredSearchTagQuery = useDeferredValue(searchTagQuery.trim());
-  const deferredSearchTitleQuery = useDeferredValue(searchTitleQuery.trim());
-  const deferredSearchDescriptionQuery = useDeferredValue(searchDescriptionQuery.trim());
-  const deferredSearchContentQuery = useDeferredValue(searchContentQuery.trim());
-  const hasDeferredSearchFilter = deferredSearchQuery !== ""
-    || deferredSearchTagQuery !== ""
-    || deferredSearchTitleQuery !== ""
-    || deferredSearchDescriptionQuery !== ""
-    || deferredSearchContentQuery !== "";
+  const hasDeferredSearchFilter = deferredSearchQuery !== "";
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
@@ -2350,10 +2337,6 @@ function FlowApp() {
         setSearchError("");
         const response = await requestJSON<SearchResult[]>(buildSearchRequestPath({
           q: deferredSearchQuery,
-          tag: deferredSearchTagQuery,
-          title: deferredSearchTitleQuery,
-          description: deferredSearchDescriptionQuery,
-          content: deferredSearchContentQuery,
         }, 8));
         if (!cancelled) {
           setSearchResults(response);
@@ -2371,14 +2354,7 @@ function FlowApp() {
     return () => {
       cancelled = true;
     };
-  }, [
-    deferredSearchContentQuery,
-    deferredSearchDescriptionQuery,
-    deferredSearchQuery,
-    deferredSearchTagQuery,
-    deferredSearchTitleQuery,
-    hasDeferredSearchFilter,
-  ]);
+  }, [deferredSearchQuery, hasDeferredSearchFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2614,10 +2590,6 @@ function FlowApp() {
     const searchPromise = shouldSearch
       ? requestJSON<SearchResult[]>(buildSearchRequestPath({
           q: deferredSearchQuery,
-          tag: deferredSearchTagQuery,
-          title: deferredSearchTitleQuery,
-          description: deferredSearchDescriptionQuery,
-          content: deferredSearchContentQuery,
         }, 8)).then(
           (value) => ({ ok: true as const, value }),
           (error) => ({ ok: false as const, error }),
@@ -6142,18 +6114,10 @@ function FlowApp() {
           rightRailDocumentActions={rightRailDocumentActions}
           commandRunId={selectedDocument !== null ? activeCommandRunIds[selectedDocument.id] ?? "" : ""}
           searchQuery={searchQuery}
-          searchTagQuery={searchTagQuery}
-          searchTitleQuery={searchTitleQuery}
-          searchDescriptionQuery={searchDescriptionQuery}
-          searchContentQuery={searchContentQuery}
           searchError={searchError}
           hasDeferredSearchFilter={hasDeferredSearchFilter}
           searchResults={searchResults}
           setSearchQuery={setSearchQuery}
-          setSearchTagQuery={setSearchTagQuery}
-          setSearchTitleQuery={setSearchTitleQuery}
-          setSearchDescriptionQuery={setSearchDescriptionQuery}
-          setSearchContentQuery={setSearchContentQuery}
           handleRightRailSearchResultNavigate={handleRightRailSearchResultNavigate}
           calendarDocumentsForDisplay={calendarDocumentsForDisplay}
           calendarFocusDate={calendarFocusDate}

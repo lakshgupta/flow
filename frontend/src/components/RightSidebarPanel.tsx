@@ -40,18 +40,10 @@ type RightSidebarPanelProps = {
   searchQuery: string;
   /** Run id to adopt as the active run in the command tasks panel. */
   commandRunId?: string;
-  searchTagQuery: string;
-  searchTitleQuery: string;
-  searchDescriptionQuery: string;
-  searchContentQuery: string;
   searchError: string;
   hasDeferredSearchFilter: boolean;
   searchResults: SearchResult[];
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchTagQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchTitleQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchDescriptionQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchContentQuery: React.Dispatch<React.SetStateAction<string>>;
   handleRightRailSearchResultNavigate: (result: SearchResult) => void;
   // Calendar
   calendarDocumentsForDisplay: RightRailCalendarPanelProps["documents"];
@@ -96,18 +88,10 @@ function RightSidebarPanelComponent({
   rightRailDocumentActions,
   searchQuery,
   commandRunId = "",
-  searchTagQuery,
-  searchTitleQuery,
-  searchDescriptionQuery,
-  searchContentQuery,
   searchError,
   hasDeferredSearchFilter,
   searchResults,
   setSearchQuery,
-  setSearchTagQuery,
-  setSearchTitleQuery,
-  setSearchDescriptionQuery,
-  setSearchContentQuery,
   handleRightRailSearchResultNavigate,
   calendarDocumentsForDisplay,
   calendarFocusDate,
@@ -186,18 +170,10 @@ function RightSidebarPanelComponent({
         ) : rightPanelTab === "search" ? (
           <RightRailSearchPanel
             searchQuery={searchQuery}
-            searchTagQuery={searchTagQuery}
-            searchTitleQuery={searchTitleQuery}
-            searchDescriptionQuery={searchDescriptionQuery}
-            searchContentQuery={searchContentQuery}
             searchError={searchError}
             hasDeferredSearchFilter={hasDeferredSearchFilter}
             searchResults={searchResults}
             setSearchQuery={setSearchQuery}
-            setSearchTagQuery={setSearchTagQuery}
-            setSearchTitleQuery={setSearchTitleQuery}
-            setSearchDescriptionQuery={setSearchDescriptionQuery}
-            setSearchContentQuery={setSearchContentQuery}
             onResultNavigate={handleRightRailSearchResultNavigate}
           />
         ) : rightPanelTab === "calendar" ? (

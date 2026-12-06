@@ -3078,6 +3078,41 @@ func createHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 	return root
 }
 
+func TestSearchAPISupportsQuerySyntaxAndReportsSyntaxErrors(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphTreeHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	results := performJSONRequest[[]index.SearchResult](t, handler, http.MethodGet, "/api/search?q=type:task%20AND%20title:Build")
+	if len(results) != 1 || results[0].ID != "task-1" {
+		t.Fatalf("search results = %#v, want task-1", results)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/search?q=title:(parser", nil)
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		body, _ := io.ReadAll(recorder.Body)
+		t.Fatalf("status = %d, want 400, body = %s", recorder.Code, string(body))
+	}
+
+	var payload struct {
+		Error    string `json:"error"`
+		Position int    `json:"position"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if !strings.Contains(payload.Error, "missing closing parenthesis") || payload.Position == 0 {
+		t.Fatalf("payload = %#v, want a positioned missing-parenthesis error", payload)
+	}
+}
+
 func createGraphTreeHTTPAPITestWorkspace(t *testing.T) workspace.Root {
 	t.Helper()
 

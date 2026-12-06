@@ -955,6 +955,79 @@ func TestFlowSearchSupportsFiltersAndCompactOutput(t *testing.T) {
 	}
 }
 
+func TestFlowSearchSupportsQuerySyntax(t *testing.T) {
+	rootDir := t.TempDir()
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "notes", "architecture.md"), markdown.NoteDocument{
+		Metadata: markdown.NoteMetadata{
+			CommonFields: markdown.CommonFields{
+				ID:    "note-current",
+				Type:  markdown.NoteType,
+				Graph: "notes",
+				Title: "Architecture",
+				Tags:  []string{"design"},
+			},
+		},
+		Body: "Current architecture notes.\n",
+	})
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "notes", "archive.md"), markdown.NoteDocument{
+		Metadata: markdown.NoteMetadata{
+			CommonFields: markdown.CommonFields{
+				ID:    "note-archived",
+				Type:  markdown.NoteType,
+				Graph: "notes",
+				Title: "Architecture Archive",
+				Tags:  []string{"archive"},
+			},
+		},
+		Body: "Old architecture notes.\n",
+	})
+
+	stdout, stderr := runForTest(t, []string{"search", "--compact", "title:architecture AND -label:archive"}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "note-current") {
+		t.Fatalf("stdout missing note-current, got %q", stdout)
+	}
+	if strings.Contains(stdout, "note-archived") {
+		t.Fatalf("stdout unexpectedly includes note-archived, got %q", stdout)
+	}
+
+	stderr = runExpectErrorForTest(t, []string{"search", "title:(architecture"}, rootDir)
+	if !strings.Contains(stderr, "missing closing parenthesis") {
+		t.Fatalf("stderr = %q, want a positioned syntax error", stderr)
+	}
+}
+
+func TestFlowSearchAppliesGraphFilterBeforeLimit(t *testing.T) {
+	rootDir := t.TempDir()
+	writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "alpha", "zeta.md"), markdown.NoteDocument{
+		Metadata: markdown.NoteMetadata{
+			CommonFields: markdown.CommonFields{ID: "alpha-zeta", Type: markdown.NoteType, Graph: "alpha", Title: "Zeta"},
+		},
+		Body: "Shared keyword.\n",
+	})
+	for index, title := range []string{"Alpha First", "Alpha Second"} {
+		writeDocumentForTest(t, filepath.Join(rootDir, ".flow", "data", "content", "beta", fmt.Sprintf("note-%d.md", index)), markdown.NoteDocument{
+			Metadata: markdown.NoteMetadata{
+				CommonFields: markdown.CommonFields{ID: fmt.Sprintf("beta-%d", index), Type: markdown.NoteType, Graph: "beta", Title: title},
+			},
+			Body: "Shared keyword.\n",
+		})
+	}
+
+	stdout, stderr := runForTest(t, []string{"search", "--graph", "alpha", "--limit", "1", "--compact", "shared"}, rootDir)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "alpha-zeta") {
+		t.Fatalf("stdout = %q, want the graph filter applied before the limit", stdout)
+	}
+	if strings.Contains(stdout, "beta-") {
+		t.Fatalf("stdout = %q, want no beta results", stdout)
+	}
+}
+
 func TestFlowSkillContentReturnsEmbeddedSkill(t *testing.T) {
 	stdout, stderr := runForTest(t, []string{"skill", "content"}, t.TempDir())
 	if stderr != "" {

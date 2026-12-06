@@ -10,35 +10,19 @@ import { Input } from "./ui/input";
 
 export type RightRailSearchPanelProps = {
   searchQuery: string;
-  searchTagQuery: string;
-  searchTitleQuery: string;
-  searchDescriptionQuery: string;
-  searchContentQuery: string;
   searchError: string;
   hasDeferredSearchFilter: boolean;
   searchResults: SearchResult[];
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchTagQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchTitleQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchDescriptionQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSearchContentQuery: React.Dispatch<React.SetStateAction<string>>;
   onResultNavigate: (result: SearchResult) => void;
 };
 
 function RightRailSearchPanelComponent({
   searchQuery,
-  searchTagQuery,
-  searchTitleQuery,
-  searchDescriptionQuery,
-  searchContentQuery,
   searchError,
   hasDeferredSearchFilter,
   searchResults,
   setSearchQuery,
-  setSearchTagQuery,
-  setSearchTitleQuery,
-  setSearchDescriptionQuery,
-  setSearchContentQuery,
   onResultNavigate,
 }: RightRailSearchPanelProps) {
   return (
@@ -52,41 +36,42 @@ function RightRailSearchPanelComponent({
         <div className="right-search-field">
           <Search aria-hidden="true" className="right-search-icon" size={16} />
           <Input
-            aria-label="Search all fields"
+            aria-label="Search workspace"
             autoFocus
             className="shell-search-input shell-search-input-with-icon"
-            placeholder="Any field"
+            placeholder="Search — title:parser -label:archive"
+            spellCheck={false}
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
           />
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input
-            aria-label="Search by tag"
-            placeholder="Tag"
-            value={searchTagQuery}
-            onChange={(event) => setSearchTagQuery(event.target.value)}
-          />
-          <Input
-            aria-label="Search by title"
-            placeholder="Title"
-            value={searchTitleQuery}
-            onChange={(event) => setSearchTitleQuery(event.target.value)}
-          />
-          <Input
-            aria-label="Search by description"
-            placeholder="Description"
-            value={searchDescriptionQuery}
-            onChange={(event) => setSearchDescriptionQuery(event.target.value)}
-          />
-          <Input
-            aria-label="Search by content"
-            placeholder="Content"
-            value={searchContentQuery}
-            onChange={(event) => setSearchContentQuery(event.target.value)}
-          />
-        </div>
-        {searchError !== "" ? <p className="status-line status-line-error">{searchError}</p> : null}
+        <details className="search-query-help">
+          <summary>Query syntax</summary>
+          <div className="search-query-help-body">
+            <p>
+              Fields: <code>title</code> <code>body</code> <code>label</code>{" "}
+              <code>description</code> <code>type</code> <code>graph</code>{" "}
+              <code>feature</code> <code>path</code> <code>id</code> <code>status</code>{" "}
+              <code>name</code> <code>created</code> <code>updated</code>
+            </p>
+            <p>
+              Operators: <code>AND</code> <code>OR</code> <code>NOT</code>{" "}
+              <code>+require</code> <code>-exclude</code> <code>( )</code>{" "}
+              <code>&quot;phrase&quot;</code> <code>wild*</code>{" "}
+              <code>created:[2026-09-01 TO *]</code>
+            </p>
+            <p className="search-query-help-example">
+              Try <code>title:parser -label:archive</code> or{" "}
+              <code>status:Done AND updated:[2026-09-01 TO *]</code>. Bare terms match any
+              field and default to OR; use <code>+</code> or <code>AND</code> to require them.
+            </p>
+          </div>
+        </details>
+        {searchError !== "" ? (
+          <p className="status-line status-line-error" role="alert">
+            {searchError}
+          </p>
+        ) : null}
         {hasDeferredSearchFilter ? (
           <div className="search-results">
             {searchResults.length === 0 ? (

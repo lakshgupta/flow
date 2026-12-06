@@ -28,6 +28,7 @@ import (
 	"github.com/lex/flow/internal/graph"
 	"github.com/lex/flow/internal/index"
 	"github.com/lex/flow/internal/markdown"
+	"github.com/lex/flow/internal/searchquery"
 	"github.com/lex/flow/internal/store"
 	"github.com/lex/flow/internal/workspace"
 )
@@ -2252,6 +2253,9 @@ func (handler *apiHandler) handleSearch(writer http.ResponseWriter, request *htt
 		Title:       strings.TrimSpace(request.URL.Query().Get("title")),
 		Description: strings.TrimSpace(request.URL.Query().Get("description")),
 		Content:     strings.TrimSpace(request.URL.Query().Get("content")),
+		Graph:       strings.TrimSpace(request.URL.Query().Get("graph")),
+		Feature:     strings.TrimSpace(request.URL.Query().Get("feature")),
+		Type:        strings.TrimSpace(request.URL.Query().Get("type")),
 	}
 
 	limit := 10
@@ -2262,11 +2266,25 @@ func (handler *apiHandler) handleSearch(writer http.ResponseWriter, request *htt
 			return
 		}
 
+		if parsedLimit <= 0 {
+			writeError(writer, http.StatusBadRequest, "limit must be positive")
+			return
+		}
+
 		limit = parsedLimit
 	}
 
 	results, err := index.SearchWorkspaceWithFilters(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, filters, limit)
 	if err != nil {
+		var syntaxErr *searchquery.SyntaxError
+		if errors.As(err, &syntaxErr) {
+			writeJSON(writer, http.StatusBadRequest, map[string]any{
+				"error":    syntaxErr.Error(),
+				"position": syntaxErr.Position,
+			})
+			return
+		}
+
 		status := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "must not be empty") {
 			status = http.StatusBadRequest

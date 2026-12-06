@@ -141,7 +141,7 @@ All bodies are Editor.js block JSON in `documents.body_json`; `content_format` r
 
 `internal/index` owns the derived index (`.flow/config/flow.index`), a projection built from `flow.db`:
 
-* full-text + filtered search
+* full-text + filtered search with an Elasticsearch-style query grammar (`title:parser AND -label:archive`, phrases, wildcards, ranges, `_exists_`)
 * graph tree & canvas projections (the positions/viewports they render live in the store)
 * layered task/command views
 * node-centric reads, edge/neighbor lookups

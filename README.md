@@ -223,7 +223,7 @@ flow create task --file implement --graph development/001 --title "Implement" --
 flow create command --file build --graph development/001 --name build --run "go build ./cmd/flow"
 flow update --path data/content/development/001/implement.md --status Done
 flow delete --path data/content/development/001/implement.md --force
-flow search parser --tag planning --type note --compact
+flow search 'title:parser AND -label:archive' --type note --compact
 
 # Nodes and graph
 flow node list --feature development --status Ready --compact

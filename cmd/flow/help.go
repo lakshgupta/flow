@@ -302,6 +302,15 @@ func writeExportHelp(w io.Writer) {
 
 func writeSearchHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow search [query] [--limit <n>] [--graph <graph>] [--feature <feature>] [--type <type>] [--tag <tag>] [--title <text>] [--description <text>] [--content <text>] [--compact]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The query uses Elasticsearch-style query string syntax:")
+	fmt.Fprintln(w, "  fields     title, body/content, label/tag, description, type, graph, feature, path, id, status, name, run, created, updated")
+	fmt.Fprintln(w, "  operators  AND, OR, NOT, &&, ||, !, +required, -excluded, parentheses")
+	fmt.Fprintln(w, "  phrases    \"retry budget\"      wildcards  par*      ranges  created:[2026-09-01 TO *]")
+	fmt.Fprintln(w, "  examples   flow search 'title:parser AND -label:archive'")
+	fmt.Fprintln(w, "             flow search 'status:Done AND updated:[2026-09-01 TO *]'")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Bare terms match any text field and default to OR, as in Elasticsearch; use + or AND to require them.")
 }
 
 func writeRunHelp(w io.Writer) {

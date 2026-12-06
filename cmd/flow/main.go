@@ -2101,45 +2101,18 @@ func runSearch(global bool, args []string, env commandEnv) error {
 		Title:       strings.TrimSpace(*title),
 		Description: strings.TrimSpace(*description),
 		Content:     strings.TrimSpace(*content),
+		Graph:       strings.TrimSpace(*graph),
+		Feature:     strings.TrimSpace(*feature),
+		Type:        strings.TrimSpace(*documentType),
 	}
 
-	if strings.TrimSpace(filters.Any) == "" && strings.TrimSpace(filters.Tag) == "" && strings.TrimSpace(filters.Title) == "" && strings.TrimSpace(filters.Description) == "" && strings.TrimSpace(filters.Content) == "" {
-		return fmt.Errorf("flow search requires a query or at least one filter (--tag, --title, --description, --content)")
+	if !filters.HasAny() {
+		return fmt.Errorf("flow search requires a query or at least one filter (--graph, --feature, --type, --tag, --title, --description, --content)")
 	}
 
 	results, err := index.SearchWorkspaceWithFilters(root.IndexPath, root.FlowPath, filters, *limit)
 	if err != nil {
 		return err
-	}
-
-	if *graph != "" {
-		filtered := make([]index.SearchResult, 0, len(results))
-		for _, result := range results {
-			if result.Graph == *graph {
-				filtered = append(filtered, result)
-			}
-		}
-		results = filtered
-	}
-
-	if *feature != "" {
-		filtered := make([]index.SearchResult, 0, len(results))
-		for _, result := range results {
-			if result.FeatureSlug == *feature {
-				filtered = append(filtered, result)
-			}
-		}
-		results = filtered
-	}
-
-	if *documentType != "" {
-		filtered := make([]index.SearchResult, 0, len(results))
-		for _, result := range results {
-			if result.Type == *documentType {
-				filtered = append(filtered, result)
-			}
-		}
-		results = filtered
 	}
 
 	if len(results) == 0 {

@@ -7,7 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lex/flow/internal/searchquery"
 )
+
+// maxSearchLimit caps how many results one search may return.
+const maxSearchLimit = 100
 
 // rebuildMu serializes every mutation of the derived index: the store-backed
 // RebuildFromWorkspaceDocuments, the lazy rebuild behind ensureIndexExists, and the
@@ -88,13 +93,18 @@ type DocumentParseFailure struct {
 }
 
 // SearchFilters constrains search matches to one or more fields.
-// Non-empty fields are combined with logical AND.
+// Non-empty fields are combined with logical AND. Any holds the query grammar
+// (see internal/searchquery); the remaining fields are the legacy per-field
+// filters and exact graph/feature/type constraints.
 type SearchFilters struct {
 	Any         string
 	Tag         string
 	Title       string
 	Description string
 	Content     string
+	Graph       string
+	Feature     string
+	Type        string
 }
 
 func (filters SearchFilters) normalized() SearchFilters {
@@ -104,12 +114,20 @@ func (filters SearchFilters) normalized() SearchFilters {
 		Title:       strings.TrimSpace(filters.Title),
 		Description: strings.TrimSpace(filters.Description),
 		Content:     strings.TrimSpace(filters.Content),
+		Graph:       strings.TrimSpace(filters.Graph),
+		Feature:     strings.TrimSpace(filters.Feature),
+		Type:        strings.TrimSpace(filters.Type),
 	}
 }
 
 func (filters SearchFilters) hasAny() bool {
 	normalized := filters.normalized()
-	return normalized.Any != "" || normalized.Tag != "" || normalized.Title != "" || normalized.Description != "" || normalized.Content != ""
+	return normalized.Any != "" || normalized.Tag != "" || normalized.Title != "" || normalized.Description != "" || normalized.Content != "" || normalized.Graph != "" || normalized.Feature != "" || normalized.Type != ""
+}
+
+// HasAny reports whether at least one query or filter would constrain a search.
+func (filters SearchFilters) HasAny() bool {
+	return filters.hasAny()
 }
 
 // SearchWorkspace queries the workspace index and rebuilds it first when the derived
@@ -233,6 +251,9 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 	if limit <= 0 {
 		limit = 10
 	}
+	if limit > maxSearchLimit {
+		limit = maxSearchLimit
+	}
 
 	database, release, err := acquireIndexDB(indexPath)
 	if err != nil {
@@ -240,76 +261,71 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 	}
 	defer release()
 
-	whereParts := make([]string, 0, 5)
-	whereArgs := make([]any, 0, 16)
+	whereParts := make([]string, 0, 8)
+	whereArgs := make([]any, 0, 24)
 
+	compiled := searchquery.Compiled{}
 	if normalizedFilters.Any != "" {
-		normalizedAny := strings.ToLower(normalizedFilters.Any)
-		likeAny := "%" + normalizedAny + "%"
-
-		whereParts = append(whereParts, `(lower(id) LIKE ?
-			OR lower(type) LIKE ?
-			OR lower(feature_slug) LIKE ?
-			OR lower(graph) LIKE ?
-			OR lower(title) LIKE ?
-			OR lower(description_text) LIKE ?
-			OR lower(path) LIKE ?
-			OR lower(body_text) LIKE ?)`)
-		for i := 0; i < 8; i++ {
-			whereArgs = append(whereArgs, likeAny)
+		query, parseErr := searchquery.Parse(normalizedFilters.Any)
+		if parseErr != nil {
+			return nil, parseErr
 		}
+		compiled, parseErr = searchquery.Compile(query)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+
+		whereParts = append(whereParts, "("+compiled.Where+")")
+		whereArgs = append(whereArgs, compiled.Args...)
 	}
 
 	if normalizedFilters.Tag != "" {
-		tagLike := "%" + strings.ToLower(normalizedFilters.Tag) + "%"
-		whereParts = append(whereParts, "lower(tags_json) LIKE ?")
-		whereArgs = append(whereArgs, tagLike)
+		whereParts = append(whereParts, "lower(tags_json) LIKE ? ESCAPE '\\'")
+		whereArgs = append(whereArgs, likeContains(normalizedFilters.Tag))
 	}
 
 	if normalizedFilters.Title != "" {
-		titleLike := "%" + strings.ToLower(normalizedFilters.Title) + "%"
-		whereParts = append(whereParts, "lower(title) LIKE ?")
-		whereArgs = append(whereArgs, titleLike)
+		whereParts = append(whereParts, "lower(title) LIKE ? ESCAPE '\\'")
+		whereArgs = append(whereArgs, likeContains(normalizedFilters.Title))
 	}
 
 	if normalizedFilters.Description != "" {
-		descriptionLike := "%" + strings.ToLower(normalizedFilters.Description) + "%"
-		whereParts = append(whereParts, "lower(description_text) LIKE ?")
-		whereArgs = append(whereArgs, descriptionLike)
+		whereParts = append(whereParts, "lower(description_text) LIKE ? ESCAPE '\\'")
+		whereArgs = append(whereArgs, likeContains(normalizedFilters.Description))
 	}
 
 	if normalizedFilters.Content != "" {
-		contentLike := "%" + strings.ToLower(normalizedFilters.Content) + "%"
-		whereParts = append(whereParts, "lower(body_text) LIKE ?")
-		whereArgs = append(whereArgs, contentLike)
+		whereParts = append(whereParts, "lower(body_text) LIKE ? ESCAPE '\\'")
+		whereArgs = append(whereArgs, likeContains(normalizedFilters.Content))
 	}
 
-	orderParts := []string{"title", "path"}
-	orderArgs := make([]any, 0, 7)
-
-	if normalizedFilters.Any != "" {
-		normalizedAny := strings.ToLower(normalizedFilters.Any)
-		likeAny := "%" + normalizedAny + "%"
-		orderParts = append([]string{
-			"CASE WHEN lower(title) = ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(id) = ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(title) LIKE ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(description_text) LIKE ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(id) LIKE ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(path) LIKE ? THEN 0 ELSE 1 END",
-			"CASE WHEN lower(body_text) LIKE ? THEN 1 ELSE 0 END",
-		}, orderParts...)
-
-		orderArgs = append(orderArgs,
-			normalizedAny,
-			normalizedAny,
-			likeAny,
-			likeAny,
-			likeAny,
-			likeAny,
-			likeAny,
-		)
+	if normalizedFilters.Graph != "" {
+		whereParts = append(whereParts, "graph = ?")
+		whereArgs = append(whereArgs, normalizedFilters.Graph)
 	}
+
+	if normalizedFilters.Feature != "" {
+		whereParts = append(whereParts, "feature_slug = ?")
+		whereArgs = append(whereArgs, normalizedFilters.Feature)
+	}
+
+	if normalizedFilters.Type != "" {
+		whereParts = append(whereParts, "lower(type) = ?")
+		whereArgs = append(whereArgs, strings.ToLower(normalizedFilters.Type))
+	}
+
+	whereClause := "1 = 1"
+	if len(whereParts) > 0 {
+		whereClause = strings.Join(whereParts, "\n\t\t\tAND ")
+	}
+
+	orderParts := make([]string, 0, 3)
+	orderArgs := make([]any, 0, 24)
+	if compiled.Score != "" {
+		orderParts = append(orderParts, compiled.Score+" DESC")
+		orderArgs = append(orderArgs, compiled.ScoreArgs...)
+	}
+	orderParts = append(orderParts, "title", "path")
 
 	statement := fmt.Sprintf(`
 		SELECT id, type, feature_slug, graph, title, description_text, path, body_text
@@ -317,7 +333,7 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 		WHERE %s
 		ORDER BY %s
 		LIMIT ?`,
-		strings.Join(whereParts, " AND\n\t\t\t"),
+		whereClause,
 		strings.Join(orderParts, ",\n\t\t\t"),
 	)
 
@@ -330,7 +346,10 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 	}
 	defer rows.Close()
 
-	snippetQuery := snippetQueryForFilters(normalizedFilters)
+	snippetQuery := compiled.SnippetTerm
+	if snippetQuery == "" {
+		snippetQuery = snippetQueryForFilters(normalizedFilters)
+	}
 	results := []SearchResult{}
 	for rows.Next() {
 		var result SearchResult
@@ -357,6 +376,12 @@ func SearchWithFilters(indexPath string, filters SearchFilters, limit int) ([]Se
 	}
 
 	return results, nil
+}
+
+// likeContains builds an escaped substring LIKE pattern for a legacy filter.
+func likeContains(value string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(strings.TrimSpace(value)))
+	return "%" + escaped + "%"
 }
 
 func snippetQueryForFilters(filters SearchFilters) string {

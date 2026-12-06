@@ -2,22 +2,19 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { buildSearchRequestPath, isDocumentConflict, loadWorkspaceSnapshot, requestJSON } from "./api";
 
 describe("buildSearchRequestPath", () => {
-  it("builds path with all filters trimmed", () => {
-    const path = buildSearchRequestPath({ q: " foo ", tag: " bar ", title: "  ", description: "desc", content: "" }, 8);
-    expect(path).toContain("q=foo");
-    expect(path).toContain("tag=bar");
-    expect(path).toContain("description=desc");
-    expect(path).not.toContain("title=");
+  it("builds a query path with the trimmed query", () => {
+    const path = buildSearchRequestPath({ q: " title:parser AND -label:archive " }, 8);
+    expect(path).toContain("q=title%3Aparser+AND+-label%3Aarchive");
     expect(path).toContain("limit=8");
   });
 
-  it("handles empty filters", () => {
-    const path = buildSearchRequestPath({ q: "", tag: "", title: "", description: "", content: "" }, 10);
+  it("keeps an empty query out of the path", () => {
+    const path = buildSearchRequestPath({ q: "   " }, 10);
     expect(path).toBe("/api/search?limit=10");
   });
 
   it("encodes special characters", () => {
-    const path = buildSearchRequestPath({ q: "a&b", tag: "", title: "", description: "", content: "" }, 5);
+    const path = buildSearchRequestPath({ q: "a&b" }, 5);
     expect(path).toContain("q=a%26b");
   });
 });
