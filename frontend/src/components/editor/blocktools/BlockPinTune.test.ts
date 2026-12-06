@@ -61,6 +61,26 @@ describe('BlockPinTune', () => {
     expect(controller.toggle).toHaveBeenCalledWith('block-1', false)
   })
 
+  it('mints identity when the settings menu renders, not when the tune is constructed', () => {
+    const metadataMinted = vi.fn()
+    const controller = {
+      isPinned: vi.fn(() => false),
+      toggle: vi.fn(async () => false),
+      metadataMinted,
+    }
+    const tune = new BlockPinTune({
+      api: { blocks: { getCurrentBlockIndex: () => 2 } },
+      config: { controller },
+      data: undefined,
+    })
+    expect(metadataMinted).not.toHaveBeenCalled()
+
+    const button = tune.render()
+    expect(metadataMinted).toHaveBeenCalledTimes(1)
+    expect(metadataMinted.mock.calls[0]?.[1]).toBe(2)
+    expect(button.dataset.flowBlockId).toBe(metadataMinted.mock.calls[0]?.[0])
+  })
+
   it('is inert without a controller', () => {
     const tune = new BlockPinTune({ data: { blockId: 'block-2', createdAt: '2026-01-01T00:00:00Z' } })
     const button = tune.render()

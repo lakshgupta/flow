@@ -23,7 +23,7 @@ import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
-import { ensureBlockMetadata, type BlockPinController } from './blocktools/BlockPinTune'
+import type { BlockPinController } from './blocktools/BlockPinTune'
 import { loadPinnedBlockIds, pinBlock, unpinBlock } from '../../lib/api'
 import { documentBlocksContentKey } from '../../lib/saveGate'
 import {
@@ -254,19 +254,6 @@ function syncPinnedBlockDecorations(holder: HTMLElement | null, pinnedIds: Set<s
   })
 }
 
-/** Local copy of blocks carrying durable metadata for rendering. Opening a
- *  document mints ids here without notifying the parent, so it does not save;
- *  the id is persisted by the first edit or an explicit pin. */
-function withBlockMetadata(blocks: FlowBlock[]): FlowBlock[] {
-  return blocks.map((block) => {
-    const tunes = (block.tunes ?? {}) as Record<string, unknown>
-    return {
-      ...block,
-      tunes: { ...tunes, flowBlock: ensureBlockMetadata(tunes.flowBlock) },
-    }
-  })
-}
-
 function stampBlockIds(holder: HTMLElement, blocks: FlowBlock[]): void {
   const elements = holder.querySelectorAll<HTMLElement>('.ce-block')
   elements.forEach((element, index) => {
@@ -445,6 +432,12 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       syncPinnedBlockDecorations(editorHolderRef.current, pinnedBlockIdsRef.current)
       window.dispatchEvent(new Event('flow:pins-changed'))
       return nextPinned
+    },
+    metadataMinted: (blockId, blockIndex) => {
+      const holder = editorHolderRef.current
+      const block = holder?.querySelectorAll<HTMLElement>('.ce-block')[blockIndex]
+      if (block === undefined) return
+      block.dataset.flowBlockId = blockId
     },
   }).current
 
@@ -625,10 +618,6 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   useEffect(() => subscribeBlockScrollTarget(() => tryScrollToPendingBlock()), [tryScrollToPendingBlock])
 
   const renderIntoEditor = useCallback((editorInstance: EditorJS, nextBlocks: FlowBlock[]): Promise<void> => {
-    // Only pin-enabled editors need durable block ids and creation times.
-    const renderBlocks = pinDocumentIdRef.current === undefined || pinDocumentIdRef.current === ''
-      ? nextBlocks
-      : withBlockMetadata(nextBlocks)
     const run = async (): Promise<void> => {
       // A queued render outlives its editor when the host remounts or tears
       // down; rendering into a destroyed instance throws (`Can't find a Block
@@ -636,7 +625,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       if (editorRef.current !== editorInstance) return
       // Reference changes are part of the rendered result, so they belong in
       // the identity: same blocks plus the same resolved references is a no-op.
-      const key = `${serializeBlocks(renderBlocks)}::${inlineReferenceRenderKeyRef.current}`
+      const key = `${serializeBlocks(nextBlocks)}::${inlineReferenceRenderKeyRef.current}`
       // A remount (StrictMode runs effects twice; a pane can remount too) makes
       // a brand-new Editor.js instance whose holder is empty — the previous
       // instance's key must never suppress its first render.
@@ -654,7 +643,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           // The editor owns whatever objects it renders: some tools (for
           // example `list-item`) write into the data they were given, so a
           // copy keeps those mutations out of the caller's block state.
-          blocks: cloneBlocks(resolveReferenceBlocks(renderBlocks, inlineReferencesRef.current)),
+          blocks: cloneBlocks(resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current)),
         } as never)
       } finally {
         contentRenderingRef.current -= 1
@@ -666,7 +655,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // Tag rendered blocks with their durable ids so a pin can scroll here,
       // then satisfy any reveal request that arrived while this render ran.
       if (holder !== null) {
-        stampBlockIds(holder, renderBlocks)
+        stampBlockIds(holder, nextBlocks)
         syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
         decorateListItems(holder)
         tryScrollToPendingBlock()

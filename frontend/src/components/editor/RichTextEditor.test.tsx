@@ -278,6 +278,18 @@ describe('RichTextEditor (Editor.js shell)', () => {
     ])
   })
 
+  it('does not mint block metadata just by rendering a pin-enabled document', async () => {
+    const onChange = vi.fn()
+    render(
+      <RichTextEditor ref={{ current: null }} pinDocumentId="doc-1" value="# Title" onChange={onChange} />,
+    )
+    await makeReady()
+    expect(fakeEditorInstances[0].savedBlocks).toEqual([
+      { type: 'header', data: { text: 'Title', level: 1 } },
+    ])
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('mounts from stored block JSON without parsing markdown', async () => {
     // A rawMarkdown block proves the editor never went through markdown: this
     // content round-trips as a header when parsed from markdown, but arrives

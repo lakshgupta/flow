@@ -17,6 +17,9 @@ export type BlockPinController = {
   isPinned: (blockId: string) => boolean
   /** Returns the resulting pinned state, so the menu label flips immediately. */
   toggle: (blockId: string, nextPinned: boolean) => Promise<boolean>
+  /** Told when a menu render mints this block's identity, so the editor can
+   *  tag the block element without waiting for a content save. */
+  metadataMinted?: (blockId: string, blockIndex: number) => void
 }
 
 export type BlockPinTuneConfig = {
@@ -53,7 +56,7 @@ export function ensureBlockMetadata(
 }
 
 type TuneConstructorArgs = {
-  api?: unknown
+  api?: { blocks?: { getCurrentBlockIndex?: () => number } }
   config?: BlockPinTuneConfig
   data?: unknown
 }
@@ -63,19 +66,30 @@ export class BlockPinTune {
     return true
   }
 
-  private readonly metadata: FlowBlockMetadata
+  private readonly initialMetadata: unknown
+  private metadata: FlowBlockMetadata | null = null
   private readonly controller?: BlockPinController
+  private readonly api?: TuneConstructorArgs['api']
   private item: HTMLDivElement | null = null
   private title: HTMLDivElement | null = null
 
-  constructor({ config, data }: TuneConstructorArgs) {
+  constructor({ api, config, data }: TuneConstructorArgs) {
     this.controller = config?.controller
-    this.metadata = ensureBlockMetadata(data)
+    this.api = api
+    this.initialMetadata = data
+  }
+
+  /** Identity is minted on the first save or menu render, never on mount. */
+  private metadataForUse(): FlowBlockMetadata {
+    if (this.metadata === null) {
+      this.metadata = ensureBlockMetadata(this.initialMetadata)
+    }
+    return this.metadata
   }
 
   /** Persist identity and creation time with the block. */
   save(): FlowBlockMetadata {
-    return { ...this.metadata }
+    return { ...this.metadataForUse() }
   }
 
   /**
@@ -83,6 +97,13 @@ export class BlockPinTune {
    * type, spacing and hover treatment as the built-in settings items.
    */
   render(): HTMLElement {
+    // Opening the block settings menu is the first moment this identity is
+    // needed: mint it here instead of for every block during render.
+    const metadata = this.metadataForUse()
+    const blockIndex = this.api?.blocks?.getCurrentBlockIndex?.()
+    if (blockIndex !== undefined && blockIndex >= 0) {
+      this.controller?.metadataMinted?.(metadata.blockId, blockIndex)
+    }
     const item = document.createElement('div')
     item.className = 'ce-popover-item flow-pin-tune'
     item.dataset.itemType = 'button'
@@ -95,6 +116,7 @@ export class BlockPinTune {
 
     const title = document.createElement('div')
     title.className = 'ce-popover-item__title'
+    item.dataset.flowBlockId = metadata.blockId
 
     item.append(icon, title)
     this.item = item
@@ -114,7 +136,8 @@ export class BlockPinTune {
 
   private renderLabel(): void {
     if (this.item === null || this.title === null) return
-    const pinned = this.controller?.isPinned(this.metadata.blockId) ?? false
+    const metadata = this.metadataForUse()
+    const pinned = this.controller?.isPinned(metadata.blockId) ?? false
     this.title.textContent = pinned ? 'Unpin' : 'Pin'
     this.item.setAttribute('aria-pressed', String(pinned))
     this.item.classList.toggle('ce-popover-item--active', pinned)
@@ -122,10 +145,11 @@ export class BlockPinTune {
 
   private async toggle(): Promise<void> {
     if (this.controller === undefined || this.item === null) return
-    const nextPinned = !this.controller.isPinned(this.metadata.blockId)
+    const metadata = this.metadataForUse()
+    const nextPinned = !this.controller.isPinned(metadata.blockId)
     this.item.classList.add('ce-popover-item--disabled')
     try {
-      const result = await this.controller.toggle(this.metadata.blockId, nextPinned)
+      const result = await this.controller.toggle(metadata.blockId, nextPinned)
       if (this.title !== null) this.title.textContent = result ? 'Unpin' : 'Pin'
       this.item.setAttribute('aria-pressed', String(result))
       this.item.classList.toggle('ce-popover-item--active', result)
