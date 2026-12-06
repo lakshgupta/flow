@@ -39,6 +39,12 @@ function itemHints(): string[] {
     .map((element) => element.textContent ?? '')
 }
 
+function listItemDescriptions(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.rich-editor-slash-item'))
+    .filter((item) => ['bullet-list', 'ordered-list', 'checklist', 'toggle-list'].includes(item.dataset.command ?? ''))
+    .map((item) => item.querySelector<HTMLElement>('.rich-editor-slash-item-description')?.textContent ?? '')
+}
+
 function entryLink(): HTMLAnchorElement | null {
   return paragraph.querySelector<HTMLAnchorElement>('a')
 }
@@ -92,6 +98,7 @@ describe('SlashMenu', () => {
       'Pick date…',
     ])
     expect(itemHints().slice(-3)).toEqual(['2026-12-05', '2026-12-05 09:41', 'From the calendar'])
+    expect(listItemDescriptions()).toEqual(Array(4).fill('Tab / Shift+Tab: indent / outdent'))
     expect(paragraph.textContent).toBe('')
   })
 

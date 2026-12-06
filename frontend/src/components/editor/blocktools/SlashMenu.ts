@@ -59,6 +59,8 @@ type SlashCommand = {
   build?: (now: Date) => SlashCommandValue
   /** Static preview for commands that do not insert a clock value. */
   hint?: string
+  /** Secondary line describing how to use the inserted block. */
+  description?: string
   /** Extra words that should match the command while filtering. */
   keywords?: readonly string[]
   /** Hands the block to the host's calendar picker instead of inserting. */
@@ -114,6 +116,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: 'bullet-list',
     label: 'Bullet list',
     hint: '-',
+    description: 'Tab / Shift+Tab: indent / outdent',
     keywords: ['unordered', 'ul', 'list'],
     block: {
       type: 'list-item',
@@ -124,6 +127,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: 'ordered-list',
     label: 'Ordered list',
     hint: '1.',
+    description: 'Tab / Shift+Tab: indent / outdent',
     keywords: ['numbered', 'ol', 'list'],
     block: {
       type: 'list-item',
@@ -134,6 +138,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: 'checklist',
     label: 'Checklist',
     hint: '[]',
+    description: 'Tab / Shift+Tab: indent / outdent',
     keywords: ['todo', 'task', 'checkbox', 'list'],
     block: {
       type: 'list-item',
@@ -144,6 +149,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: 'toggle-list',
     label: 'Toggle list',
     hint: '▸',
+    description: 'Tab / Shift+Tab: indent / outdent',
     keywords: ['collapse', 'fold', 'details', 'disclosure'],
     block: {
       type: 'list-item',
@@ -467,7 +473,17 @@ export class SlashMenu {
         ? (command.hint ?? '')
         : dateEntryLabel(value.date, value.time)
 
-      button.append(label, hint)
+      if (command.description === undefined) {
+        button.append(label, hint)
+      } else {
+        const description = document.createElement('span')
+        description.className = 'rich-editor-slash-item-description'
+        description.textContent = command.description
+        const text = document.createElement('span')
+        text.className = 'rich-editor-slash-item-text'
+        text.append(label, description)
+        button.append(text, hint)
+      }
       // Keep the caret (and the paragraph focus) where it is.
       button.addEventListener('mousedown', (event) => event.preventDefault())
       button.addEventListener('click', () => this.select(command))

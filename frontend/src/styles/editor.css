@@ -173,9 +173,26 @@
   background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
+.rich-editor-slash-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.05rem;
+}
+
 .rich-editor-slash-item-label {
   min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Usage tip for blocks with extra keyboard behaviour, such as list items. */
+.rich-editor-slash-item-description {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-2xs);
+  color: var(--muted-foreground);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
