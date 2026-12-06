@@ -43,6 +43,8 @@ describe("HomeCalendarPanel", () => {
     expect(screen.getByText("Home entry")).toBeInTheDocument();
     expect(screen.getByText("Execution entry")).toBeInTheDocument();
     expect(screen.queryByText("Planning entry")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /April 19/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("2 entries")).toHaveTextContent("2");
   });
 
   it("lists a block that carries a date and time entry", () => {
@@ -64,11 +66,36 @@ describe("HomeCalendarPanel", () => {
     );
 
     expect(screen.getByText("execution / Standup")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "2026-04-19 09:30" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "09:30" })).toHaveAttribute(
       "href",
       "#flow-date?date=2026-04-19&time=09%3A30&entry=1",
     );
-    expect(screen.getByText(/09:30/)).toBeInTheDocument();
+
+    expect(screen.getByText("09:30")).toBeInTheDocument();
+  });
+
+  it("groups entries from one document and shows times instead of repeating the date", () => {
+    render(
+      <HomeCalendarPanel
+        documents={[
+          {
+            id: "note-1",
+            type: "note",
+            graph: "execution",
+            title: "Standup",
+            path: "data/content/execution/standup.md",
+            body: "Team sync [2026-04-19 09:30](#flow-date?date=2026-04-19&time=09%3A30&entry=1)\n\nDesign review [2026-04-19](#flow-date?date=2026-04-19&entry=1)\n",
+          },
+        ]}
+        selectedDate="2026-04-19"
+        onDateChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getAllByText("execution / Standup")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "09:30" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All day" })).toBeInTheDocument();
+    expect(screen.getByLabelText("2 entries")).toHaveTextContent("2");
   });
 
   it("ignores dates that are only mentioned in the content", () => {
