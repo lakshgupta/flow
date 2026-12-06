@@ -61,7 +61,7 @@ import {
   parseEnv,
   splitList,
 } from "./lib/docUtils";
-import { documentBlocksDiffer, documentBlocksKey, documentPayloadDiffers, homePayloadDiffers } from "./lib/saveGate";
+import { documentBlocksContentKey, documentBlocksDiffer, documentBlocksKey, documentPayloadDiffers, homePayloadDiffers } from "./lib/saveGate";
 import {
   applyEdgeTypeFixTags,
   applyEdgeTypeFixTagsAll,
@@ -1312,7 +1312,10 @@ function FlowApp() {
   /** Fold a content snapshot into the document form state; true when it
    *  differed from what was already there. */
   function applyDocumentBodySnapshot(nextBody: string, nextBlocks: FlowBlock[] | undefined): boolean {
-    const blocksChanged = nextBlocks !== undefined && documentBlocksKey(nextBlocks) !== documentBlocksKey(formStateRef.current.blocks);
+    // A snapshot can carry freshly minted flowBlock metadata without a content
+    // change; only content or metadata that was explicitly requested (pin) is
+    // already in form state, so compare the content-only key here.
+    const blocksChanged = nextBlocks !== undefined && documentBlocksContentKey(nextBlocks) !== documentBlocksContentKey(formStateRef.current.blocks);
     if (nextBody === formStateRef.current.body && !blocksChanged) {
       return false;
     }
@@ -1324,7 +1327,7 @@ function FlowApp() {
   }
 
   function applyHomeBodySnapshot(nextBody: string, nextBlocks: FlowBlock[] | undefined): boolean {
-    const blocksChanged = nextBlocks !== undefined && documentBlocksKey(nextBlocks) !== documentBlocksKey(homeFormStateRef.current.blocks);
+    const blocksChanged = nextBlocks !== undefined && documentBlocksContentKey(nextBlocks) !== documentBlocksContentKey(homeFormStateRef.current.blocks);
     if (nextBody === homeFormStateRef.current.body && !blocksChanged) {
       return false;
     }
@@ -2806,6 +2809,12 @@ function FlowApp() {
    *  updateFormField (string fields) because blocks are not a string; mirrors
    *  into the active thread draft exactly like updateFormField does. */
   function updateDocumentBlocks(blocks: FlowBlock[]): void {
+    // The editor can re-emit identical blocks after a render; only a real
+    // block change is a save trigger. Editor.js block ids are ignored by the
+    // key; flowBlock metadata still counts because pinning persists it.
+    if (documentBlocksKey(blocks) === documentBlocksKey(formStateRef.current.blocks)) {
+      return;
+    }
     const next = { ...formStateRef.current, blocks };
     formStateRef.current = next;
     setFormState(next);
@@ -2857,6 +2866,7 @@ function FlowApp() {
   function updateThreadFormBlocks(documentId: string, blocks: FlowBlock[]): void {
     const current = threadFormStatesRef.current[documentId];
     if (current === undefined) return;
+    if (documentBlocksKey(blocks) === documentBlocksKey(current.blocks)) return;
     const next = { ...current, blocks };
     threadFormStatesRef.current = { ...threadFormStatesRef.current, [documentId]: next };
     setThreadFormStates(threadFormStatesRef.current);
@@ -2991,6 +3001,9 @@ function FlowApp() {
 
   /** Canonical block-JSON write for the home document. */
   function updateHomeBlocks(blocks: FlowBlock[]): void {
+    if (documentBlocksKey(blocks) === documentBlocksKey(homeFormStateRef.current.blocks)) {
+      return;
+    }
     const next = { ...homeFormStateRef.current, blocks };
     homeFormStateRef.current = next;
     setHomeFormState(next);

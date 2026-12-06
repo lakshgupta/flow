@@ -63,6 +63,24 @@ export function documentBlocksKey(blocks?: FlowBlock[]): string {
   }));
 }
 
+/** Content-only key: like {@link documentBlocksKey}, but also ignores the
+ *  `flowBlock` tune (block id / creation time). Minting that metadata is not a
+ *  content edit, so an untouched document must not look dirty just because the
+ *  editor gave its blocks stable ids. */
+export function documentBlocksContentKey(blocks?: FlowBlock[]): string {
+  if (blocks === undefined) return "";
+  return JSON.stringify(blocks.map((block) => {
+    const copy: Record<string, unknown> = { ...block };
+    delete copy.id;
+    if (copy.tunes !== undefined && typeof copy.tunes === "object" && copy.tunes !== null) {
+      const tunes = { ...(copy.tunes as Record<string, unknown>) };
+      delete tunes.flowBlock;
+      copy.tunes = Object.keys(tunes).length > 0 ? tunes : undefined;
+    }
+    return withSortedKeys(copy);
+  }));
+}
+
 /** True when both sides carry block JSON and it differs. A side without blocks
  *  (a legacy/command document, or a document the API did not send blocks for)
  *  has no canonical block channel, so the markdown body remains the dirty

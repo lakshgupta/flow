@@ -23,8 +23,9 @@ import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
-import type { BlockPinController } from './blocktools/BlockPinTune'
+import { ensureBlockMetadata, type BlockPinController } from './blocktools/BlockPinTune'
 import { loadPinnedBlockIds, pinBlock, unpinBlock } from '../../lib/api'
+import { documentBlocksContentKey } from '../../lib/saveGate'
 import {
   clearBlockScrollTarget,
   currentBlockScrollTarget,
@@ -205,19 +206,21 @@ function serializeBlocks(blocks: FlowBlock[]): string {
  * target; this attribute is what the Pinned page navigation looks up.
  */
 /**
- * Pin a block, tolerating the short window between a document render (which
- * mints `flowBlock` metadata) and the detail-only autosave that stores it: the
- * API validates the block against stored JSON, so a very fast pin can see a
- * 404 until that save lands.
+ * Pin a block, tolerating the short window between the save that stores its
+ * freshly minted `flowBlock` metadata and the pin request: the API validates
+ * the block against stored JSON, so an immediate pin can see a 404 until that
+ * save lands.
  */
 async function pinBlockWithRetry(documentId: string, blockId: string): Promise<void> {
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  // The first pin on an untouched block also persists its freshly minted
+  // metadata; allow the debounced save to land before giving up.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     try {
       await pinBlock(documentId, blockId)
       return
     } catch (error) {
       const status = (error as { status?: number }).status
-      if (status !== 404 || attempt === 3) throw error
+      if (status !== 404 || attempt === 7) throw error
       await new Promise((resolve) => window.setTimeout(resolve, 250))
     }
   }
@@ -251,15 +254,16 @@ function syncPinnedBlockDecorations(holder: HTMLElement | null, pinnedIds: Set<s
   })
 }
 
-function blocksNeedBlockMetadata(blocks: FlowBlock[]): boolean {
-  return blocks.some((block) => {
-    const tune = block.tunes?.['flowBlock'] as { blockId?: unknown; createdAt?: unknown } | undefined
-    return (
-      typeof tune?.blockId !== 'string' ||
-      tune.blockId === '' ||
-      typeof tune?.createdAt !== 'string' ||
-      tune.createdAt === ''
-    )
+/** Local copy of blocks carrying durable metadata for rendering. Opening a
+ *  document mints ids here without notifying the parent, so it does not save;
+ *  the id is persisted by the first edit or an explicit pin. */
+function withBlockMetadata(blocks: FlowBlock[]): FlowBlock[] {
+  return blocks.map((block) => {
+    const tunes = (block.tunes ?? {}) as Record<string, unknown>
+    return {
+      ...block,
+      tunes: { ...tunes, flowBlock: ensureBlockMetadata(tunes.flowBlock) },
+    }
   })
 }
 
@@ -428,6 +432,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       const documentId = pinDocumentIdRef.current
       if (documentId === undefined || documentId === '') return false
       if (nextPinned) {
+        // Save the block id first: opening a document no longer autosaves
+        // metadata, so an untouched block may not exist in the store yet.
+        metadataSaveRequestedRef.current = true
+        emitLiveEditorRef.current()
         await pinBlockWithRetry(documentId, blockId)
         pinnedBlockIdsRef.current.add(blockId)
       } else {
@@ -466,6 +474,8 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const lastGoodMarkdownRef = useRef(value)
   // Block-JSON echo-skip markers (the canonical content channel).
   const lastEmittedBlocksRef = useRef<string>(serializeBlocks(blocks ?? markdownToBlocks(value)))
+  // User-visible content last emitted/pushed, ignoring freshly minted metadata.
+  const lastEmittedContentKeyRef = useRef<string>(documentBlocksContentKey(blocks ?? markdownToBlocks(value)))
   const lastRenderedBlocksRef = useRef<string | null>(null)
   const lastGoodBlocksRef = useRef<FlowBlock[]>(blocks ?? markdownToBlocks(value))
   // Last external value actually rendered into the editor (push-skip marker).
@@ -478,9 +488,12 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // then, so dropping them lost the file the user had just dropped mid-remount.
   const pendingBlockInsertsRef = useRef<Array<{ type: string; data: unknown }>>([])
   const pendingEmitRef = useRef(false)
-  // Set once the live-emit helper exists; the first render uses it to persist
-  // freshly minted block metadata (see `blocksNeedBlockMetadata`).
+  // Set once the live-emit helper exists. Pin uses it to persist freshly
+  // minted block metadata before asking the server to pin the block.
   const emitLiveEditorRef = useRef<() => void>(() => {})
+  // Pin explicitly persists freshly minted block metadata; ordinary renders
+  // skip metadata-only changes so opening a document never saves it.
+  const metadataSaveRequestedRef = useRef(false)
 
   const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
   const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
@@ -612,6 +625,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   useEffect(() => subscribeBlockScrollTarget(() => tryScrollToPendingBlock()), [tryScrollToPendingBlock])
 
   const renderIntoEditor = useCallback((editorInstance: EditorJS, nextBlocks: FlowBlock[]): Promise<void> => {
+    // Only pin-enabled editors need durable block ids and creation times.
+    const renderBlocks = pinDocumentIdRef.current === undefined || pinDocumentIdRef.current === ''
+      ? nextBlocks
+      : withBlockMetadata(nextBlocks)
     const run = async (): Promise<void> => {
       // A queued render outlives its editor when the host remounts or tears
       // down; rendering into a destroyed instance throws (`Can't find a Block
@@ -619,7 +636,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       if (editorRef.current !== editorInstance) return
       // Reference changes are part of the rendered result, so they belong in
       // the identity: same blocks plus the same resolved references is a no-op.
-      const key = `${serializeBlocks(nextBlocks)}::${inlineReferenceRenderKeyRef.current}`
+      const key = `${serializeBlocks(renderBlocks)}::${inlineReferenceRenderKeyRef.current}`
       // A remount (StrictMode runs effects twice; a pane can remount too) makes
       // a brand-new Editor.js instance whose holder is empty — the previous
       // instance's key must never suppress its first render.
@@ -637,7 +654,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           // The editor owns whatever objects it renders: some tools (for
           // example `list-item`) write into the data they were given, so a
           // copy keeps those mutations out of the caller's block state.
-          blocks: cloneBlocks(resolveReferenceBlocks(nextBlocks, inlineReferencesRef.current)),
+          blocks: cloneBlocks(resolveReferenceBlocks(renderBlocks, inlineReferencesRef.current)),
         } as never)
       } finally {
         contentRenderingRef.current -= 1
@@ -649,22 +666,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // Tag rendered blocks with their durable ids so a pin can scroll here,
       // then satisfy any reveal request that arrived while this render ran.
       if (holder !== null) {
-        stampBlockIds(holder, nextBlocks)
+        stampBlockIds(holder, renderBlocks)
         syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
         decorateListItems(holder)
         tryScrollToPendingBlock()
-      }
-      // Stored blocks without `flowBlock` tune data (legacy content, or a
-      // document created from markdown) have just been given an id/creation
-      // time in memory. Persist them at once so Pin can validate the block
-      // against stored data without waiting for the writer's first edit.
-      const pinDocumentID = pinDocumentIdRef.current
-      if (
-        pinDocumentID !== undefined &&
-        pinDocumentID !== '' &&
-        blocksNeedBlockMetadata(nextBlocks)
-      ) {
-        emitLiveEditorRef.current()
       }
     }
     const next = renderChainRef.current.then(run, run)
@@ -689,10 +694,17 @@ function withTrailingNewline(markdown: string): string {
     void editorInstance.save().then((saved) => {
       const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
+      const contentKey = documentBlocksContentKey(savedBlocks)
+      const contentChanged = contentKey !== lastEmittedContentKeyRef.current
+      console.log("EMIT", contentChanged, contentKey, lastEmittedContentKeyRef.current)
+      const metadataSaveRequested = metadataSaveRequestedRef.current
+      metadataSaveRequestedRef.current = false
+      lastEmittedContentKeyRef.current = contentKey
       lastEmittedRef.current = markdown
       lastGoodMarkdownRef.current = markdown
       lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
       lastGoodBlocksRef.current = savedBlocks
+      if (!contentChanged && !metadataSaveRequested) return
       onChangeRef.current(markdown, savedBlocks)
     }).catch(() => {
       // Serialization failure: keep the parent at last-good markdown and
@@ -967,6 +979,7 @@ function withTrailingNewline(markdown: string): string {
       cancelPendingEmit()
       lastRenderedBlocksRef.current = blocksKey
       lastEmittedBlocksRef.current = blocksKey
+      lastEmittedContentKeyRef.current = documentBlocksContentKey(blocks)
       lastGoodBlocksRef.current = blocks
       lastRenderedValueRef.current = value
       lastEmittedRef.current = value
@@ -1594,11 +1607,19 @@ function withTrailingNewline(markdown: string): string {
       const saved = await editorInstance.save()
       const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
+      const contentKey = documentBlocksContentKey(savedBlocks)
+      const contentChanged = contentKey !== lastEmittedContentKeyRef.current
+      console.log("EMIT", contentChanged, contentKey, lastEmittedContentKeyRef.current)
+      const metadataSaveRequested = metadataSaveRequestedRef.current
+      metadataSaveRequestedRef.current = false
       lastGoodMarkdownRef.current = markdown
       lastGoodBlocksRef.current = savedBlocks
       lastEmittedRef.current = markdown
       lastEmittedBlocksRef.current = serializeBlocks(savedBlocks)
-      onChangeRef.current(markdown, savedBlocks)
+      if (contentChanged || metadataSaveRequested) {
+        lastEmittedContentKeyRef.current = contentKey
+        onChangeRef.current(markdown, savedBlocks)
+      }
       return { markdown, blocks: savedBlocks }
     } catch {
       // Serialization failed: last-good stays authoritative; nothing lost.

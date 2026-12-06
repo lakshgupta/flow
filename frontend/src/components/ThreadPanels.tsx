@@ -18,6 +18,7 @@ import {
 import { Skeleton } from "./ui/skeleton";
 
 import type { FlowBlock } from "../blockEditor/markdownCodec";
+import { documentBlocksKey } from "../lib/saveGate";
 import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasLeaf";
@@ -575,17 +576,22 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
                 inlineReferences={panelDocument.inlineReferences}
                 blocks={formState.blocks}
                 onChange={(value, blocks) => {
-									if (value !== formState.body) {
-										handleFieldChange("body", value);
-									} else if (isDocumentBodyChangeMeaningful(formState.body, value)) {
-										handleFieldChange("body", value);
-									}
-									actions.updateThreadBlocks(panel.documentId, blocks);
-									// Block-only changes (list style, toggle state, freshly minted
-									// block metadata) leave the markdown untouched, so the text
-									// path never schedules them. Persist them explicitly.
-									scheduleSave();
-								}}
+                  const bodyChanged = value !== formState.body || isDocumentBodyChangeMeaningful(formState.body, value);
+                  const blocksChanged = documentBlocksKey(blocks) !== documentBlocksKey(formState.blocks);
+                  if (bodyChanged) {
+                    handleFieldChange("body", value);
+                  }
+                  if (blocksChanged) {
+                    actions.updateThreadBlocks(panel.documentId, blocks);
+                  }
+                  // Block-only changes (list style, toggle state, freshly minted
+                  // block metadata) leave the markdown untouched, so the text
+                  // path never schedules them. Persist them explicitly — but an
+                  // unchanged editor echo must not schedule another save.
+                  if (bodyChanged || blocksChanged) {
+                    scheduleSave();
+                  }
+                }}
                 onReferenceOpen={(documentId, graphPath) => actions.openInlineReference(panel.documentId, documentId, graphPath)}
                 onDateOpen={actions.openDate}
                 onAssetOpenInThread={(assetHref, assetName, kind) => {

@@ -45,12 +45,6 @@ test('pin a block, list it on the Pinned page, navigate and unpin', async ({ pag
     const second = editor.locator('.ce-paragraph', { hasText: 'Second paragraph worth keeping.' }).first()
     await second.click()
 
-    // Opening the document persists freshly minted block metadata.
-    await expect.poll(async () => {
-      const stored = await readDocument(url, 'notes/pinned-note')
-      return JSON.stringify((stored as { blocks?: unknown }).blocks ?? [])
-    }, { timeout: 15_000 }).toContain('flowBlock')
-
     const settings = editor.locator('.ce-toolbar__settings-btn').first()
     await expect(settings).toBeVisible()
     await settings.click()

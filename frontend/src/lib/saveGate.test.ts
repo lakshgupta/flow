@@ -3,7 +3,7 @@ import type { FlowBlock } from "../blockEditor/markdownCodec";
 import type { DocumentResponse, HomeResponse } from "../types";
 import { createDocumentFormState, emptyHomeFormState } from "./docUtils";
 import type { LinkEditDetails } from "./saveGate";
-import { documentPayloadDiffers, homePayloadDiffers } from "./saveGate";
+import { documentBlocksContentKey, documentPayloadDiffers, homePayloadDiffers } from "./saveGate";
 
 const baseDoc: DocumentResponse = {
   id: "note-1",
@@ -35,6 +35,29 @@ function differs(doc: DocumentResponse, mutate?: (state: ReturnType<typeof creat
   mutate?.(state);
   return documentPayloadDiffers(doc, state, linkDetailsFor(doc));
 }
+
+describe("documentBlocksContentKey", () => {
+  const content: FlowBlock[] = [
+    { type: "paragraph", data: { text: "one" } },
+    { type: "header", data: { level: 1, text: "two" } },
+  ];
+
+  it("ignores freshly minted flowBlock metadata", () => {
+    const withMetadata = [
+      { ...content[0], tunes: { flowBlock: { blockId: "a", createdAt: "2026-12-06T00:00:00Z" } } },
+      { ...content[1], tunes: { flowBlock: { blockId: "b", createdAt: "2026-12-06T00:00:01Z" } } },
+    ] as unknown as FlowBlock[];
+    expect(documentBlocksContentKey(withMetadata)).toBe(documentBlocksContentKey(content));
+  });
+
+  it("still sees content changes and ignores only flowBlock metadata", () => {
+    const withMetadata = [{ ...content[0], tunes: { flowBlock: { blockId: "a" }, note: "keep" } }] as unknown as FlowBlock[];
+    expect(documentBlocksContentKey(withMetadata)).not.toBe(documentBlocksContentKey(content));
+    expect(documentBlocksContentKey([{ ...content[0], data: { text: "edited" } }])).not.toBe(
+      documentBlocksContentKey(content),
+    );
+  });
+});
 
 describe("documentPayloadDiffers", () => {
   it("reads a pristine document as clean", () => {
