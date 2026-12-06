@@ -4,6 +4,7 @@ import { ArrowRight, Search, Wand2 } from "lucide-react";
 import { fileNameFromPath, formatDocumentType } from "../lib/docUtils";
 import { edgeTypeFixLabel } from "../lib/graphCanvasLeaf";
 import type { CalendarDocumentResponse, EdgeTypeViolation, SearchResult } from "../types";
+import { HighlightedText } from "./HighlightedText";
 import { HomeCalendarPanel } from "./HomeCalendarPanel";
 import { Card, CardContent, CardHeader } from "./ui/card";
 import { Input } from "./ui/input";
@@ -85,12 +86,16 @@ function RightRailSearchPanelComponent({
                   onClick={() => onResultNavigate(result)}
                 >
                   <span className="search-result-type">{formatDocumentType(result.type)}</span>
-                  <strong>{result.title}</strong>
+                  <strong><HighlightedText text={result.title} query={searchQuery} /></strong>
                   <span className="item-file-name">{result.type === "home" ? "Workspace Home" : fileNameFromPath(result.path)}</span>
                   <span className="item-path">{result.path}</span>
                   {result.type !== "home" ? <span>{result.graph}</span> : null}
-                  {result.description !== "" ? <p className="search-result-description">{result.description}</p> : null}
-                  <p>{result.snippet}</p>
+                  {result.description !== "" ? (
+                    <p className="search-result-description">
+                      <HighlightedText text={result.description} query={searchQuery} />
+                    </p>
+                  ) : null}
+                  <p><HighlightedText text={result.snippet} query={searchQuery} /></p>
                 </button>
               ))
             )}

@@ -83,6 +83,12 @@ export type GraphCanvasOverlayActions = {
   onHandlePointerDown: (event: PointerEvent<HTMLDivElement>, nodeId: string) => void;
   onNodeDescriptionSave: (nodeId: string, description: string) => void;
   onNodeTitleSave: (nodeId: string, title: string) => void;
+  /** Persists the node body edited inline in the card. */
+  onNodeBodySave: (nodeId: string, body: string, baseUpdatedAt?: string) => void;
+  /** Opens the node document in the right rail. */
+  openNodeInRightRail: (nodeId: string) => void;
+  /** Opens the node document in the center full view. */
+  openNodeInFullView: (nodeId: string) => void;
   /** Persists a task node's status from the canvas dropdown. */
   onNodeStatusChange: (nodeId: string, status: string) => void;
   onNodeResizePreview: (nodeId: string, width: number, height: number) => void;

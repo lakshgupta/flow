@@ -186,7 +186,7 @@ At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending s
 | Editor inline tools | `components/editor/blocktools/{StrikeInline,ReferenceInline,TextStyleInline,HighlightInline,TextColorInline}.ts`, `lib/editorInkPalette.ts`, `src/blockEditor/inlineMarkdown.ts` (frontend half of the inline codec) |
 | Graph visuals | `GraphTree.tsx`, `GraphCanvasOverlay*`, `HomeSurface.tsx` |
 | Presentation | `lib/presentationNavigation.ts` (pure reducer + `buildOrderedPresentationGraph`), `hooks/usePresentationMode.ts`, `components/PresentationOverlay.tsx` |
-| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
+| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/graphCanvasFrames.ts` (nested component frames from graph paths), `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
 
 > Frontend holds **transient** UI state; persistence & invariants live in backend.
 
@@ -270,7 +270,7 @@ Full-screen slide mode for the graph (`p` on canvas or toolbar Play → dimmed b
 
 ### Sidebar Table of Contents
 
-Left sidebar doubles as TOC: default is **Content** tree. The **Show table of contents** button lives in the sidebar footer for an open document, so it has a stable slot at the bottom of the pane and does not shift the tree; the Home surface has no footer entry and opens its TOC by re-selecting the Home row. Re-selecting the active Home or document row also opens that surface's TOC (via `generateTOC` + `handleTOCNavigate` + scroll-target state). The TOC header shows only the **Table of Contents** label, not the surface title. **Back to content** restores the tree without closing the editor, and becomes an icon-only arrow with an accessible label when the sidebar is collapsed. Empty docs show `No headings yet.` Center/right panes have no TOC chrome.
+Left sidebar doubles as TOC: default is **Content** tree. The **Show table of contents** button lives in the sidebar footer for an open document, so it has a stable slot at the bottom of the pane and does not shift the tree; the Home surface has no footer entry and opens its TOC by re-selecting the Home row. Re-selecting the active Home or document row also opens that surface's TOC (via `generateTOC` + `handleTOCNavigate` + scroll-target state). The TOC header shows only the **Table of contents** label, not the surface title, and pairs it with a back arrow. The arrow alone is clickable and carries the **Back to content** accessible label plus its tooltip; it restores the tree without closing the editor, and stays while the label hides when the sidebar is collapsed. `Ctrl/Cmd + Shift + \` triggers the same return from anywhere while the TOC is showing (the plain `Ctrl/Cmd + \` sidebar toggle ignores Shift so the two never collide). Empty docs show `No headings yet.` Center/right panes have no TOC chrome.
 
 ### Slash commands
 

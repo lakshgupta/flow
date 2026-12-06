@@ -36,7 +36,11 @@ function makeNode(id: string, type: string, overrides?: Partial<GraphCanvasFlowN
 function makeController(
   node: Node<GraphCanvasFlowNodeData>,
   onStatusChange: GraphCanvasOverlayActions["onNodeStatusChange"],
-  overrides?: { onNodeTitleSave?: GraphCanvasOverlayActions["onNodeTitleSave"]; onNodeDescriptionSave?: GraphCanvasOverlayActions["onNodeDescriptionSave"] },
+  overrides?: {
+    onNodeTitleSave?: GraphCanvasOverlayActions["onNodeTitleSave"];
+    onNodeDescriptionSave?: GraphCanvasOverlayActions["onNodeDescriptionSave"];
+    onNodeBodySave?: GraphCanvasOverlayActions["onNodeBodySave"];
+  },
 ): GraphCanvasOverlayController {
   const noop = vi.fn();
   const actions: GraphCanvasOverlayActions = {
@@ -57,6 +61,9 @@ function makeController(
     onHandlePointerDown: noop,
     onNodeDescriptionSave: overrides?.onNodeDescriptionSave ?? noop,
     onNodeTitleSave: overrides?.onNodeTitleSave ?? noop,
+    onNodeBodySave: overrides?.onNodeBodySave ?? noop,
+    openNodeInRightRail: noop,
+    openNodeInFullView: noop,
     onNodeStatusChange: onStatusChange,
     onNodeResizePreview: noop,
     onNodeResizeCommit: noop,
@@ -167,6 +174,28 @@ describe("GraphCanvasOverlayNodes task status dropdown", () => {
     unmount();
 
     expect(onDescriptionSave).toHaveBeenCalledWith("note-a", "Updated description");
+  });
+
+  it("loads and saves card content inline", async () => {
+    const onNodeBodySave = vi.fn();
+    const controller = makeController(makeNode("note-a", "note", { isExpanded: true }), vi.fn(), { onNodeBodySave });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ body: "Original body", updatedAt: "2026-12-06T10:00:00Z" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit content of note-a" }));
+    const textarea = await screen.findByLabelText("Content for note-a");
+    expect((textarea as HTMLTextAreaElement).value).toBe("Original body");
+
+    fireEvent.change(textarea, { target: { value: "Updated body" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onNodeBodySave).toHaveBeenCalledWith("note-a", "Updated body", "2026-12-06T10:00:00Z");
+    vi.unstubAllGlobals();
   });
 
   it("does not fire unmount commits for nodes without drafts", () => {

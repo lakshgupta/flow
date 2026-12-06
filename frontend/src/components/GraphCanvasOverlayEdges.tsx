@@ -1,5 +1,5 @@
 import { getSmoothStepPath } from "@xyflow/react";
-import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
+import { useMemo, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 
 import {
   edgeTypeFixLabel,
@@ -9,10 +9,13 @@ import {
   isEditableGraphCanvasEdge,
   pickBestEdgePorts,
 } from "../lib/graphCanvasUtils";
+import type { GraphCanvasEdgePayload } from "../types";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 
 export interface GraphCanvasOverlayEdgesProps {
   controller: GraphCanvasOverlayController;
+  /** Optional pre-filtered edges (e.g. dependency links only). */
+  edges?: GraphCanvasEdgePayload[];
   /** Canvas shell ref; context-menu coordinates are converted to shell-relative space when available. */
   graphCanvasShellRef?: RefObject<HTMLDivElement | null>;
 }
@@ -20,9 +23,9 @@ export interface GraphCanvasOverlayEdgesProps {
 export function GraphCanvasOverlayEdges({
   controller,
   graphCanvasShellRef,
+  edges: edgesOverride,
 }: GraphCanvasOverlayEdgesProps) {
   const {
-    edges,
     edgeViolations,
     graphCanvasNodes,
     rfViewport,
@@ -31,6 +34,13 @@ export function GraphCanvasOverlayEdges({
     edgeContextMenu,
     hoveredEdgeTooltip,
   } = controller.state;
+  const edges = edgesOverride ?? controller.state.edges;
+  // Build the node lookup once per render; the previous per-edge `.find()`
+  // scans made edge painting O(E × N) on every viewport frame.
+  const nodeById = useMemo(
+    () => new Map(graphCanvasNodes.map((node) => [node.id, node])),
+    [graphCanvasNodes],
+  );
   const {
     clearEdgeClickTimer,
     selectEdge,
@@ -78,8 +88,8 @@ export function GraphCanvasOverlayEdges({
           </defs>
           <g transform={`translate(${rfViewport.x} ${rfViewport.y}) scale(${rfViewport.zoom})`}>
             {edges.map((edge) => {
-              const sourceNode = graphCanvasNodes.find((node) => node.id === edge.source);
-              const targetNode = graphCanvasNodes.find((node) => node.id === edge.target);
+              const sourceNode = nodeById.get(edge.source);
+              const targetNode = nodeById.get(edge.target);
               if (!sourceNode || !targetNode) return null;
 
               const visual = graphCanvasEdgeVisualState(
@@ -192,8 +202,8 @@ export function GraphCanvasOverlayEdges({
           return null;
         }
 
-        const sourceNode = graphCanvasNodes.find((node) => node.id === edge.source);
-        const targetNode = graphCanvasNodes.find((node) => node.id === edge.target);
+        const sourceNode = nodeById.get(edge.source);
+        const targetNode = nodeById.get(edge.target);
         if (!sourceNode || !targetNode) {
           return null;
         }

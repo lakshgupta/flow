@@ -12,11 +12,12 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ChevronLeft, ChevronRight, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
+import { Boxes, ChevronLeft, ChevronRight, GitBranch, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
 import { printNodesAsPdf } from "../lib/exportPdf";
-import { memo, useEffect, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
+import { memo, useEffect, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
 
 import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
+import { GraphCanvasOverlayFrames } from "./GraphCanvasOverlayFrames";
 import { GraphCanvasOverlayInteraction } from "./GraphCanvasOverlayInteraction";
 import { GraphCanvasOverlayNodes } from "./GraphCanvasOverlayNodes";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
@@ -179,6 +180,16 @@ function GraphCanvasSurfaceComponent({
   presentationEnter,
   shiftSelectedNodes,
 }: GraphCanvasSurfaceProps & { onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void }) {
+  const [showComponentFrames, setShowComponentFrames] = useState(true);
+  const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
+  const trimmedSelectedGraphPath = selectedGraphPath.trim();
+  const hasComponentFrames = trimmedSelectedGraphPath !== "" && graphCanvasNodes.some(
+    (node) => node.data.graph.trim().startsWith(`${trimmedSelectedGraphPath}/`),
+  );
+  const hasDependencyEdges = (graphCanvasData?.edges ?? []).some((edge) => edge.kind === "link");
+  const visibleEdges = showDependenciesOnly
+    ? (graphCanvasData?.edges ?? []).filter((edge) => edge.kind === "link")
+    : undefined;
   // Trackpad pinch / Ctrl+wheel over the canvas must zoom the canvas only —
   // never the whole app. React Flow's own wheel handler only covers its pane,
   // but graph nodes are rendered in the overlay above it, so gestures over a
@@ -319,6 +330,30 @@ function GraphCanvasSurfaceComponent({
             <Play size={14} />
           </button>
         )}
+        {hasComponentFrames && (
+          <button
+            className="graph-canvas-layout-reset"
+            type="button"
+            onClick={() => setShowComponentFrames((current) => !current)}
+            aria-label="Toggle component frames"
+            aria-pressed={showComponentFrames}
+            title={showComponentFrames ? "Hide component frames" : "Show component frames"}
+          >
+            <Boxes size={14} />
+          </button>
+        )}
+        {hasDependencyEdges && (
+          <button
+            className="graph-canvas-layout-reset"
+            type="button"
+            onClick={() => setShowDependenciesOnly((current) => !current)}
+            aria-label="Show dependency links only"
+            aria-pressed={showDependenciesOnly}
+            title={showDependenciesOnly ? "Show all links" : "Show dependency links only"}
+          >
+            <GitBranch size={14} />
+          </button>
+        )}
         {shiftSelectedNodes.length > 0 && (
           <button
             className="graph-canvas-layout-reset"
@@ -405,7 +440,18 @@ function GraphCanvasSurfaceComponent({
       </EdgeEditContext.Provider>
       <GraphCanvasOverlayInteraction controller={overlayController} />
       <div className="graph-canvas-overlay">
-        <GraphCanvasOverlayEdges controller={overlayController} graphCanvasShellRef={graphCanvasShellRef} />
+        {showComponentFrames ? (
+          <GraphCanvasOverlayFrames
+            nodes={graphCanvasNodes}
+            selectedGraphPath={selectedGraphPath}
+            viewport={overlayController.state.rfViewport}
+          />
+        ) : null}
+        <GraphCanvasOverlayEdges
+          controller={overlayController}
+          graphCanvasShellRef={graphCanvasShellRef}
+          edges={visibleEdges}
+        />
         <GraphCanvasOverlayNodes controller={overlayController} graphCanvasShellRef={graphCanvasShellRef} />
       </div>
     </div>

@@ -233,7 +233,11 @@ function getRequestBody(fetchMock: ReturnType<typeof vi.fn>, path: string, metho
 }
 
 async function findSidebarTreeButton(label: string, kind: "graph" | "file" = "graph"): Promise<HTMLElement> {
-  const button = (await screen.findByText(label)).closest('[data-sidebar="menu-sub-button"]');
+  // Scope to the sidebar so canvas labels (component frames) that repeat a
+  // graph name cannot make this lookup ambiguous.
+  const sidebar = document.querySelector('[data-sidebar="sidebar"]');
+  const scope = sidebar instanceof HTMLElement ? within(sidebar) : screen;
+  const button = (await scope.findByText(label)).closest('[data-sidebar="menu-sub-button"]');
   if (!(button instanceof HTMLElement)) {
     throw new Error(`missing ${label} ${kind} button`);
   }
@@ -4857,13 +4861,15 @@ describe("App graph canvas flows", () => {
     expect(await within(toc).findByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
     const backButton = within(toc).getByRole("button", { name: "Back to content" });
-    expect(backButton.querySelector("span")).not.toBeNull();
+    // The arrow is the only back affordance; the header label names the pane.
+    expect(backButton).toHaveAttribute("title", "Back to content");
+    expect(within(toc).getByText("Table of contents")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    expect(within(toc).getByRole("button", { name: "Back to content" }).querySelector("span")).toBeNull();
-    expect(within(toc).getByRole("button", { name: "Back to content" })).toHaveAttribute("title", "Back to content");
+    expect(within(toc).getByRole("button", { name: "Back to content" })).toBeInTheDocument();
+    expect(within(toc).queryByText("Table of contents")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    expect(within(toc).getByRole("button", { name: "Back to content" }).querySelector("span")).not.toBeNull();
+    expect(within(toc).getByText("Table of contents")).toBeInTheDocument();
 
     await user.click(within(toc).getByRole("button", { name: "Details" }));
 
@@ -4883,6 +4889,13 @@ describe("App graph canvas flows", () => {
     await user.click(within(restoredTOC).getByRole("button", { name: "Back to content" }));
     await user.click(screen.getByRole("button", { name: "Home" }));
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
+
+    // Ctrl/Cmd+Shift+\ is the keyboard equivalent of the header arrow.
+    fireEvent.keyDown(window, { key: "\\", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Content")).toBeInTheDocument();
   });
 
   it("shows a document table of contents in the sidebar and returns focus to the editor on click", async () => {

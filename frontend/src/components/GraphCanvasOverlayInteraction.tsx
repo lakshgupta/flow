@@ -1,4 +1,4 @@
-import { CheckSquare, FileText, Paintbrush, Play, Printer, Terminal, Trash2, Unlink, Wand2, X } from "lucide-react";
+import { CheckSquare, FileText, Maximize2, Paintbrush, PanelRight, Play, Printer, Terminal, Trash2, Unlink, Wand2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { loadCommandTasks, type CommandTaskInfo } from "../lib/api";
@@ -49,7 +49,7 @@ export function GraphCanvasOverlayInteraction({
     relationshipTagCatalog,
     edgeViolations,
   } = controller.state;
-  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, closeEdgeContextMenu, deleteEdgeFromContextMenu, setNodeColor, deleteNode, exportNodePdf, runCommandTask } = controller.actions;
+  const { closeCanvasContextMenu, createGraphDocument, setEdgeToolbarState, persistEdgeToolbar, quickFixEdge, fixAllEdgeViolations, closeNodeContextMenu, closeEdgeContextMenu, deleteEdgeFromContextMenu, setNodeColor, deleteNode, exportNodePdf, runCommandTask, openNodeInRightRail, openNodeInFullView } = controller.actions;
   const [relationshipTagInput, setRelationshipTagInput] = useState<string>("");
   const [commandMenuTasks, setCommandMenuTasks] = useState<{ nodeId: string; tasks: CommandTaskInfo[] } | null>(null);
   const nodeMenuRef = useRef<HTMLDivElement | null>(null);
@@ -220,6 +220,21 @@ export function GraphCanvasOverlayInteraction({
           style={{ left: nodeMenuPosition?.x ?? nodeContextMenu.x, top: nodeMenuPosition?.y ?? nodeContextMenu.y }}
           onContextMenu={(event) => event.preventDefault()}
         >
+          <button
+            type="button"
+            className="flow-dropdown-item"
+            onClick={() => openNodeInRightRail(nodeContextMenu.nodeId)}
+          >
+            <PanelRight size={13} /> Open in right pane
+          </button>
+          <button
+            type="button"
+            className="flow-dropdown-item"
+            onClick={() => openNodeInFullView(nodeContextMenu.nodeId)}
+          >
+            <Maximize2 size={13} /> Open full view
+          </button>
+          <div className="canvas-context-menu-separator" />
           <div className="canvas-context-menu-header">
             <span><Paintbrush size={12} /> Node color</span>
             <button

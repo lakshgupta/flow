@@ -143,6 +143,7 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
     title: "General",
     shortcuts: [
       { keys: "Ctrl/Cmd + \\", action: "Toggle the left sidebar" },
+      { keys: "Ctrl/Cmd + Shift + \\", action: "Return from the table of contents to the content tree" },
       { keys: "Alt + ← / Alt + →", action: "Switch between open threads" },
       { keys: "Alt + Shift + F", action: "Fix all edge violations in the current graph" },
       { keys: "Ctrl/Cmd + click", action: "Add a node to the selection (multi-select)" },

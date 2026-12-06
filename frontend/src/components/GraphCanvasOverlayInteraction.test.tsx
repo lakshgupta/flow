@@ -52,6 +52,9 @@ function makeActions(): GraphCanvasOverlayActions {
     onHandlePointerDown: noop,
     onNodeDescriptionSave: noop,
     onNodeTitleSave: noop,
+    onNodeBodySave: noop,
+    openNodeInRightRail: noop,
+    openNodeInFullView: noop,
     onNodeStatusChange: noop,
     onNodeResizePreview: noop,
     onNodeResizeCommit: noop,
@@ -163,6 +166,30 @@ describe("GraphCanvasOverlayInteraction fix-all context menu entry", () => {
     render(<GraphCanvasOverlayInteraction controller={controller} />);
 
     expect(screen.queryByRole("button", { name: /fix all violations/i })).toBeNull();
+  });
+});
+
+describe("GraphCanvasOverlayInteraction node context menu open actions", () => {
+  it("opens the node in the right pane", () => {
+    const openNodeInRightRail = vi.fn();
+    const controller = makeController({ nodeContextMenu: { x: 30, y: 40, nodeId: "task-a" } });
+    controller.actions.openNodeInRightRail = openNodeInRightRail;
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in right pane" }));
+
+    expect(openNodeInRightRail).toHaveBeenCalledWith("task-a");
+  });
+
+  it("opens the node in the full view", () => {
+    const openNodeInFullView = vi.fn();
+    const controller = makeController({ nodeContextMenu: { x: 30, y: 40, nodeId: "task-a" } });
+    controller.actions.openNodeInFullView = openNodeInFullView;
+    render(<GraphCanvasOverlayInteraction controller={controller} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
+
+    expect(openNodeInFullView).toHaveBeenCalledWith("task-a");
   });
 });
 

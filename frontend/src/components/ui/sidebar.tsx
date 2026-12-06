@@ -98,8 +98,11 @@ function SidebarProvider({
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Shift is reserved for the TOC's back-to-content shortcut, so the
+      // plain toggle ignores it.
       if (
         event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
+        !event.shiftKey &&
         (event.metaKey || event.ctrlKey)
       ) {
         const target = event.target

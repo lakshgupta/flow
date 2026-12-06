@@ -57,7 +57,9 @@ type UseGraphCanvasSurfaceActionsArgs = {
   handleConnectionHandlePointerDown: (event: ReactPointerEvent<HTMLDivElement>, nodeId: string) => void;
   handleGraphCanvasNodeDescriptionSave: (nodeId: string, description: string) => Promise<void> | void;
   handleGraphCanvasNodeTitleSave: (nodeId: string, title: string) => Promise<void> | void;
+  handleGraphCanvasNodeBodySave: (nodeId: string, body: string, baseUpdatedAt?: string) => Promise<void> | void;
   handleGraphCanvasNodeStatusChange: (nodeId: string, status: string) => Promise<void> | void;
+  handleOpenCanvasNodeInRightRail: (nodeId: string) => void;
   previewGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number }) => void;
   persistGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number }) => Promise<void> | void;
   handleMergeDocuments: () => Promise<void> | void;
@@ -109,7 +111,9 @@ export function useGraphCanvasSurfaceActions({
   handleConnectionHandlePointerDown,
   handleGraphCanvasNodeDescriptionSave,
   handleGraphCanvasNodeTitleSave,
+  handleGraphCanvasNodeBodySave,
   handleGraphCanvasNodeStatusChange,
+  handleOpenCanvasNodeInRightRail,
   previewGraphCanvasNodeLayout,
   persistGraphCanvasNodeLayout,
   handleMergeDocuments,
@@ -163,7 +167,9 @@ export function useGraphCanvasSurfaceActions({
     handleConnectionHandlePointerDown,
     handleGraphCanvasNodeDescriptionSave,
     handleGraphCanvasNodeTitleSave,
+    handleGraphCanvasNodeBodySave,
     handleGraphCanvasNodeStatusChange,
+    handleOpenCanvasNodeInRightRail,
     previewGraphCanvasNodeLayout,
     persistGraphCanvasNodeLayout,
     handleMergeDocuments,
@@ -247,9 +253,23 @@ export function useGraphCanvasSurfaceActions({
     void actionRefs.current.handleGraphCanvasNodeTitleSave(nodeId, title);
   }, []);
 
+  const handleGraphCanvasNodeBodySaveBridge = useCallback((nodeId: string, body: string, baseUpdatedAt?: string) => {
+    void actionRefs.current.handleGraphCanvasNodeBodySave(nodeId, body, baseUpdatedAt);
+  }, []);
+
   const handleGraphCanvasNodeStatusChangeBridge = useCallback((nodeId: string, status: string) => {
     void actionRefs.current.handleGraphCanvasNodeStatusChange(nodeId, status);
   }, []);
+
+  const handleOpenNodeInRightRailBridge = useCallback((nodeId: string) => {
+    setNodeContextMenu(null);
+    actionRefs.current.handleOpenCanvasNodeInRightRail(nodeId);
+  }, [setNodeContextMenu]);
+
+  const handleOpenNodeInFullViewBridge = useCallback((nodeId: string) => {
+    setNodeContextMenu(null);
+    actionRefs.current.handleOpenCanvasDocument(nodeId);
+  }, [setNodeContextMenu]);
 
   const handleGraphCanvasNodeResizePreviewBridge = useCallback((nodeId: string, width: number, height: number) => {
     actionRefs.current.previewGraphCanvasNodeLayout(nodeId, { width, height });
@@ -505,6 +525,9 @@ export function useGraphCanvasSurfaceActions({
     onHandlePointerDown: handleGraphCanvasOverlayHandlePointerDownBridge,
     onNodeDescriptionSave: handleGraphCanvasNodeDescriptionSaveBridge,
     onNodeTitleSave: handleGraphCanvasNodeTitleSaveBridge,
+    onNodeBodySave: handleGraphCanvasNodeBodySaveBridge,
+    openNodeInRightRail: handleOpenNodeInRightRailBridge,
+    openNodeInFullView: handleOpenNodeInFullViewBridge,
     onNodeStatusChange: handleGraphCanvasNodeStatusChangeBridge,
     onNodeResizePreview: handleGraphCanvasNodeResizePreviewBridge,
     onNodeResizeCommit: handleGraphCanvasNodeResizeCommitBridge,
@@ -543,6 +566,9 @@ export function useGraphCanvasSurfaceActions({
     handleGraphCanvasMergeDocumentsBridge,
     handleGraphCanvasNodeDescriptionSaveBridge,
     handleGraphCanvasNodeTitleSaveBridge,
+    handleGraphCanvasNodeBodySaveBridge,
+    handleOpenNodeInRightRailBridge,
+    handleOpenNodeInFullViewBridge,
     handleGraphCanvasNodeStatusChangeBridge,
     handleGraphCanvasNodeResizeCommitBridge,
     handleGraphCanvasNodeResizePreviewBridge,

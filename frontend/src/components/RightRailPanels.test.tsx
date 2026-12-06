@@ -55,7 +55,10 @@ describe("RightRailSearchPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Parser Architecture")).toBeInTheDocument();
     expect(screen.getByText("Tokenizer internals and parsing details.")).toBeInTheDocument();
+    // Keywords from the query are highlighted wherever they appear in a result.
+    const marks = Array.from(document.querySelectorAll("mark.search-term-match"));
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.every((mark) => mark.textContent?.toLowerCase() === "parser")).toBe(true);
   });
 });

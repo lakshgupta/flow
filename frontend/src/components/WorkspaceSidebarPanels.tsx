@@ -82,20 +82,20 @@ function SidebarTOCPanel({
 
   return (
     <aside className="sidebar-toc-view" aria-label="Sidebar table of contents" data-testid="sidebar-toc-view">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className={collapsed ? "sidebar-toc-back sidebar-toc-back-collapsed" : "sidebar-toc-back"}
-        aria-label="Back to content"
-        title={collapsed ? "Back to content" : undefined}
-        onClick={onBack}
-      >
-        <ArrowLeft size={14} aria-hidden="true" />
-        {collapsed ? null : <span>Back to content</span>}
-      </Button>
       <div className="sidebar-toc-header">
-        <p className="sidebar-toc-eyebrow">Table of Contents</p>
+        {/* Only the arrow navigates back; the label beside it names the pane. */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="sidebar-toc-back"
+          aria-label="Back to content"
+          title="Back to content"
+          onClick={onBack}
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+        </Button>
+        {collapsed ? null : <p className="sidebar-toc-eyebrow">Table of contents</p>}
       </div>
       <div className="sidebar-toc-content">
         <TableOfContents items={items} onNavigate={onNavigate} />

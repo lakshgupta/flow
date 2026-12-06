@@ -2191,6 +2191,14 @@
   margin: 0.45rem 0 0;
 }
 
+/* Keywords matched by the workspace query inside a result title/snippet. */
+.search-term-match {
+  background: var(--search-match-bg);
+  color: var(--search-match-foreground);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 .search-result-description {
   color: var(--ink-soft);
 }
@@ -3230,12 +3238,13 @@ body > .ct {
 /* Search highlight (DOM pass) */
 
 .flow-search-match {
-  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  background: var(--search-match-bg);
+  color: var(--search-match-foreground);
   border-radius: 0.14rem;
 }
 
 .flow-search-match-current {
-  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: var(--search-match-current-bg);
 }
 
 /* Keep empty table rows compact in the rich-text editor. */
@@ -3859,6 +3868,60 @@ body > .ct {
   pointer-events: auto;
 }
 
+/* Component frames: one nested container per subgraph of the selected graph. */
+.graph-canvas-frame-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.graph-canvas-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: calc(var(--radius) + 10px);
+  border: 1px dashed color-mix(in srgb, var(--graph-frame-color, var(--border)) 46%, var(--border));
+  background: color-mix(in srgb, var(--graph-frame-color, var(--muted)) 6%, transparent);
+  pointer-events: none;
+}
+
+.dark .graph-canvas-frame {
+  background: color-mix(in srgb, var(--graph-frame-color, var(--muted)) 10%, transparent);
+}
+
+.graph-canvas-frame-label {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: calc(100% - 1.6rem);
+  padding: 0.18rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--graph-frame-color, var(--border)) 40%, var(--border));
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.graph-canvas-frame-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.1rem;
+  padding: 0 0.25rem;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  letter-spacing: 0;
+}
+
 .graph-canvas-shell.canvas-connecting-mode,
 .graph-canvas-shell.canvas-connecting-mode .react-flow__pane {
   cursor: crosshair;
@@ -4042,7 +4105,7 @@ body > .ct {
 
 
 .graph-canvas-node {
-  transition: color 0.15s ease-out, background-color 0.15s ease-out, border-color 0.15s ease-out, box-shadow 0.15s ease-out, transform 0.15s ease-out;
+  transition: color 0.15s ease-out, background-color 0.15s ease-out, border-color 0.15s ease-out, box-shadow 0.15s ease-out;
   width: 18rem;
   box-sizing: border-box;
   min-height: 8.125rem;
@@ -4091,11 +4154,6 @@ body > .ct {
   justify-content: flex-end;
   padding: 0.22rem;
   border-bottom-right-radius: calc(var(--radius) - 2px);
-  background: linear-gradient(
-    135deg,
-    transparent 60%,
-    color-mix(in srgb, var(--foreground) 9%, transparent) 100%
-  );
   cursor: nwse-resize;
 }
 
@@ -4120,31 +4178,18 @@ body > .ct {
 
 .dark .graph-canvas-node-tinted {
   border-color: color-mix(in srgb, var(--graph-node-color) 62%, var(--border));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--graph-node-color) 26%, var(--surface-warm-alt)),
-      color-mix(in srgb, var(--graph-node-color) 18%, var(--card))
-    );
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--graph-node-color) 24%, transparent),
-    var(--shadow-card);
+  background: color-mix(in srgb, var(--graph-node-color) 20%, var(--card));
+  box-shadow: var(--shadow-card);
 }
 
 .graph-canvas-node:hover {
-  transform: translateY(-2px);
-  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
   box-shadow: var(--shadow-card);
 }
 
 .graph-canvas-node-expanded {
-  background: color-mix(in srgb, var(--card) 74%, white 26%);
-  border-color: color-mix(in srgb, var(--border) 58%, white 42%);
-  backdrop-filter: blur(10px) saturate(130%);
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 72%, transparent),
-    0 14px 28px color-mix(in srgb, black 14%, transparent);
+  background: color-mix(in srgb, var(--card) 94%, var(--muted));
+  border-color: color-mix(in srgb, var(--border) 70%, var(--foreground));
+  box-shadow: var(--shadow-card);
 }
 
 .graph-canvas-node-expanded.graph-canvas-node-tinted {
@@ -4153,11 +4198,9 @@ body > .ct {
 }
 
 .dark .graph-canvas-node-expanded {
-  background: color-mix(in srgb, var(--card) 78%, white 8%);
-  border-color: color-mix(in srgb, var(--border) 68%, white 14%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 20%, transparent),
-    0 16px 30px color-mix(in srgb, black 30%, transparent);
+  background: color-mix(in srgb, var(--card) 94%, var(--muted));
+  border-color: color-mix(in srgb, var(--border) 70%, var(--foreground));
+  box-shadow: var(--shadow-card);
 }
 
 .graph-canvas-node-split {
@@ -4192,11 +4235,8 @@ body > .ct {
 .graph-canvas-node-expansion {
   flex: 1;
   min-height: 4rem;
-  background: color-mix(in srgb, white 2.5%, transparent);
-  border-top: 1px solid color-mix(in srgb, white 9%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 7%, transparent);
-  backdrop-filter: blur(30px) saturate(132%);
-  -webkit-backdrop-filter: blur(30px) saturate(132%);
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
 }
 
 .graph-canvas-node-split.graph-canvas-node-tinted .graph-canvas-node-expansion {
@@ -4208,18 +4248,15 @@ body > .ct {
 }
 
 .dark .graph-canvas-node-expansion {
-  background: color-mix(in srgb, white 6%, transparent);
-  border-top-color: color-mix(in srgb, white 16%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 12%, transparent);
-  backdrop-filter: blur(28px) saturate(116%);
-  -webkit-backdrop-filter: blur(28px) saturate(116%);
+  background: color-mix(in srgb, var(--muted) 34%, transparent);
+  border-top-color: color-mix(in srgb, var(--border) 82%, transparent);
 }
 
 .graph-canvas-node-note:not(.graph-canvas-node-tinted) {
   border-width: 2px;
   border-color: color-mix(in srgb, var(--border) 64%, var(--foreground));
   background: var(--surface-warm);
-  box-shadow: inset 0 0 0 3px color-mix(in srgb, white 68%, transparent), 0 2px 10px color-mix(in srgb, black 12%, transparent);
+  box-shadow: var(--shadow-card);
 }
 
 .graph-canvas-node-task:not(.graph-canvas-node-tinted) {
@@ -4404,6 +4441,119 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
   background: color-mix(in srgb, var(--card) 75%, var(--muted));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 36%, transparent);
+}
+
+.graph-canvas-node-edit-content {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.graph-canvas-node-edit-content:hover {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.graph-canvas-node-editing {
+  overflow: visible;
+  z-index: 6;
+}
+
+/* An expanded inline editor must sit above neighbouring cards; the wrapper
+   owns the stacking level, so lift it while its card is editing. */
+.graph-canvas-overlay-node:has(.graph-canvas-node-editing) {
+  z-index: 9999 !important;
+}
+
+.graph-canvas-node-content-editor {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.graph-canvas-node-content-input {
+  width: 100%;
+  min-height: 9rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.graph-canvas-node-content-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 30%, transparent);
+}
+
+.graph-canvas-node-content-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.graph-canvas-node-content-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.graph-canvas-node-content-btn:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.graph-canvas-node-content-btn-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.graph-canvas-node-content-btn-primary:hover {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  opacity: 0.9;
+}
+
+.graph-canvas-node-content-status {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.graph-canvas-node-content-status-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--destructive);
+}
+
+.graph-canvas-node-content-hint {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
 }
 
 .graph-canvas-node-preview {
@@ -5746,24 +5896,15 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 }
 
 .local-search-match {
-  background: #fde68a;
+  background: var(--search-match-bg);
+  color: var(--search-match-foreground);
   border-radius: 2px;
   padding: 0 1px;
 }
 
 .local-search-match-current {
-  background: #f59e0b;
-  color: #fff;
-}
-
-.dark .local-search-match {
-  background: #854d0e;
-  color: #fef3c7;
-}
-
-.dark .local-search-match-current {
-  background: #f59e0b;
-  color: #fff;
+  background: var(--search-match-current-bg);
+  color: var(--search-match-foreground);
 }
 
 /* ---------------------------------------------------------------------------

@@ -569,10 +569,6 @@ function FlowApp() {
         if (parent.closest(".local-search-bar") !== null) {
           return globalThis.NodeFilter.FILTER_REJECT;
         }
-        // Skip ProseMirror editor content – it is highlighted via the decoration plugin (search-highlight.ts)
-        if (parent.closest(".ProseMirror") !== null) {
-          return globalThis.NodeFilter.FILTER_REJECT;
-        }
         if ((node.textContent ?? "").trim() === "") return globalThis.NodeFilter.FILTER_REJECT;
         return globalThis.NodeFilter.FILTER_ACCEPT;
       },
@@ -720,6 +716,26 @@ function FlowApp() {
     setSidebarView("toc");
   }, []);
 
+  // Cmd/Ctrl+Shift+\ returns from the sidebar table of contents to the content
+  // tree, the counterpart to Cmd/Ctrl+\ toggling the sidebar. Only active while
+  // the TOC is showing so the key is free everywhere else.
+  useEffect(() => {
+    if (sidebarView !== "toc") return;
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
+      if (event.key !== "\\") return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable) return;
+      }
+      event.preventDefault();
+      handleBackToContentTree();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [sidebarView, handleBackToContentTree]);
+
   const handleGraphRevealed = useCallback((): void => {
     setTreeRevealGraphPath("");
   }, []);
@@ -853,8 +869,9 @@ function FlowApp() {
     const run = () => {
       frame = requestAnimationFrame(() => {
         // Scope DOM highlights: for thread search use the whole thread stack (all panels),
-        // for single node/Home use the active panel/home body only. ProseMirror bodies
-        // are skipped in the walker (decorations handle them).
+        // for single node/Home use the active panel/home body only. This pass covers
+        // every rendered surface, including read-only rendered-markdown panels;
+        // editable bodies additionally highlight themselves via their own DOM pass.
         let domContainer: HTMLElement | null = container;
         if (isThreadStackOpen) {
           domContainer = threadStackRef.current ?? container.querySelector<HTMLElement>('[data-active="true"] .thread-panel-scroll') ?? container;
@@ -867,7 +884,7 @@ function FlowApp() {
         }
         const domCount = domContainer ? highlightLocalSearch(domContainer, localSearchQuery) : 0;
         localSearchDomCountRef.current = domCount;
-        // Editor body matches are created by the decoration plugin; read the
+        // Editable bodies highlight themselves in their own DOM pass; read the
         // authoritative count from the active editor after it has applied the
         // query in its own effect (next frame).
         const readEditorCount = (): number => {
@@ -1976,6 +1993,14 @@ function FlowApp() {
     void openDocumentInRightRail(nodeId, graphPath);
   }
 
+  function handleOpenCanvasNodeInRightRail(documentId: string): void {
+    const graphPath = resolveDocumentGraphPath(documentId, selectedGraphPath);
+    if (graphPath === "") {
+      return;
+    }
+    void openDocumentInRightRail(documentId, graphPath);
+  }
+
   async function handleGraphCanvasNodeDescriptionSave(nodeId: string, description: string): Promise<void> {
     const currentNode = graphCanvasData?.nodes.find((node) => node.id === nodeId) ?? null;
     if (currentNode === null) {
@@ -2031,6 +2056,36 @@ function FlowApp() {
       if (documentThreadRef.current.some((entry) => entry.documentId === updatedDocument.id)) {
         setThreadDocumentsById((current) => ({ ...current, [updatedDocument.id]: updatedDocument }));
       }
+    } catch (mutationFailure) {
+      setMutationError(toErrorMessage(mutationFailure));
+    }
+  }
+
+  async function handleGraphCanvasNodeBodySave(nodeId: string, body: string, baseUpdatedAt?: string): Promise<void> {
+    try {
+      const patch = {
+        body,
+        ...(baseUpdatedAt !== undefined && baseUpdatedAt.trim() !== "" ? { baseUpdatedAt } : {}),
+      };
+      const wailsUpdate = getWailsUpdate();
+      const updatedDocument = wailsUpdate !== null
+        ? await wailsUpdate({ documentID: nodeId, patch })
+        : await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(nodeId)}`, {
+            method: "PUT",
+            body: JSON.stringify(patch),
+          });
+
+      setGraphCanvasData((current) => {
+        if (current === null) {
+          return current;
+        }
+        return {
+          ...current,
+          nodes: current.nodes.map((node) =>
+            node.id === updatedDocument.id ? { ...node, updatedAt: updatedDocument.updatedAt } : node,
+          ),
+        };
+      });
     } catch (mutationFailure) {
       setMutationError(toErrorMessage(mutationFailure));
     }
@@ -5316,7 +5371,9 @@ function FlowApp() {
     handleConnectionHandlePointerDown,
     handleGraphCanvasNodeDescriptionSave,
     handleGraphCanvasNodeTitleSave,
+    handleGraphCanvasNodeBodySave,
     handleGraphCanvasNodeStatusChange,
+    handleOpenCanvasNodeInRightRail,
     previewGraphCanvasNodeLayout: updateGraphCanvasNodeLayout,
     persistGraphCanvasNodeLayout,
     handleMergeDocuments,

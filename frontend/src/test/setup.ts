@@ -1,4 +1,10 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/dom";
+
+// The app-level suites lazy-load the canvas chunk. When the whole suite runs in
+// parallel, the first canvas render in a file can miss the 1s default even
+// though every assertion would still pass; give async queries a little headroom.
+configure({ asyncUtilTimeout: 3000 });
 
 class ResizeObserverStub {
   observe() {}

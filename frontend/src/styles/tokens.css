@@ -95,6 +95,14 @@
   --flow-ink-slate: #475569;
   --flow-highlight-bg: color-mix(in srgb, #f2c14e 55%, transparent);
   /*
+   * Find-in-document highlight: pastel yellow fill for every match and a
+   * slightly stronger yellow for the active match. Ink stays dark so the
+   * pastel fill reads in both themes.
+   */
+  --search-match-bg: #fff2a6;
+  --search-match-current-bg: #ffd966;
+  --search-match-foreground: #18181b;
+  /*
    * Flat elevation contract (docs/DESIGN.md): cards carry no shadow at all —
    * a hairline border and a tinted fill separate them. Only floating layers
    * (menus, popovers, the editor bubble) may use --shadow-float, and they keep
@@ -188,6 +196,9 @@
   --flow-ink-violet: #c4b5fd;
   --flow-ink-slate: #94a3b8;
   --flow-highlight-bg: color-mix(in srgb, #f2c14e 28%, transparent);
+  --search-match-bg: #fff2a6;
+  --search-match-current-bg: #ffd966;
+  --search-match-foreground: #18181b;
   /* Flat elevation contract — see the :root block above. */
   --shadow-card: none;
   --shadow-deep: 0 8px 24px rgba(0, 0, 0, 0.35);

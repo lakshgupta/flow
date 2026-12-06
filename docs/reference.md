@@ -74,8 +74,12 @@ Graph canvas behavior:
 - Home is never rendered as a graph canvas.
 - Selecting a graph opens an infinite canvas for that graph scope.
 - Notes, tasks, and commands share the same canvas card structure and are differentiated by type color and label.
+- A card's pencil button edits its Markdown content inline; save with the button or `Ctrl/Cmd + Enter`, cancel with `Escape`. The edit is stored through the normal document update path.
 - Single click selects a node and highlights directly connected edges only.
 - Double click opens the right-side document editor without recentering or zooming the canvas.
+- Right-clicking a node opens its menu with **Open in right pane** and **Open full view**, alongside color, run, export, and delete actions.
+- Subgraphs of the selected graph are drawn as nested component frames (`architecture` containing `architecture/api` containing `architecture/api/handlers`), so a graph reads as an architecture diagram. The toolbar boxes button toggles the frames.
+- The toolbar branch button filters the canvas to dependency links only, hiding inline-reference edges; toggle it off to see every edge again.
 - Dragging moves nodes freely; persistence happens on drag end.
 - Dragged positions and per-graph viewports are stored in `flow.db` (`graph_layout_positions`, `graph_layout_viewports`), not in the derived index and not in Markdown.
 - If a node has no saved position, Flow seeds placement from graph relationships using layered columns derived from incoming and downstream links.

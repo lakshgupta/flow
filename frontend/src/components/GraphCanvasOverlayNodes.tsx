@@ -1,12 +1,13 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, File as FileIcon, Download, ExternalLink } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, ExternalLink, Pencil, X } from "lucide-react";
 
+import { requestJSON } from "../lib/api";
 import { graphDirectoryColorHex } from "../lib/graphColors";
 import { graphCanvasTypeClassName, graphCanvasTypeLabel, TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { graphCanvasOverlayPosition } from "../lib/graphCanvasUtils";
 import type { GraphCanvasOverlayActions, GraphCanvasOverlayController } from "./graphCanvasOverlayController";
-import type { GraphCanvasFlowNodeData } from "../types";
+import type { DocumentResponse, GraphCanvasFlowNodeData } from "../types";
 import type { Node } from "@xyflow/react";
 
 export interface GraphCanvasOverlayNodesProps {
@@ -21,6 +22,7 @@ type OverlayNodeRowHandlers = {
   onDraftDescriptionChange: (nodeId: string, value: string) => void;
   commitTitle: (nodeId: string, fallbackTitle: string) => void;
   commitDescription: (nodeId: string, fallbackDescription: string) => void;
+  commitContent: (nodeId: string, body: string, baseUpdatedAt?: string) => void;
   handleTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string) => void;
   handleDescriptionKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string) => void;
   beginResize: (event: ReactPointerEvent<HTMLDivElement>, nodeId: string, width: number, height: number, axis: "horizontal" | "vertical" | "both", zoom?: number) => void;
@@ -58,19 +60,64 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
     onNodePointerDown,
     onHandlePointerDown,
     onNodeStatusChange,
+    onNodeBodySave,
   } = actions;
   const graphColor = graphDirectoryColorHex(node.data.graphColor);
   const nodeWidth = node.data.width ?? 288;
   const nodeHeight = node.data.height ?? 130;
   const splitExpandedNode = node.data.isExpanded;
+  const [contentEditor, setContentEditor] = useState<
+    | { status: "loading" }
+    | { status: "editing"; body: string; originalBody: string; baseUpdatedAt?: string }
+    | { status: "error"; message: string }
+    | null
+  >(null);
+  const isEditingContent = contentEditor !== null;
   const nodeStyle = {
     ...(graphColor ? ({ "--graph-node-color": graphColor } as CSSProperties) : {}),
     width: `${nodeWidth}px`,
     height: `${nodeHeight}px`,
     minHeight: `${nodeHeight}px`,
+    ...(isEditingContent ? { height: "auto", maxHeight: "560px" } : {}),
     ...(splitExpandedNode ? ({ "--graph-node-core-height": `${node.data.baseHeight}px` } as CSSProperties) : {}),
   } as CSSProperties;
   const draftDescriptionValue = draftDescription ?? node.data.description ?? "";
+
+  const startContentEdit = useCallback(() => {
+    setContentEditor({ status: "loading" });
+    void requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(node.id)}`)
+      .then((document) => {
+        const body = document.body ?? "";
+        setContentEditor({ status: "editing", body, originalBody: body, baseUpdatedAt: document.updatedAt });
+      })
+      .catch(() => {
+        setContentEditor({ status: "error", message: "Could not load node content." });
+      });
+  }, [node.id]);
+
+  const saveContent = useCallback(() => {
+    if (contentEditor !== null && contentEditor.status === "editing" && contentEditor.body !== contentEditor.originalBody) {
+      handlers.commitContent(node.id, contentEditor.body, contentEditor.baseUpdatedAt);
+    }
+    setContentEditor(null);
+  }, [contentEditor, handlers, node.id]);
+
+  const contentEditButton = node.data.type === "command" ? null : (
+    <button
+      type="button"
+      className="graph-canvas-node-edit-content"
+      onClick={(event) => {
+        event.stopPropagation();
+        startContentEdit();
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      aria-label={`Edit content of ${node.data.title}`}
+      title="Edit content"
+    >
+      <Pencil size={12} />
+    </button>
+  );
   return (
     <>
       <div
@@ -86,6 +133,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
             splitExpandedNode ? "graph-canvas-node-split" : "",
             node.data.isCanvasSelected ? "graph-canvas-node-selected" : "",
             node.data.isPanelDocument ? "graph-canvas-node-panel" : "",
+            isEditingContent ? "graph-canvas-node-editing" : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -128,6 +176,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                       ) : null}
                     </select>
                   ) : null}
+                  {contentEditButton}
                 </div>
                 <input
                   type="text"
@@ -218,6 +267,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   </select>
                 ) : null}
                 <span className="graph-canvas-node-graph">{node.data.graph}</span>
+                {contentEditButton}
               </div>
               <strong className="graph-canvas-node-title">{node.data.title}</strong>
               {node.data.previewKind === "image" && node.data.previewURL ? (
@@ -284,6 +334,60 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
               ) : null}
             </>
           )}
+          {contentEditor !== null && (
+            <div
+              className="graph-canvas-node-content-editor"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+            >
+              {contentEditor.status === "loading" ? (
+                <p className="graph-canvas-node-content-status">Loading content…</p>
+              ) : null}
+              {contentEditor.status === "error" ? (
+                <div className="graph-canvas-node-content-status graph-canvas-node-content-status-error" role="alert">
+                  <span>{contentEditor.message}</span>
+                  <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
+                    Close
+                  </button>
+                </div>
+              ) : null}
+              {contentEditor.status === "editing" ? (
+                <>
+                  <textarea
+                    className="graph-canvas-node-content-input"
+                    value={contentEditor.body}
+                    onChange={(event) => setContentEditor({ ...contentEditor, body: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setContentEditor(null);
+                        return;
+                      }
+                      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        saveContent();
+                      }
+                    }}
+                    aria-label={`Content for ${node.data.title}`}
+                    placeholder="Write the node content…"
+                    autoFocus
+                  />
+                  <div className="graph-canvas-node-content-actions">
+                    <button type="button" className="graph-canvas-node-content-btn graph-canvas-node-content-btn-primary" onClick={saveContent}>
+                      <Check size={12} /> Save
+                    </button>
+                    <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
+                      <X size={12} /> Cancel
+                    </button>
+                    <span className="graph-canvas-node-content-hint">Ctrl/Cmd + Enter</span>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          )}
           {node.data.isCanvasSelected ? (
             <>
               <div
@@ -339,6 +443,7 @@ export function GraphCanvasOverlayNodes({
     onNodeDoubleClick,
     onNodeDescriptionSave,
     onNodeTitleSave,
+    onNodeBodySave,
     onBringNodeToFront,
     onSendNodeToBack,
     onMerge,
@@ -549,11 +654,11 @@ export function GraphCanvasOverlayNodes({
     onDraftDescriptionChange: handleDraftDescriptionChange,
     commitTitle,
     commitDescription,
+    commitContent: (nodeId, body, baseUpdatedAt) => onNodeBodySave(nodeId, body, baseUpdatedAt),
     handleTitleKeyDown,
     handleDescriptionKeyDown,
-    beginResize,
-    openNodeContextMenu: handleNodeContextMenu,
-  }), [beginResize, commitDescription, commitTitle, handleDescriptionKeyDown, handleDraftDescriptionChange, handleDraftTitleChange, handleTitleKeyDown, handleNodeContextMenu]);
+        beginResize, openNodeContextMenu: handleNodeContextMenu,
+  }), [beginResize, commitDescription, commitTitle, handleDescriptionKeyDown, handleDraftDescriptionChange, handleDraftTitleChange, handleTitleKeyDown, handleNodeContextMenu, onNodeBodySave]);
 
   // O(1) membership/order lookups per row instead of includes/indexOf scans
   // over the selection arrays (O(n²) across the full node list per render).

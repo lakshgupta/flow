@@ -11,9 +11,9 @@
   padding: var(--space-1) var(--space-2) var(--space-3);
 }
 
+/* The arrow alone is the back affordance; the label beside it names the pane
+   and is not clickable. */
 .sidebar-toc-back {
-  width: 100%;
-  justify-content: flex-start;
   color: var(--muted-foreground);
 }
 
@@ -21,26 +21,20 @@
   color: var(--foreground);
 }
 
-/* With the sidebar collapsed there is no room for the label; the arrow alone
-   stays, with aria-label and title carrying the action's name. */
-.sidebar-toc-back-collapsed {
-  justify-content: center;
-}
-
 .sidebar-toc-header {
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
   padding: 0.35rem 0.5rem 0.2rem;
   border-top: 1px solid var(--warm-border);
 }
 
 .sidebar-toc-eyebrow {
-  margin: 0 0 0.2rem;
+  margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-size: var(--text-xs);
   line-height: 1.2;
-  text-transform: uppercase;
 }
 
 .sidebar-toc-content {

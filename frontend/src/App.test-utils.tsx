@@ -232,7 +232,12 @@ export function getRequestBody(fetchMock: ReturnType<typeof vi.fn>, path: string
 }
 
 export async function findSidebarTreeButton(label: string, kind: "graph" | "file" = "graph"): Promise<HTMLElement> {
-  const button = (await screen.findByText(label)).closest('[data-sidebar="menu-sub-button"]');
+  // Scope to the sidebar: the canvas can legitimately render the same label
+  // (e.g. a component frame named after a subgraph), so a global text query
+  // would be ambiguous.
+  const sidebar = document.querySelector('[data-sidebar="sidebar"]');
+  const scope = sidebar instanceof HTMLElement ? within(sidebar) : screen;
+  const button = (await scope.findByText(label)).closest('[data-sidebar="menu-sub-button"]');
   if (!(button instanceof HTMLElement)) {
     throw new Error(`missing ${label} ${kind} button`);
   }
