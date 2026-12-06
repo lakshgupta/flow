@@ -270,7 +270,7 @@ Full-screen slide mode for the graph (`p` on canvas or toolbar Play → dimmed b
 
 ### Sidebar Table of Contents
 
-Left sidebar doubles as TOC: default is **Content** tree. The **Show table of contents** button lives in the sidebar footer for an open document, so it has a stable slot at the bottom of the pane and does not shift the tree; the Home surface has no footer entry and opens its TOC by re-selecting the Home row. Re-selecting the active Home or document row also opens that surface's TOC (via `generateTOC` + `handleTOCNavigate` + scroll-target state). The TOC header shows only the **Table of Contents** label, not the surface title. **Back to content** restores the tree without closing the editor. Empty docs show `No headings yet.` Center/right panes have no TOC chrome.
+Left sidebar doubles as TOC: default is **Content** tree. The **Show table of contents** button lives in the sidebar footer for an open document, so it has a stable slot at the bottom of the pane and does not shift the tree; the Home surface has no footer entry and opens its TOC by re-selecting the Home row. Re-selecting the active Home or document row also opens that surface's TOC (via `generateTOC` + `handleTOCNavigate` + scroll-target state). The TOC header shows only the **Table of Contents** label, not the surface title. **Back to content** restores the tree without closing the editor, and becomes an icon-only arrow with an accessible label when the sidebar is collapsed. Empty docs show `No headings yet.` Center/right panes have no TOC chrome.
 
 ### Slash commands
 

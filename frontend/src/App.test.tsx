@@ -4856,6 +4856,15 @@ describe("App graph canvas flows", () => {
     expect(within(toc).queryByRole("heading")).not.toBeInTheDocument();
     expect(await within(toc).findByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
+    const backButton = within(toc).getByRole("button", { name: "Back to content" });
+    expect(backButton.querySelector("span")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    expect(within(toc).getByRole("button", { name: "Back to content" }).querySelector("span")).toBeNull();
+    expect(within(toc).getByRole("button", { name: "Back to content" })).toHaveAttribute("title", "Back to content");
+    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    expect(within(toc).getByRole("button", { name: "Back to content" }).querySelector("span")).not.toBeNull();
+
     await user.click(within(toc).getByRole("button", { name: "Details" }));
 
     await waitFor(() => {

@@ -3,6 +3,7 @@ import { memo } from "react";
 
 import { GraphTree } from "./GraphTree";
 import { TableOfContents, type TOCItem } from "./TableOfContents";
+import { useSidebar } from "./ui/sidebar";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 
@@ -76,18 +77,22 @@ function SidebarTOCPanel({
   onBack: () => void;
   onNavigate: (headingSlug: string) => void;
 }) {
+  const { state } = useSidebar();
+  const collapsed = state === "collapsed";
+
   return (
     <aside className="sidebar-toc-view" aria-label="Sidebar table of contents" data-testid="sidebar-toc-view">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="sidebar-toc-back"
+        className={collapsed ? "sidebar-toc-back sidebar-toc-back-collapsed" : "sidebar-toc-back"}
         aria-label="Back to content"
+        title={collapsed ? "Back to content" : undefined}
         onClick={onBack}
       >
         <ArrowLeft size={14} aria-hidden="true" />
-        <span>Back to content</span>
+        {collapsed ? null : <span>Back to content</span>}
       </Button>
       <div className="sidebar-toc-header">
         <p className="sidebar-toc-eyebrow">Table of Contents</p>

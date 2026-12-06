@@ -21,6 +21,12 @@
   color: var(--foreground);
 }
 
+/* With the sidebar collapsed there is no room for the label; the arrow alone
+   stays, with aria-label and title carrying the action's name. */
+.sidebar-toc-back-collapsed {
+  justify-content: center;
+}
+
 .sidebar-toc-header {
   min-width: 0;
   padding: 0.35rem 0.5rem 0.2rem;
