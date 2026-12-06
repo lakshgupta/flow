@@ -168,4 +168,25 @@ describe('outliner keys', () => {
     expect(followerRoot.dataset.depth).toBe('2')
     expect(firstRoot.dataset.depth).toBe('0')
   })
+
+  it('outdents the item and its deeper followers with Shift+Tab', async () => {
+    const blocks: BlockAPI[] = []
+    const api = createApi(blocks, () => 1)
+    const first = new ListItem({ data: { marker: 'bullet', depth: 0, content: 'parent' }, api })
+    const second = new ListItem({ data: { marker: 'check', depth: 1, content: 'child', checked: false }, api })
+    const follower = new ListItem({ data: { marker: 'toggle', depth: 2, content: 'grandchild' }, api })
+    const firstRoot = first.render()
+    const secondRoot = second.render()
+    const followerRoot = follower.render()
+    blocks.push(fakeBlock('a', firstRoot), fakeBlock('b', secondRoot), fakeBlock('c', followerRoot))
+
+    const text = secondRoot.querySelector<HTMLElement>('.flow-list-item-text')
+    if (text === null) throw new Error('missing item text')
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    text.dispatchEvent(event)
+    await vi.waitFor(() => expect(secondRoot.dataset.depth).toBe('0'))
+    expect(followerRoot.dataset.depth).toBe('1')
+    expect(firstRoot.dataset.depth).toBe('0')
+    expect(event.defaultPrevented).toBe(true)
+  })
 })

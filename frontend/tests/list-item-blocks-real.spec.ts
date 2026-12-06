@@ -57,6 +57,30 @@ test('one block per list item, with indent, pin and collapse', async ({ page }) 
     await page.keyboard.press('Tab')
     await expect(editor.locator('.flow-list-item[data-depth="1"]')).toHaveCount(2)
 
+    // Shift+Tab outdents the item (and its subtree) back to the top level.
+    const gamma = editor.locator('.ce-block', { hasText: 'gamma' }).first()
+    await gamma.locator('.flow-list-item-text').click()
+    await page.keyboard.press('Shift+Tab')
+    await expect(editor.locator('.flow-list-item[data-depth="1"]')).toHaveCount(1)
+    await page.keyboard.press('Tab')
+    await expect(editor.locator('.flow-list-item[data-depth="1"]')).toHaveCount(2)
+
+    // The same keys indent checklist and toggle items.
+    const taskOneItem = editor.locator('.ce-block', { hasText: 'task one' }).first().locator('.flow-list-item')
+    await editor.locator('.ce-block', { hasText: 'task one' }).first().locator('.flow-list-item-text').click()
+    await page.keyboard.press('Tab')
+    await expect(taskOneItem).toHaveAttribute('data-depth', '1')
+    await page.keyboard.press('Shift+Tab')
+    await expect(taskOneItem).toHaveAttribute('data-depth', '0')
+
+    const toggleBlock = editor.locator('.ce-block', { hasText: 'toggle' }).first()
+    const toggleItem = toggleBlock.locator('.flow-list-item')
+    await toggleBlock.locator('.flow-list-item-text').click()
+    await page.keyboard.press('Tab')
+    await expect(toggleItem).toHaveAttribute('data-depth', '1')
+    await page.keyboard.press('Shift+Tab')
+    await expect(toggleItem).toHaveAttribute('data-depth', '0')
+
     // Checklist state is per item.
     const taskOne = editor.locator('.ce-block', { hasText: 'task one' }).first()
     await taskOne.locator('.flow-list-item-checkbox').click()
