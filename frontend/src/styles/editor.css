@@ -11,8 +11,8 @@
   padding: var(--space-1) var(--space-2) var(--space-3);
 }
 
-/* The arrow alone is the back affordance; the label beside it names the pane
-   and is not clickable. */
+/* The arrow alone is the back affordance; the pane's title sits centred below
+   it and is not clickable. */
 .sidebar-toc-back {
   color: var(--muted-foreground);
 }
@@ -26,15 +26,17 @@
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.35rem 0.5rem 0.2rem;
+  padding: 0.35rem 0.5rem 0;
   border-top: 1px solid var(--warm-border);
 }
 
+/* Pane title ("Index"): centred across the sidebar, under the back arrow. */
 .sidebar-toc-eyebrow {
   margin: 0;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
   line-height: 1.2;
+  text-align: center;
 }
 
 .sidebar-toc-content {
@@ -132,6 +134,23 @@
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--muted-foreground);
+}
+
+/* One group per section (Basic blocks, Lists, Media & embeds, Diagrams,
+   Calendar). The menu and each group are grids, so the rows keep their rhythm
+   and only the headings separate the groups. */
+.rich-editor-slash-menu-section {
+  display: grid;
+  gap: 0.1rem;
+}
+
+/* Hairline between groups, so a heading reads as a section start and not as
+   another row. The first group needs none — the popover edge already sets it
+   apart. */
+.rich-editor-slash-menu-section + .rich-editor-slash-menu-section {
+  margin-top: 0.15rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .rich-editor-slash-menu-empty {

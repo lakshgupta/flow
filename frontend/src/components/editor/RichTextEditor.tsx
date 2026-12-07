@@ -845,7 +845,7 @@ function withTrailingNewline(markdown: string): string {
     // command hands its block to the calendar dialog rendered below.
     const slashMenu = new SlashMenu(holder, {
       onRequestDate: (target) => handleDateRequest(target),
-      onInsertBlock: (block, target) => replaceParagraphWithBlock(target, block.type, block.data),
+      onInsertBlock: (block, target) => replaceEmptyBlockWith(target, block.type, block.data),
       onInsertImage: (target) => requestSlashImage(target),
     })
     // Editor.js's own official tools and our local tools don't satisfy the
@@ -1529,12 +1529,16 @@ function withTrailingNewline(markdown: string): string {
   }
 
   /**
-   * Replace the empty paragraph that held `/` with the chosen block. Editor.js
-   * has no generic "convert to any tool" path (conversion needs per-tool
-   * configs), so the block is inserted at the paragraph's index and the
-   * paragraph is removed from underneath it.
+   * Replace the empty block that held `/` with the chosen block. The target is
+   * a paragraph or a list item's text (bullet, ordered, checklist, toggle), so
+   * `/` works at any nesting depth. Editor.js has no generic "convert to any
+   * tool" path (conversion needs per-tool configs), so the block is inserted at
+   * the empty block's index and the empty block is removed from underneath it.
+   *
+   * A list command picked inside a list item keeps that item's depth: the writer
+   * asked for a sibling checkbox, not an item yanked back to the top level.
    */
-  function replaceParagraphWithBlock(
+  function replaceEmptyBlockWith(
     target: HTMLElement,
     type: string,
     data: Record<string, unknown>,
@@ -1543,9 +1547,13 @@ function withTrailingNewline(markdown: string): string {
     if (editorInstance === null) return
     const index = blockIndexForElement(target)
     if (index < 0) return
+    const item = target.closest<HTMLElement>('.flow-list-item')
+    const insertData = item !== null && type === 'list-item'
+      ? { ...data, depth: Number(item.dataset.depth ?? 0) || 0 }
+      : data
     suppressEmitRef.current = true
     try {
-      editorInstance.blocks.insert(type, data as never, undefined, index, false)
+      editorInstance.blocks.insert(type, insertData as never, undefined, index, false)
       editorInstance.blocks.delete(index + 1)
     } finally {
       suppressEmitRef.current = false
@@ -1577,7 +1585,7 @@ function withTrailingNewline(markdown: string): string {
     try {
       const upload = createFlowImageUploader(getDocumentPath)
       const url = await upload({ file, onProgress: () => {} })
-      replaceParagraphWithBlock(target, 'image', { file: { url }, caption: '' })
+      replaceEmptyBlockWith(target, 'image', { file: { url }, caption: '' })
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('[flow] slash image upload failed', { name: file.name, error })

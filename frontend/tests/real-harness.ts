@@ -304,7 +304,7 @@ export async function uploadAsset(url: string, filePath: string, documentPath?: 
  * so reaching another document first requires returning to the tree.
  */
 export async function showContentTree(page: Page): Promise<void> {
-  const back = page.getByRole('button', { name: 'Back to content' })
+  const back = page.getByRole('button', { name: 'To contents' })
   if ((await back.count()) > 0 && await back.first().isVisible()) {
     await back.first().click()
   }

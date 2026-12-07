@@ -774,7 +774,7 @@ function FlowApp() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  // Cmd/Ctrl+Shift+\ returns from the sidebar table of contents to the content
+  // Cmd/Ctrl+Shift+\ returns from the sidebar index to the content
   // tree, the counterpart to Cmd/Ctrl+\ toggling the sidebar. Only active while
   // the TOC is showing so the key is free everywhere else.
   useEffect(() => {
@@ -6425,11 +6425,11 @@ function FlowApp() {
                   variant="ghost"
                   size="sm"
                   className="sidebar-footer-toc"
-                  aria-label="Show table of contents"
+                  aria-label="Show index"
                   onClick={handleShowSidebarTOC}
                 >
                   <Rows3 size={14} aria-hidden="true" />
-                  <span>Show table of contents</span>
+                  <span>Show index</span>
                 </Button>
               ) : null}
               {switchingWorkspace ? (

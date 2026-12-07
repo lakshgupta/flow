@@ -2953,7 +2953,7 @@ describe("App graph canvas flows", () => {
     const titleInput = await screen.findByRole("textbox", { name: "Document title" });
     fireEvent.change(titleInput, { target: { value: "Overview updated" } });
 
-    await user.click(screen.getByRole("button", { name: "Back to content" }));
+    await user.click(screen.getByRole("button", { name: "To contents" }));
     const followUpButton = (await screen.findByText("follow-up.md")).closest('[data-sidebar="menu-sub-button"]');
     if (followUpButton === null) {
       throw new Error("missing follow-up file button");
@@ -3132,7 +3132,7 @@ describe("App graph canvas flows", () => {
       expect(JSON.stringify(requestBody.blocks)).toContain("alpha");
     }, { timeout: 2000 });
 
-    await user.click(screen.getByRole("button", { name: "Back to content" }));
+    await user.click(screen.getByRole("button", { name: "To contents" }));
     const followUpButton = await findSidebarTreeButton("follow-up.md", "file");
     await user.click(followUpButton);
     await screen.findByText("Follow up body");
@@ -4784,7 +4784,7 @@ describe("App graph canvas flows", () => {
     // The Settings dialog remains open after the refresh action; close it
     // before interacting with the sidebar behind the modal.
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Back to content" }));
+    await user.click(screen.getByRole("button", { name: "To contents" }));
     expect(await screen.findByText("refreshed-overview.md")).toBeInTheDocument();
     expect(await screen.findByText("Refreshed body")).toBeInTheDocument();
     // The confirmation renders in both the header chip and the editor pane.
@@ -4929,23 +4929,23 @@ describe("App graph canvas flows", () => {
 
     await screen.findByLabelText("Home body editor");
     // Home opens its TOC from the row; the footer entry is for documents only.
-    expect(screen.queryByRole("button", { name: /Show table of contents/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show index/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Home" }));
 
     const toc = await screen.findByTestId("sidebar-toc-view");
     expect(within(toc).queryByRole("heading")).not.toBeInTheDocument();
     expect(await within(toc).findByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
-    const backButton = within(toc).getByRole("button", { name: "Back to content" });
+    const backButton = within(toc).getByRole("button", { name: "To contents" });
     // The arrow is the only back affordance; the header label names the pane.
-    expect(backButton).toHaveAttribute("title", "Back to content");
-    expect(within(toc).getByText("Table of contents")).toBeInTheDocument();
+    expect(backButton).toHaveAttribute("title", "To contents");
+    expect(within(toc).getByText("Index")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    expect(within(toc).getByRole("button", { name: "Back to content" })).toBeInTheDocument();
-    expect(within(toc).queryByText("Table of contents")).not.toBeInTheDocument();
+    expect(within(toc).getByRole("button", { name: "To contents" })).toBeInTheDocument();
+    expect(within(toc).queryByText("Index")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    expect(within(toc).getByText("Table of contents")).toBeInTheDocument();
+    expect(within(toc).getByText("Index")).toBeInTheDocument();
 
     await user.click(within(toc).getByRole("button", { name: "Details" }));
 
@@ -4954,7 +4954,7 @@ describe("App graph canvas flows", () => {
       expect(editorSurface.contains(document.activeElement)).toBe(true);
     });
 
-    await user.click(within(toc).getByRole("button", { name: "Back to content" }));
+    await user.click(within(toc).getByRole("button", { name: "To contents" }));
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
     expect(screen.getByText("Content")).toBeInTheDocument();
 
@@ -4962,7 +4962,7 @@ describe("App graph canvas flows", () => {
     const restoredTOC = await screen.findByTestId("sidebar-toc-view");
     expect(within(restoredTOC).getByRole("button", { name: "Roadmap" })).toBeInTheDocument();
 
-    await user.click(within(restoredTOC).getByRole("button", { name: "Back to content" }));
+    await user.click(within(restoredTOC).getByRole("button", { name: "To contents" }));
     await user.click(screen.getByRole("button", { name: "Home" }));
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
 
@@ -5062,8 +5062,8 @@ describe("App graph canvas flows", () => {
 
     const sidebarTOC = await screen.findByTestId("sidebar-toc-view");
     expect(await within(sidebarTOC).findByRole("button", { name: "Intro Heading" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Toggle table of contents" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("separator", { name: "Resize table of contents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Toggle index" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Resize index" })).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: "Toggle document properties" }));
 
@@ -5091,14 +5091,14 @@ describe("App graph canvas flows", () => {
       expect(editorSurface.contains(document.activeElement)).toBe(true);
     });
 
-    await user.click(within(sidebarTOC).getByRole("button", { name: "Back to content" }));
+    await user.click(within(sidebarTOC).getByRole("button", { name: "To contents" }));
     expect(screen.queryByTestId("sidebar-toc-view")).not.toBeInTheDocument();
 
-    const footerTOC = screen.getByRole("button", { name: /Show table of contents/ });
+    const footerTOC = screen.getByRole("button", { name: /Show index/ });
     await user.click(footerTOC);
     expect(await screen.findByTestId("sidebar-toc-view")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to content" }));
+    await user.click(screen.getByRole("button", { name: "To contents" }));
     await waitFor(() => {
       expect(fileButton.closest("[hidden]")).toBeNull();
     });
@@ -5336,7 +5336,7 @@ describe("App graph canvas flows", () => {
     const propertiesToggle = await screen.findByRole("button", { name: "Toggle document properties" });
 
     expect(await within(sidebarTOC).findByRole("button", { name: "Deep Section" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Toggle table of contents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Toggle index" })).not.toBeInTheDocument();
 
     await user.click(propertiesToggle);
 

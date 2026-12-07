@@ -114,7 +114,7 @@ test('one block per list item, with indent, pin and collapse', async ({ page }) 
     await page.locator('.flow-pin-tune:visible').first().click()
     await page.keyboard.press('Escape')
 
-    await page.getByRole('button', { name: 'Back to content' }).click()
+    await page.getByRole('button', { name: 'To contents' }).click()
     await page.getByRole('button', { name: /^Pinned/ }).click()
     const pinnedSurface = page.locator('.pinned-surface')
     await expect(pinnedSurface).toBeVisible()

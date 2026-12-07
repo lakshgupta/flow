@@ -83,22 +83,24 @@ function SidebarTOCPanel({
   const collapsed = state === "collapsed";
 
   return (
-    <aside className="sidebar-toc-view" aria-label="Sidebar table of contents" data-testid="sidebar-toc-view">
+    <aside className="sidebar-toc-view" aria-label="Sidebar index" data-testid="sidebar-toc-view">
       <div className="sidebar-toc-header">
-        {/* Only the arrow navigates back; the label beside it names the pane. */}
+        {/* Only the arrow navigates back; its tooltip says where it goes. */}
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           className="sidebar-toc-back"
-          aria-label="Back to content"
-          title="Back to content"
+          aria-label="To contents"
+          title="To contents"
           onClick={onBack}
         >
           <ArrowLeft size={14} aria-hidden="true" />
         </Button>
-        {collapsed ? null : <p className="sidebar-toc-eyebrow">Table of contents</p>}
       </div>
+      {/* The pane's own title, centred under the arrow rather than sharing its
+          row: the surface title above names the document, this names the view. */}
+      {collapsed ? null : <p className="sidebar-toc-eyebrow">Index</p>}
       <div className="sidebar-toc-content">
         <TableOfContents items={items} onNavigate={onNavigate} />
       </div>

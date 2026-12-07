@@ -69,7 +69,7 @@ test('pin a block, list it on the Pinned page, navigate and unpin', async ({ pag
       return JSON.stringify((stored as { blocks?: unknown }).blocks ?? [])
     }, { timeout: 15_000 }).toContain('flowBlock')
 
-    await page.getByRole('button', { name: 'Back to content' }).click()
+    await page.getByRole('button', { name: 'To contents' }).click()
     const pinnedRow = page.getByRole('button', { name: /^Pinned/ })
     await expect(pinnedRow).toBeVisible()
     await pinnedRow.click()
@@ -91,7 +91,7 @@ test('pin a block, list it on the Pinned page, navigate and unpin', async ({ pag
     await expect(page.locator('.ce-block.flow-block-pinned .flow-pinned-block-marker')).toHaveCount(1)
 
     // Unpin from the list and confirm it is gone after a reload.
-    const backToTree = page.getByRole('button', { name: 'Back to content' })
+    const backToTree = page.getByRole('button', { name: 'To contents' })
     if (await backToTree.isVisible()) await backToTree.click()
     await page.getByRole('button', { name: /^Pinned/ }).click()
     await expect(pinnedSurface.locator('.pinned-row')).toHaveCount(1)

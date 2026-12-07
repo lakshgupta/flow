@@ -21,8 +21,8 @@ function press(target: EventTarget, key: string, init: KeyboardEventInit = {}): 
   target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
 }
 
-function typeQuery(query: string): void {
-  for (const key of query) press(paragraph, key)
+function typeQuery(query: string, target: EventTarget = paragraph): void {
+  for (const key of query) press(target, key)
 }
 
 function menuElement(): HTMLElement | null {
@@ -37,6 +37,11 @@ function itemLabels(): string[] {
 function itemHints(): string[] {
   return Array.from(document.querySelectorAll<HTMLElement>('.rich-editor-slash-item-hint'))
     .map((element) => element.textContent ?? '')
+}
+
+function sectionTitles(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.rich-editor-slash-menu-section'))
+    .map((section) => section.querySelector<HTMLElement>('.rich-editor-slash-menu-title')?.textContent ?? '')
 }
 
 function listItemDescriptions(): string[] {
@@ -82,17 +87,21 @@ describe('SlashMenu', () => {
       'Heading 1',
       'Heading 2',
       'Heading 3',
-      'Bullet list',
-      'Ordered list',
-      'Checklist',
-      'Toggle list',
       'Quote',
       'Table',
       'Divider',
       'Code',
+      'Math',
+      'Bullet list',
+      'Ordered list',
+      'Checklist',
+      'Toggle list',
+      'Image',
+      'Attachment',
+      'PDF',
+      'Command',
       'Mermaid diagram',
       'Excalidraw drawing',
-      'Image',
       'Date',
       'Date and time',
       'Pick date…',
@@ -100,6 +109,60 @@ describe('SlashMenu', () => {
     expect(itemHints().slice(-3)).toEqual(['2026-12-05', '2026-12-05 09:41', 'From the calendar'])
     expect(listItemDescriptions()).toEqual(Array(4).fill('Tab / Shift+Tab: indent / outdent'))
     expect(paragraph.textContent).toBe('')
+  })
+
+  it('groups the commands under section headings', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+
+    expect(sectionTitles()).toEqual(['Basic blocks', 'Lists', 'Media & embeds', 'Diagrams', 'Calendar'])
+    // Each section is a labelled group for assistive tech, not just a styled row.
+    const lists = document.querySelector('.rich-editor-slash-menu-section[data-section="lists"]')
+    expect(lists?.getAttribute('role')).toBe('group')
+    expect(lists?.getAttribute('aria-label')).toBe('Lists')
+  })
+
+  it('drops the sections a typed query has no match in', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+    typeQuery('mermaid')
+
+    expect(sectionTitles()).toEqual(['Diagrams'])
+    expect(itemLabels()).toEqual(['Mermaid diagram'])
+  })
+
+  it('matches a section name, so typing it shows that whole section', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+    typeQuery('media')
+
+    expect(sectionTitles()).toEqual(['Media & embeds'])
+    expect(itemLabels()).toEqual(['Image', 'Attachment', 'PDF', 'Command'])
+  })
+
+  it('matches a section only by the start of one of its words', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+    typeQuery('dia')
+    expect(sectionTitles()).toEqual(['Diagrams'])
+
+    press(paragraph, 'Escape')
+    caretIn(paragraph)
+    press(paragraph, '/')
+    // "asic" sits inside "Basic" but starts nothing, so no section is matched.
+    typeQuery('asic')
+    expect(itemLabels()).toEqual([])
+    expect(document.querySelector('.rich-editor-slash-menu-empty')).not.toBeNull()
+  })
+
+  it('arrows across section boundaries in the order the rows are shown', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+    // Wrapping up from the first row lands on the last row of the last section.
+    press(paragraph, 'ArrowUp')
+
+    const active = document.querySelector('.rich-editor-slash-item[data-active="true"]')
+    expect(active?.textContent).toContain('Pick date…')
   })
 
   it('inserts the chosen date as an explicit calendar entry link', () => {
@@ -232,6 +295,117 @@ describe('SlashMenu', () => {
 
     expect(menuElement()).toBeNull()
     expect(paragraph.textContent).toBe('')
+  })
+
+  it('keeps the list open while it is scrolled, so rows below the fold stay reachable', () => {
+    caretIn(paragraph)
+    press(paragraph, '/')
+    const element = menuElement()
+    expect(element).not.toBeNull()
+
+    // Scrolling inside the list is how the writer reaches Mermaid, Excalidraw,
+    // Image, … — with a capture listener on `window` that scroll used to close
+    // the menu before the row could be seen.
+    element!.scrollTop = 40
+    element!.dispatchEvent(new Event('scroll'))
+    expect(menuElement()).not.toBeNull()
+
+    // The page moving behind the menu still dismisses it.
+    document.dispatchEvent(new Event('scroll'))
+    expect(menuElement()).toBeNull()
+  })
+
+  it('scrolls the highlighted row into view while arrowing through the list', () => {
+    // The test setup stubs `scrollIntoView` on HTMLElement.prototype; swap it
+    // for a spy and put the stub back, so later files keep their stub.
+    const proto = HTMLElement.prototype as unknown as { scrollIntoView: () => void }
+    const original = proto.scrollIntoView
+    const scrollIntoView = vi.fn()
+    proto.scrollIntoView = scrollIntoView
+    try {
+      caretIn(paragraph)
+      press(paragraph, '/')
+      scrollIntoView.mockClear()
+      press(paragraph, 'ArrowDown')
+
+      expect(scrollIntoView).toHaveBeenCalled()
+      const active = document.querySelector('.rich-editor-slash-item[data-active="true"]')
+      expect(active?.textContent).toContain('Heading 1')
+    } finally {
+      proto.scrollIntoView = original
+    }
+  })
+
+  it('opens on "/" inside a list item, at any depth, and inserts there', () => {
+    menu.destroy()
+    const onInsertBlock = vi.fn()
+    menu = new SlashMenu(holder, { onInsertBlock })
+
+    const listBlock = document.createElement('div')
+    listBlock.className = 'ce-block'
+    const item = document.createElement('div')
+    item.className = 'flow-list-item'
+    item.dataset.depth = '2'
+    const text = document.createElement('div')
+    text.className = 'flow-list-item-text'
+    text.setAttribute('contenteditable', 'true')
+    item.appendChild(text)
+    listBlock.appendChild(item)
+    holder.appendChild(listBlock)
+
+    caretIn(text)
+    press(text, '/')
+    expect(menuElement()).not.toBeNull()
+
+    typeQuery('mermaid', text)
+    expect(itemLabels()).toEqual(['Mermaid diagram'])
+    press(text, 'Enter')
+
+    expect(onInsertBlock).toHaveBeenCalledWith(
+      { type: 'mermaid', data: { code: '', lang: 'mermaid' } },
+      text,
+    )
+    expect(menuElement()).toBeNull()
+  })
+
+  it('only opens in an empty list item', () => {
+    const listBlock = document.createElement('div')
+    listBlock.className = 'ce-block'
+    const item = document.createElement('div')
+    item.className = 'flow-list-item'
+    const text = document.createElement('div')
+    text.className = 'flow-list-item-text'
+    text.setAttribute('contenteditable', 'true')
+    text.textContent = 'Water the plants'
+    item.appendChild(text)
+    listBlock.appendChild(item)
+    holder.appendChild(listBlock)
+
+    caretIn(text, true)
+    press(text, '/')
+
+    expect(menuElement()).toBeNull()
+  })
+
+  it('offers every remaining toolbox block: math, attachment, PDF and command', () => {
+    menu.destroy()
+    const onInsertBlock = vi.fn()
+    menu = new SlashMenu(holder, { onInsertBlock })
+
+    const cases: Array<[string, string, Record<string, unknown>]> = [
+      ['math', 'math', { code: '', lang: 'math' }],
+      ['attach', 'attachment', {}],
+      ['pdf', 'pdf', { url: '', name: '' }],
+      ['command', 'command', { documentId: '' }],
+    ]
+    for (const [query, type, data] of cases) {
+      caretIn(paragraph)
+      press(paragraph, '/')
+      typeQuery(query)
+      press(paragraph, 'Enter')
+
+      expect(onInsertBlock).toHaveBeenLastCalledWith({ type, data }, paragraph)
+    }
   })
 
   it('only opens at the start of an empty block', () => {
