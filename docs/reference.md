@@ -83,7 +83,7 @@ Graph canvas behavior:
 - Sections and their membership persist in `flow.db` (`graph_canvas_sections`) per graph; their rectangle is derived from the live member positions rather than stored.
 - The toolbar branch button filters the canvas to dependency links only, hiding inline-reference edges; toggle it off to see every edge again.
 - Dragging moves nodes freely; persistence happens on drag end.
-- Only cards inside the viewport (plus a screen-size margin) are mounted, so graphs with hundreds of nodes stay responsive; panning or zooming mounts the cards that come into view. React Flow's own invisible node and handle layers are culled the same way. Edges, component frames, and sections keep the full node list, so their geometry is unaffected.
+- Only cards inside the viewport (plus a screen-size margin) are mounted, so graphs with hundreds of nodes stay responsive; panning or zooming mounts the cards that come into view. React Flow's own invisible node and handle layers are culled the same way. Edges outside the viewport are culled too, and each edge path is cached per endpoint positions, so panning and zooming reuse it instead of re-routing every edge on every frame. Component frames and sections keep the full node list, so their geometry is unaffected.
 - Dragged positions and per-graph viewports are stored in `flow.db` (`graph_layout_positions`, `graph_layout_viewports`), not in the derived index and not in Markdown.
 - If a node has no saved position, Flow seeds placement from graph relationships using layered columns derived from incoming and downstream links.
 - Cycles use a stable pseudo-topological fallback based on creation time so unsaved layouts stay predictable.

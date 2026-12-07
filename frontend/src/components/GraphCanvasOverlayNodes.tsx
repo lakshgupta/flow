@@ -4,6 +4,7 @@ import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, Exte
 
 import { requestJSON } from "../lib/api";
 import { canvasViewportWorldRect, cullGraphCanvasNodes } from "../lib/canvasCulling";
+import { useCanvasShellSize } from "../hooks/useCanvasShellSize";
 import { graphDirectoryColorHex } from "../lib/graphColors";
 import { graphCanvasTypeClassName, graphCanvasTypeLabel, TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { graphCanvasOverlayPosition } from "../lib/graphCanvasUtils";
@@ -673,20 +674,7 @@ export function GraphCanvasOverlayNodes({
   // Off-screen culling: cards outside the viewport (plus a pan margin) are not
   // mounted at all. The controller keeps the full node list because edges,
   // frames and sections still need every position; only this render list shrinks.
-  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
-  useEffect(() => {
-    const shell = graphCanvasShellRef.current;
-    if (shell === null) {
-      return;
-    }
-
-    const measure = () => setCanvasSize({ width: shell.clientWidth, height: shell.clientHeight });
-    measure();
-
-    const observer = new ResizeObserver(measure);
-    observer.observe(shell);
-    return () => observer.disconnect();
-  }, [graphCanvasShellRef]);
+  const canvasSize = useCanvasShellSize(graphCanvasShellRef);
 
   const renderedGraphCanvasNodes = useMemo(() => {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) {

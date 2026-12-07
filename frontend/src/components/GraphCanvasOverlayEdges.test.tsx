@@ -1,6 +1,7 @@
 import type { Node } from "@xyflow/react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { RefObject } from "react";
 
 import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
 import type {
@@ -146,6 +147,49 @@ function makeController(overrides?: {
         : actions,
   };
 }
+
+function makeShellRef(width: number, height: number): RefObject<HTMLDivElement | null> {
+  const shell = document.createElement("div");
+  Object.defineProperty(shell, "clientWidth", { value: width });
+  Object.defineProperty(shell, "clientHeight", { value: height });
+  return { current: shell };
+}
+
+describe("GraphCanvasOverlayEdges viewport culling", () => {
+  it("drops edge paths that are far outside the measured viewport", () => {
+    const controller = makeController();
+    const graphCanvasShellRef = makeShellRef(800, 600);
+    const { container, rerender } = render(
+      <GraphCanvasOverlayEdges controller={controller} graphCanvasShellRef={graphCanvasShellRef} />,
+    );
+
+    expect(container.querySelector("path[stroke='transparent']")).not.toBeNull();
+
+    rerender(
+      <GraphCanvasOverlayEdges
+        controller={{
+          ...controller,
+          state: { ...controller.state, rfViewport: { x: -100_000, y: -100_000, zoom: 1 } },
+        }}
+        graphCanvasShellRef={graphCanvasShellRef}
+      />,
+    );
+
+    expect(container.querySelector("path[stroke='transparent']")).toBeNull();
+  });
+
+  it("renders edges when the shell has not been measured yet", () => {
+    const controller = makeController();
+    const { container } = render(
+      <GraphCanvasOverlayEdges
+        controller={{ ...controller, state: { ...controller.state, rfViewport: { x: -100_000, y: -100_000, zoom: 1 } } }}
+        graphCanvasShellRef={makeShellRef(0, 0)}
+      />,
+    );
+
+    expect(container.querySelector("path[stroke='transparent']")).not.toBeNull();
+  });
+});
 
 describe("GraphCanvasOverlayEdges quick-fix pill", () => {
   it("renders a fix pill for a violating edge with the suggested tag", () => {
