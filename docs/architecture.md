@@ -186,7 +186,7 @@ At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending s
 | Editor inline tools | `components/editor/blocktools/{StrikeInline,ReferenceInline,TextStyleInline,HighlightInline,TextColorInline}.ts`, `lib/editorInkPalette.ts`, `src/blockEditor/inlineMarkdown.ts` (frontend half of the inline codec) |
 | Graph visuals | `GraphTree.tsx`, `GraphCanvasOverlay*`, `HomeSurface.tsx` |
 | Presentation | `lib/presentationNavigation.ts` (pure reducer + `buildOrderedPresentationGraph`), `hooks/usePresentationMode.ts`, `components/PresentationOverlay.tsx` |
-| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/graphCanvasFrames.ts` (nested component frames from graph paths), `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
+| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/graphCanvasFrames.ts` (nested component frames from graph paths), `lib/graphCanvasSections.ts` (manual sections: derived container boxes from persisted membership), `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
 
 > Frontend holds **transient** UI state; persistence & invariants live in backend.
 
@@ -275,6 +275,22 @@ Left sidebar doubles as TOC: default is **Content** tree. The **Show table of co
 ### Slash commands
 
 Typing `/` at the start of an empty block opens `SlashMenu` (`components/editor/blocktools/SlashMenu.ts`), a DOM overlay attached to the Editor.js holder like `ReferenceAutocomplete`. It filters as the writer types (`/table`, `/h2`, `/date`) and is driven by arrow keys + Enter; Escape or a click elsewhere dismisses it. The menu offers the block commands (Text, Heading 1–3, bullet/ordered list, checklist, toggle list, quote, table, divider, code, mermaid diagram, excalidraw drawing, image) and the calendar entries. A block command is carried out by the host (`onInsertBlock` / `onInsertImage`), which inserts the block at the empty paragraph's index and removes that paragraph — the codec's tools each have their own conversion config, so a replace beats a generic convert. Date commands write an explicit entry link, `[2026-12-05 18:30](#flow-date?date=2026-12-05&time=18%3A30&entry=1)`: only these links become calendar entries (`lib/dateEntries` reads the marker links, so a date in prose or a `## YYYY-MM-DD` heading is content, not an entry), and `entry=1` is what the stylesheet keys the chip background on. Entries render as chips in the editor and every preview, and clicking one opens the calendar for that day. **Pick date…** opens the editor's calendar dialog, which pairs the chosen day with an editable `HH:mm` field (empty inserts a date-only entry) and inserts the pair into the block that asked for it. The picker fetches the workspace calendar documents when it opens and marks days that already carry an entry, using the Calendar pane's `rdp-day-has-entry` style. Its month is controlled: an opening starts on today, and when this month has no entries but the workspace does, it moves to the nearest entry's month (upcoming first, otherwise the most recent) and selects that day, so `Insert` always writes what is on screen. A day or month the writer has already chosen is never overridden by the slower entry fetch. `lib/dateEntries.findAllDateMentions` then lists only blocks carrying such a link in the right-rail calendar; prose dates never appear there, and the calendar document list is refreshed after every document/home save.
+
+### Info and backlinks
+
+The right-rail **Info** tab (`components/RightRailInfoPanel.tsx`) is a read-only context panel for the selected document. It reuses `DocumentResponse` metadata and the existing outgoing/incoming link details, then loads backlinks from `GET /api/backlinks?id=<id>`. That endpoint calls `index.ReadBacklinksWorkspace`, which reads `soft_references` joined to `documents`; `soft_references` stores resolved inline mentions and declared non-note links. Note-to-note declared links live in the undirected `note_links` table, so the panel merges the endpoint result with the document response's directional `incomingLinks` and de-duplicates by source id. Clicking a backlink opens the source in the right rail; the graph name opens the graph surface. The panel is read-only by design: editing stays in the Document tab.
+
+### Command palette and quick switcher
+
+`components/CommandPalette.tsx` is one overlay with two modes controlled by `App.tsx`: `commands` (`Ctrl/Cmd + K`) and `search` (`Ctrl/Cmd + O`). The App-level listener ignores the bindings while another dialog is open and sets the mode; `CommandPalette` owns query, active-row, and document-search state.
+
+The command mode renders contextual actions assembled in `App.tsx` — quick capture, Home, Inbox, Pinned, workspace search, calendar, graph-scoped note/task creation, Info, and settings — and filters them by label, description, and keywords. The search mode lists non-Inbox graphs from the existing graph-tree response and calls the existing `/api/search` path (debounced, capped at 20) for documents. Graph selection reuses `handleSelectGraph`; document selection opens the center pane through `openDocumentInCenter`, with Home routed to `handleSelectHome`. Both modes support `↑`/`↓`, `Enter`, `Escape`, and click-outside dismissal.
+
+### Inbox and quick capture
+
+The sidebar **Inbox** row sits between Home and Pinned and opens an `inbox` surface rendered by `components/InboxSurface.tsx`. Its rows come from the `inbox` graph's direct files in the existing graph-tree response (`lib/inbox.ts`), so no inbox-specific API or table exists. The graph itself is filtered out of the Content tree to avoid listing the same notes twice.
+
+Quick capture is a global `Ctrl/Cmd + Shift + N` listener in `App.tsx` that opens `components/QuickCaptureDialog.tsx`. Saving posts a normal note through the existing create-document path (HTTP or the Wails `Create`) with `graph: "inbox"`, a timestamped filename and the body as Markdown; the graph is created implicitly by the first document. Opening an Inbox row selects the note for the right-rail editor without changing the center surface, and **File into** reuses the standard document move path.
 
 ### Pinned blocks
 

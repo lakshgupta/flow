@@ -419,6 +419,82 @@ describe("App graph canvas flows", () => {
     expect(screen.queryByLabelText("Graph node document")).not.toBeInTheDocument();
   });
 
+  it("opens the command palette and quick switcher from the keyboard", async () => {
+    installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return workspaceResponse;
+      }
+      if (url === "/api/graphs") {
+        return graphTreeResponse;
+      }
+      if (url === "/api/graphs/note") {
+        return noteGraphs("execution");
+      }
+      if (url === "/api/graphs/task") {
+        return emptyGraphLists.tasks;
+      }
+      if (url === "/api/graphs/command") {
+        return emptyGraphLists.commands;
+      }
+      if (url === "/api/search?q=overview&limit=20") {
+        return [
+          {
+            id: "note-1",
+            type: "note",
+            graph: "execution",
+            title: "Overview",
+            description: "Execution overview",
+            path: "data/graphs/execution/overview.md",
+            featureSlug: "execution",
+            snippet: "Overview body",
+          },
+        ];
+      }
+      if (url === "/api/documents/note-1") {
+        return {
+          id: "note-1",
+          type: "note",
+          featureSlug: "execution",
+          graph: "execution",
+          title: "Overview",
+          description: "Execution overview",
+          path: "data/graphs/execution/overview.md",
+          tags: [],
+          body: "Overview body\n",
+          links: [],
+          relatedNoteIds: [],
+        };
+      }
+      if (url === "/api/graph-layout" && init?.method === "PUT") {
+        return { graph: "execution", positions: [] };
+      }
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("Content");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const commandInput = await screen.findByPlaceholderText("Search actions…");
+    fireEvent.change(commandInput, { target: { value: "quick capture" } });
+    expect(screen.getByRole("option", { name: /Quick capture/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(commandInput, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText("Search actions…")).not.toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "o", ctrlKey: true });
+    const searchInput = await screen.findByPlaceholderText("Search documents and graphs…");
+    fireEvent.change(searchInput, { target: { value: "overview" } });
+
+    const result = await screen.findByRole("option", { name: /Overview/ });
+    fireEvent.click(result);
+
+    const documentLayout = await screen.findByLabelText("Document content layout");
+    expect(within(documentLayout).getByText("Overview body")).toBeInTheDocument();
+  });
+
   it("toggles between horizontal and user-adjusted canvas layouts", async () => {
     const graphCanvasResponse = {
       selectedGraph: "execution",

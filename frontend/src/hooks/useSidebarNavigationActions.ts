@@ -6,6 +6,7 @@ import { useLatestRef } from "./useLatestRef";
 export type SidebarNavigationActions = {
   selectWorkspace: (workspacePath: string) => void;
   selectHome: () => void;
+  selectInbox: () => void;
   selectPinned: () => void;
   selectGraph: (graphPath: string) => void;
   openGraphViolations: (graphPath: string) => void;
@@ -28,6 +29,7 @@ export type SidebarNavigationActions = {
 type UseSidebarNavigationActionsArgs = {
   handleWorkspaceSelection: (workspacePath: string) => Promise<void> | void;
   handleSelectHome: () => Promise<void> | void;
+  handleSelectInbox: () => Promise<void> | void;
   handleSelectPinned: () => Promise<void> | void;
   handleSelectGraph: (graphPath: string) => Promise<void> | void;
   handleOpenGraphViolations: (graphPath: string) => Promise<void> | void;
@@ -50,6 +52,7 @@ type UseSidebarNavigationActionsArgs = {
 export function useSidebarNavigationActions({
   handleWorkspaceSelection,
   handleSelectHome,
+  handleSelectInbox,
   handleSelectPinned,
   handleSelectGraph,
   handleOpenGraphViolations,
@@ -71,6 +74,7 @@ export function useSidebarNavigationActions({
   const actionRefs = useLatestRef<UseSidebarNavigationActionsArgs>({
     handleWorkspaceSelection,
     handleSelectHome,
+    handleSelectInbox,
     handleSelectPinned,
     handleSelectGraph,
     handleOpenGraphViolations,
@@ -96,6 +100,10 @@ export function useSidebarNavigationActions({
 
   const selectHome = useCallback(() => {
     void actionRefs.current.handleSelectHome();
+  }, []);
+
+  const selectInbox = useCallback(() => {
+    void actionRefs.current.handleSelectInbox();
   }, []);
 
   const selectPinned = useCallback(() => {
@@ -169,6 +177,7 @@ export function useSidebarNavigationActions({
   return useMemo(() => ({
     selectWorkspace,
     selectHome,
+    selectInbox,
     selectPinned,
     selectGraph,
     openGraphViolations,
@@ -200,6 +209,7 @@ export function useSidebarNavigationActions({
     renameNode,
     selectGraph,
     selectHome,
+    selectInbox,
     selectPinned,
     selectWorkspace,
     downloadGraph,

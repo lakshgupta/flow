@@ -6,6 +6,7 @@ export type RightRailControlsActions = {
   openSettings: () => void;
   toggleSearch: () => void;
   toggleCalendar: () => void;
+  toggleInfo: () => void;
   toggleViolations: () => void;
   openDocument: () => void;
   navigateHome: () => void;
@@ -13,7 +14,7 @@ export type RightRailControlsActions = {
 
 type UseRightRailControlsActionsArgs = {
   setSettingsDialogOpen: (open: boolean) => void;
-  toggleRightPanel: (tab: "calendar" | "search" | "document" | "violations") => void;
+  toggleRightPanel: (tab: "calendar" | "info" | "search" | "document" | "violations") => void;
   handleSelectedNodeDocumentButtonClick: () => void;
   handleNavigateHome: () => void;
 };
@@ -43,6 +44,10 @@ export function useRightRailControlsActions({
     actionRefs.current.toggleRightPanel("calendar");
   }, []);
 
+  const toggleInfo = useCallback(() => {
+    actionRefs.current.toggleRightPanel("info");
+  }, []);
+
   const toggleViolations = useCallback(() => {
     actionRefs.current.toggleRightPanel("violations");
   }, []);
@@ -59,8 +64,9 @@ export function useRightRailControlsActions({
     openSettings,
     toggleSearch,
     toggleCalendar,
+    toggleInfo,
     toggleViolations,
     openDocument,
     navigateHome,
-  }), [navigateHome, openDocument, openSettings, toggleCalendar, toggleSearch, toggleViolations]);
+  }), [navigateHome, openDocument, openSettings, toggleCalendar, toggleInfo, toggleSearch, toggleViolations]);
 }

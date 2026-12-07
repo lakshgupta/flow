@@ -274,7 +274,7 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
     expect(visual.markerId).toBe("graph-canvas-arrow-error");
 
     const built = buildGraphCanvasFlowEdges(
-      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], viewport: null },
+      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], sections: [], viewport: null },
       "",
       [violation("error")],
     );
@@ -307,7 +307,7 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
   it("marks only the delete-pending edge when building flow edges", () => {
     const otherEdge: GraphCanvasEdgePayload = { ...edge, id: "edge-2" };
     const built = buildGraphCanvasFlowEdges(
-      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge, otherEdge], viewport: null },
+      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge, otherEdge], sections: [], viewport: null },
       "",
       [],
       "edge-2",
@@ -318,7 +318,7 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
 
   it("keeps normal styling when no violation matches", () => {
     const built = buildGraphCanvasFlowEdges(
-      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], viewport: null },
+      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], sections: [], viewport: null },
       "",
       [],
     );
@@ -334,7 +334,7 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
 
   it("computes violation severity from the violations list in buildGraphCanvasFlowEdges", () => {
     const built = buildGraphCanvasFlowEdges(
-      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], viewport: null },
+      { selectedGraph: "demo", availableGraphs: [], layerGuidance: { magneticThresholdPx: 18, guides: [] }, nodes: [], edges: [edge], sections: [], viewport: null },
       "",
       [violation("error")],
     );
@@ -364,6 +364,7 @@ describe("buildGraphCanvasFlowNodes", () => {
       },
     ],
     edges: [],
+    sections: [],
     viewport: null,
   };
 

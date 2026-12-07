@@ -144,6 +144,9 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
     shortcuts: [
       { keys: "Ctrl/Cmd + \\", action: "Toggle the left sidebar" },
       { keys: "Ctrl/Cmd + Shift + \\", action: "Return from the table of contents to the content tree" },
+      { keys: "Ctrl/Cmd + K", action: "Open the command palette" },
+      { keys: "Ctrl/Cmd + O", action: "Open the quick switcher" },
+      { keys: "Ctrl/Cmd + Shift + N", action: "Quick capture a note to the Inbox" },
       { keys: "Alt + ← / Alt + →", action: "Switch between open threads" },
       { keys: "Alt + Shift + F", action: "Fix all edge violations in the current graph" },
       { keys: "Ctrl/Cmd + click", action: "Add a node to the selection (multi-select)" },

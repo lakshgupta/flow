@@ -26,6 +26,8 @@ type MiddleContentProps = {
   homeSurfaceActions: ReturnType<typeof import("../hooks/useHomeSurfaceActions").useHomeSurfaceActions>;
   /** Center-pane Pinned page, rendered while the pinned surface is active. */
   pinnedSurface?: React.ReactNode;
+  /** Center-pane Inbox, rendered while the inbox surface is active. */
+  inboxSurface?: React.ReactNode;
   searchQuery?: string;
   searchIndex?: number;
   // Graph canvas props
@@ -74,6 +76,7 @@ function MiddleContentComponent({
   homeFormState,
   homeSurfaceActions,
   pinnedSurface,
+  inboxSurface,
   searchQuery = "",
   searchIndex = 0,
   graphCanvasShellRef,
@@ -122,6 +125,7 @@ function MiddleContentComponent({
   }
 
   const isHome = activeSurface.kind === "home";
+  const isInbox = activeSurface.kind === "inbox";
   const isPinned = activeSurface.kind === "pinned";
 
   return (
@@ -144,7 +148,12 @@ function MiddleContentComponent({
           {pinnedSurface}
         </div>
       ) : null}
-      {!isHome && !isPinned && (
+      {isInbox ? (
+        <div className="inbox-surface-outer" style={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}>
+          {inboxSurface}
+        </div>
+      ) : null}
+      {!isHome && !isInbox && !isPinned && (
         <div className="graph-canvas-outer">
           {graphCanvasError !== "" ? (
             <div className="detail-empty shell-inner-card">

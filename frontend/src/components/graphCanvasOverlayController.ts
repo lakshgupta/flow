@@ -5,6 +5,7 @@ import type {
   EdgeTypeViolation,
   GraphCanvasEdgePayload,
   GraphCanvasFlowNodeData,
+  GraphCanvasSectionPayload,
   GraphCreateType,
 } from "../types";
 
@@ -39,6 +40,8 @@ export type GraphCanvasOverlayState = {
   edgeToolbar: EdgeToolbarState | null;
   relationshipTagCatalog: string[];
   shiftSelectedNodes: string[];
+  /** Manual canvas sections for the selected graph, in persisted order. */
+  sections: GraphCanvasSectionPayload[];
   connectingTarget: string | null;
   canvasContextMenu: { x: number; y: number } | null;
   /** Context menu opened on a specific canvas node (e.g. via right-click), used to pick node color. */
@@ -96,6 +99,10 @@ export type GraphCanvasOverlayActions = {
   onBringNodeToFront: (nodeId: string) => void;
   onSendNodeToBack: (nodeId: string) => void;
   onMerge: () => void;
+  /** Creates a manual section from the current shift-selected nodes. */
+  onCreateSection: () => void;
+  onRenameSection: (sectionId: string, title: string) => void;
+  onDeleteSection: (sectionId: string) => void;
   closeCanvasContextMenu: () => void;
   /** Opens the per-node color picker context menu at screen coordinates for the given node. */
   openNodeContextMenu: (x: number, y: number, nodeId: string) => void;

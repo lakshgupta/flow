@@ -242,6 +242,28 @@ func WriteGraphLayoutViewport(root Root, viewport store.GraphLayoutViewport) err
 	return database.WriteGraphLayoutViewport(viewport)
 }
 
+// GraphCanvasSections returns the persisted manual canvas sections for one graph.
+func GraphCanvasSections(root Root, graphPath string) ([]store.GraphCanvasSection, error) {
+	database, err := openFlowStore(root.FlowPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = database.Close() }()
+
+	return database.ReadGraphCanvasSections(graphPath)
+}
+
+// ReplaceGraphCanvasSections makes sections the complete persisted set for one graph.
+func ReplaceGraphCanvasSections(root Root, graphPath string, sections []store.GraphCanvasSection) error {
+	database, err := openFlowStore(root.FlowPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = database.Close() }()
+
+	return database.ReplaceGraphCanvasSections(graphPath, sections)
+}
+
 // recordFromWorkspaceConfig validates and converts the config model into its
 // stored form.
 func recordFromWorkspaceConfig(workspaceConfig config.Workspace) (store.WorkspaceConfig, error) {

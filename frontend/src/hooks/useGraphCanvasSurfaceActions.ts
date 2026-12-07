@@ -25,6 +25,12 @@ import type {
 } from "../types";
 import { useLatestRef } from "./useLatestRef";
 
+/** Overlay actions this hook owns; the host app adds the section actions. */
+type GraphCanvasOverlayBaseActions = Omit<
+  GraphCanvasOverlayActions,
+  "onCreateSection" | "onRenameSection" | "onDeleteSection"
+>;
+
 type GraphCanvasEdgeClickPayload = {
   edgeId: string;
   sourceId: string;
@@ -147,7 +153,7 @@ export function useGraphCanvasSurfaceActions({
   setShiftSelectedNodes,
   rfViewportRef,
 }: UseGraphCanvasSurfaceActionsArgs): {
-  graphCanvasOverlayActions: GraphCanvasOverlayActions;
+  graphCanvasOverlayActions: GraphCanvasOverlayBaseActions;
   graphCanvasSurfaceActions: GraphCanvasSurfaceProps["actions"];
 } {
   const actionRefs = useLatestRef({
@@ -507,7 +513,9 @@ export function useGraphCanvasSurfaceActions({
     actionRefs.current.handleRunCommandTask(nodeId, taskName);
   }, [setNodeContextMenu]);
 
-  const graphCanvasOverlayActions = useMemo<GraphCanvasOverlayActions>(() => ({
+  // Section persistence lives with the host app (it owns the canvas payload),
+  // so the hook builds every other overlay action and App composes the rest.
+  const graphCanvasOverlayActions = useMemo<GraphCanvasOverlayBaseActions>(() => ({
     clearEdgeClickTimer,
     selectEdge: setSelectedEdgeId,
     handleGraphCanvasEdgeClick: handleGraphCanvasEdgeClickBridge,

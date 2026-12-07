@@ -20,6 +20,7 @@ import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
 import { GraphCanvasOverlayFrames } from "./GraphCanvasOverlayFrames";
 import { GraphCanvasOverlayInteraction } from "./GraphCanvasOverlayInteraction";
 import { GraphCanvasOverlayNodes } from "./GraphCanvasOverlayNodes";
+import { GraphCanvasOverlaySections } from "./GraphCanvasOverlaySections";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { Input } from "./ui/input";
 
@@ -447,6 +448,13 @@ function GraphCanvasSurfaceComponent({
             viewport={overlayController.state.rfViewport}
           />
         ) : null}
+        <GraphCanvasOverlaySections
+          nodes={graphCanvasNodes}
+          sections={overlayController.state.sections}
+          viewport={overlayController.state.rfViewport}
+          onRename={overlayController.actions.onRenameSection}
+          onDelete={overlayController.actions.onDeleteSection}
+        />
         <GraphCanvasOverlayEdges
           controller={overlayController}
           graphCanvasShellRef={graphCanvasShellRef}

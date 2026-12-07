@@ -102,6 +102,15 @@ export type ReferenceTargetResponse = {
   breadcrumb: string;
 };
 
+/** A document that references another document, newest-updated first. */
+export type Backlink = {
+  id: string;
+  type: string;
+  graph: string;
+  title: string;
+  path: string;
+};
+
 export type DocumentResponse = {
   id: string;
   type: string;
@@ -178,6 +187,7 @@ export type WorkspaceSnapshot = {
 
 export type SurfaceState =
   | { kind: "home" }
+  | { kind: "inbox" }
   | { kind: "graph"; graphPath: string }
   | { kind: "pinned" };
 
@@ -260,12 +270,20 @@ export type GraphCanvasEdgePayload = {
   relationships?: string[];
 };
 
+/** One manual canvas section: a named group of node ids drawn as a container. */
+export type GraphCanvasSectionPayload = {
+  id: string;
+  title: string;
+  nodeIds: string[];
+};
+
 export type GraphCanvasResponse = {
   selectedGraph: string;
   availableGraphs: string[];
   layerGuidance: GraphCanvasLayerGuidance;
   nodes: GraphCanvasNodePayload[];
   edges: GraphCanvasEdgePayload[];
+  sections: GraphCanvasSectionPayload[];
   viewport: GraphCanvasViewport | null;
 };
 
@@ -278,6 +296,7 @@ export type GraphCanvasResponseWire = {
   } | null;
   nodes?: GraphCanvasNodePayload[] | null;
   edges?: GraphCanvasEdgePayload[] | null;
+  sections?: GraphCanvasSectionPayload[] | null;
   viewport?: GraphCanvasViewport | null;
 };
 

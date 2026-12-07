@@ -3,6 +3,7 @@ import { memo, type RefObject } from "react";
 import type { DocumentFormState, DocumentResponse, EdgeTypeViolation, GraphTreeResponse, HomeFormState, SearchResult, SurfaceState } from "../types";
 import type { RightRailSearchPanelProps, RightRailCalendarPanelProps, RightRailViolationsPanelProps } from "./RightRailPanels";
 import { RightRailSearchPanel, RightRailCalendarPanel, RightRailViolationsPanel } from "./RightRailPanels";
+import { RightRailInfoPanel } from "./RightRailInfoPanel";
 import { DocumentEditorPane, type DocumentEditorPaneActions, type DocumentLinkDetail } from "./DocumentEditorPane";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 import { isDocumentBodyChangeMeaningful } from "../lib/docUtils";
@@ -51,6 +52,9 @@ type RightSidebarPanelProps = {
   setCalendarFocusDate: React.Dispatch<React.SetStateAction<string>>;
   handleRightRailCalendarDocumentOpen: (document: RightRailCalendarPanelProps["documents"][0]) => void;
   calendarError: string;
+  // Info
+  onInspectDocument: (documentId: string, graphPath: string) => void;
+  onOpenGraph: (graphPath: string) => void;
   // Violations
   selectedGraphPath: string;
   graphViolations: EdgeTypeViolation[];
@@ -98,6 +102,8 @@ function RightSidebarPanelComponent({
   setCalendarFocusDate,
   handleRightRailCalendarDocumentOpen,
   calendarError,
+  onInspectDocument,
+  onOpenGraph,
   selectedGraphPath,
   graphViolations,
   violationFixableEdgeKeys,
@@ -167,6 +173,14 @@ function RightSidebarPanelComponent({
               commandRunId={commandRunId}
             />
           )
+        ) : rightPanelTab === "info" ? (
+          <RightRailInfoPanel
+            document={selectedDocument}
+            graphTree={graphTree}
+            links={selectedDocumentLinks}
+            onInspectDocument={onInspectDocument}
+            onOpenGraph={onOpenGraph}
+          />
         ) : rightPanelTab === "search" ? (
           <RightRailSearchPanel
             searchQuery={searchQuery}

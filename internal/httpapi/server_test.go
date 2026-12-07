@@ -2169,6 +2169,72 @@ func TestNewMuxGraphLayoutPersistsViewportInIndexDatabase(t *testing.T) {
 	}
 }
 
+func TestNewMuxGraphSectionsPersistAndValidateMembership(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphTreeHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	// A fresh canvas has no sections.
+	view := performJSONRequest[graphCanvasResponse](t, handler, http.MethodGet, "/api/graph-canvas?graph=execution")
+	if len(view.Sections) != 0 {
+		t.Fatalf("view.Sections = %#v, want none before a write", view.Sections)
+	}
+
+	updated := performJSONRequestWithBody[graphSectionsResponse](t, handler, http.MethodPut, "/api/graph-sections", map[string]any{
+		"graph": "execution",
+		"sections": []map[string]any{{
+			"id":      "section-1",
+			"title":   "Build and parse",
+			"nodeIds": []string{"task-1", "cmd-1"},
+		}},
+	})
+	if updated.Graph != "execution" || len(updated.Sections) != 1 {
+		t.Fatalf("updated = %#v, want execution section payload", updated)
+	}
+
+	view = performJSONRequest[graphCanvasResponse](t, handler, http.MethodGet, "/api/graph-canvas?graph=execution")
+	if len(view.Sections) != 1 {
+		t.Fatalf("view.Sections = %#v, want one persisted section", view.Sections)
+	}
+	if view.Sections[0].ID != "section-1" || view.Sections[0].Title != "Build and parse" {
+		t.Fatalf("view.Sections[0] = %#v, want rename-safe persisted section", view.Sections[0])
+	}
+	if len(view.Sections[0].NodeIDs) != 2 {
+		t.Fatalf("view.Sections[0].NodeIDs = %#v, want both members", view.Sections[0].NodeIDs)
+	}
+
+	// The payload is the complete set: an empty list removes every section.
+	performJSONRequestWithBody[graphSectionsResponse](t, handler, http.MethodPut, "/api/graph-sections", map[string]any{
+		"graph":    "execution",
+		"sections": []map[string]any{},
+	})
+	view = performJSONRequest[graphCanvasResponse](t, handler, http.MethodGet, "/api/graph-canvas?graph=execution")
+	if len(view.Sections) != 0 {
+		t.Fatalf("view.Sections = %#v, want empty after replacement", view.Sections)
+	}
+
+	assertStatusWithBody(t, handler, http.MethodPut, "/api/graph-sections", map[string]any{
+		"graph": "execution",
+		"sections": []map[string]any{{
+			"id":      "section-1",
+			"title":   "Missing node",
+			"nodeIds": []string{"missing"},
+		}},
+	}, http.StatusBadRequest)
+	assertStatusWithBody(t, handler, http.MethodPut, "/api/graph-sections", map[string]any{
+		"graph": "execution",
+		"sections": []map[string]any{{
+			"id":      "section-1",
+			"title":   "No members",
+			"nodeIds": []string{},
+		}},
+	}, http.StatusBadRequest)
+}
+
 func TestNewMuxCreateDocumentAddsCanvasNodeForNewGraph(t *testing.T) {
 	t.Parallel()
 
@@ -3111,6 +3177,26 @@ func TestSearchAPISupportsQuerySyntaxAndReportsSyntaxErrors(t *testing.T) {
 	if !strings.Contains(payload.Error, "missing closing parenthesis") || payload.Position == 0 {
 		t.Fatalf("payload = %#v, want a positioned missing-parenthesis error", payload)
 	}
+}
+
+func TestNewMuxServesBacklinksFromDeclaredAndInlineReferences(t *testing.T) {
+	t.Parallel()
+
+	root := createHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	backlinks := performJSONRequest[[]backlinkResponse](t, handler, http.MethodGet, "/api/backlinks?id=task-1")
+	if len(backlinks) != 1 || backlinks[0].ID != "note-1" {
+		t.Fatalf("backlinks = %#v, want note-1", backlinks)
+	}
+	if backlinks[0].Title != "Architecture" || backlinks[0].Graph != "notes" || backlinks[0].Type != "note" {
+		t.Fatalf("backlink = %#v, want note title/graph/type", backlinks[0])
+	}
+
+	assertStatus(t, handler, http.MethodGet, "/api/backlinks", http.StatusBadRequest)
 }
 
 func createGraphTreeHTTPAPITestWorkspace(t *testing.T) workspace.Root {

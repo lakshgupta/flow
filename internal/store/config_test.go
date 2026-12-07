@@ -198,6 +198,82 @@ func TestGraphLayoutPositionsAndViewportsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGraphCanvasSectionsReplaceRoundTrip(t *testing.T) {
+	s, _ := openTestStore(t)
+
+	if sections, err := s.ReadGraphCanvasSections("development"); err != nil {
+		t.Fatalf("ReadGraphCanvasSections() error = %v", err)
+	} else if len(sections) != 0 {
+		t.Fatalf("sections = %v, want none before a write", sections)
+	}
+
+	if err := s.ReplaceGraphCanvasSections("development", []GraphCanvasSection{
+		{SectionID: "section-a", Title: "Alpha", NodeIDs: []string{"doc-a", "doc-b"}},
+		{SectionID: "section-b", Title: "Beta", NodeIDs: []string{"doc-c"}},
+	}); err != nil {
+		t.Fatalf("ReplaceGraphCanvasSections() error = %v", err)
+	}
+	if err := s.ReplaceGraphCanvasSections("design", []GraphCanvasSection{
+		{SectionID: "section-c", Title: "Gamma", NodeIDs: []string{"doc-d"}},
+	}); err != nil {
+		t.Fatalf("ReplaceGraphCanvasSections(design) error = %v", err)
+	}
+
+	sections, err := s.ReadGraphCanvasSections("development")
+	if err != nil {
+		t.Fatalf("ReadGraphCanvasSections() error = %v", err)
+	}
+	if len(sections) != 2 || sections[0].SectionID != "section-a" || sections[1].SectionID != "section-b" {
+		t.Fatalf("sections = %+v, want section-a then section-b in insertion order", sections)
+	}
+	if len(sections[0].NodeIDs) != 2 || sections[0].NodeIDs[1] != "doc-b" {
+		t.Fatalf("sections[0].NodeIDs = %#v, want doc-a and doc-b", sections[0].NodeIDs)
+	}
+
+	// Replacing is a full-set write: omitted sections disappear.
+	if err := s.ReplaceGraphCanvasSections("development", []GraphCanvasSection{
+		{SectionID: "section-b", Title: "Beta renamed", NodeIDs: []string{"doc-c", "doc-c"}},
+	}); err != nil {
+		t.Fatalf("ReplaceGraphCanvasSections(replace) error = %v", err)
+	}
+	sections, err = s.ReadGraphCanvasSections("development")
+	if err != nil {
+		t.Fatalf("ReadGraphCanvasSections() error = %v", err)
+	}
+	if len(sections) != 1 || sections[0].SectionID != "section-b" || sections[0].Title != "Beta renamed" {
+		t.Fatalf("sections after replace = %+v, want only section-b renamed", sections)
+	}
+	if len(sections[0].NodeIDs) != 1 {
+		t.Fatalf("sections[0].NodeIDs = %#v, want duplicate members collapsed", sections[0].NodeIDs)
+	}
+
+	// Other graphs keep their sections.
+	designSections, err := s.ReadGraphCanvasSections("design")
+	if err != nil {
+		t.Fatalf("ReadGraphCanvasSections(design) error = %v", err)
+	}
+	if len(designSections) != 1 || designSections[0].SectionID != "section-c" {
+		t.Fatalf("design sections = %+v, want section-c preserved", designSections)
+	}
+}
+
+func TestGraphCanvasSectionsValidation(t *testing.T) {
+	s, _ := openTestStore(t)
+
+	if err := s.ReplaceGraphCanvasSections("", nil); err == nil {
+		t.Fatal("ReplaceGraphCanvasSections(empty graph) error = nil, want validation failure")
+	}
+	if err := s.ReplaceGraphCanvasSections("development", []GraphCanvasSection{{SectionID: "", Title: "No id", NodeIDs: []string{"doc-a"}}}); err == nil {
+		t.Fatal("ReplaceGraphCanvasSections(empty id) error = nil, want validation failure")
+	}
+	if err := s.ReplaceGraphCanvasSections("development", []GraphCanvasSection{{SectionID: "section-a", Title: "", NodeIDs: []string{"doc-a"}}}); err == nil {
+		t.Fatal("ReplaceGraphCanvasSections(empty title) error = nil, want validation failure")
+	}
+	if err := s.ReplaceGraphCanvasSections("development", []GraphCanvasSection{{SectionID: "section-a", Title: "Alpha", NodeIDs: nil}}); err == nil {
+		t.Fatal("ReplaceGraphCanvasSections(no members) error = nil, want validation failure")
+	}
+}
+
 func TestGraphLayoutValidation(t *testing.T) {
 	s, _ := openTestStore(t)
 

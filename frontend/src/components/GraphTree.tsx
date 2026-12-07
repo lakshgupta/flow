@@ -1,4 +1,4 @@
-import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
+import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Inbox, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
@@ -25,6 +25,7 @@ import {
 } from "./ui/sidebar";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS, graphDirectoryColorHex } from "../lib/graphColors";
 import { useFavorites } from "../lib/useFavorites";
+import { isInboxGraphPath } from "../lib/inbox";
 import type { GraphTreeFileData, GraphTreeNodeData, GraphTreeResponse, SurfaceState } from "../types";
 
 type FileTreeNode = {
@@ -655,7 +656,9 @@ type GraphTreeProps = {
   activeSurface: SurfaceState;
   selectedDocumentId: string;
   onSelectHome: () => void;
+  onSelectInbox?: () => void;
   onSelectPinned?: () => void;
+  inboxCount?: number;
   pinnedCount?: number;
   onSelectGraph: (graphName: string) => void;
   onOpenGraphViolations: (graphPath: string) => void;
@@ -682,7 +685,7 @@ type GraphTreeProps = {
   workspacePath?: string;
 };
 
-export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectPinned = () => {}, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
+export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectInbox = () => {}, onSelectPinned = () => {}, inboxCount = 0, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
   const { toggleFavorite, isFavorite } = useFavorites();
   const [contentExpanded, setContentExpanded] = useState(true);
   const [favoritesExpanded, setFavoritesExpanded] = useState(true);
@@ -708,7 +711,12 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
     }
   }, [addingGraph]);
 
-  const allGraphs = graphTree?.graphs ?? [];
+  // Inbox notes are already reachable from the Inbox row; listing the inbox
+  // graph again under Content would duplicate the same system storage.
+  const allGraphs = useMemo(
+    () => (graphTree?.graphs ?? []).filter((graph) => !isInboxGraphPath(graph.graphPath)),
+    [graphTree],
+  );
   const favoriteGraphs = useMemo(() => allGraphs.filter((g) => isFavorite(g.graphPath)), [allGraphs, isFavorite]);
   const fileTree = useMemo(() => buildFileTree(allGraphs), [allGraphs]);
 
@@ -859,6 +867,23 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
             <span className="graph-button-labels">
               <strong>{graphTree?.home.title ?? "Home"}</strong>
             </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            className="graph-button graph-button-inbox"
+            isActive={activeSurface.kind === "inbox"}
+            onClick={onSelectInbox}
+            type="button"
+          >
+            <Inbox size={16} />
+            <span className="graph-button-labels">
+              <strong>Inbox</strong>
+            </span>
+            {inboxCount > 0 && (
+              <span className="graph-section-count">{inboxCount}</span>
+            )}
           </SidebarMenuButton>
         </SidebarMenuItem>
 

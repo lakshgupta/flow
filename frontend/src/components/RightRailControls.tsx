@@ -1,4 +1,4 @@
-import { CalendarDays, Home, Search, Settings, ShieldAlert } from "lucide-react";
+import { CalendarDays, Home, Info, Search, Settings, ShieldAlert } from "lucide-react";
 import { memo } from "react";
 
 import { SettingsDialog, type SettingsDialogProps } from "./SettingsDialog";
@@ -9,6 +9,9 @@ import type { RightRailControlsActions } from "../hooks/useRightRailControlsActi
 export type RightRailControlsProps = {
   searchActive: boolean;
   calendarActive: boolean;
+  /** Read-only Info and backlinks panel for the selected document. */
+  infoActive?: boolean;
+  showInfoButton?: boolean;
   /** The edge-violations panel toggle; only shown on graph surfaces. */
   showViolationsButton?: boolean;
   violationsActive?: boolean;
@@ -20,6 +23,8 @@ export type RightRailControlsProps = {
 function RightRailControlsComponent({
   searchActive,
   calendarActive,
+  infoActive = false,
+  showInfoButton = false,
   showViolationsButton = false,
   violationsActive = false,
   showHomeButton,
@@ -69,6 +74,21 @@ function RightRailControlsComponent({
         </TooltipTrigger>
         <TooltipContent side="bottom">Calendar</TooltipContent>
       </Tooltip>
+      {showInfoButton && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={`right-rail-icon-btn${infoActive ? " right-rail-icon-btn-active" : ""}`}
+              aria-label="Info and backlinks"
+              onClick={actions.toggleInfo}
+            >
+              <Info size={17} />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Info and backlinks</TooltipContent>
+        </Tooltip>
+      )}
       {showViolationsButton && (
         <Tooltip>
           <TooltipTrigger asChild>

@@ -2,8 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -488,4 +490,159 @@ func insertGraphLayoutPosition(transaction *sql.Tx, position GraphLayoutPosition
 	}
 
 	return nil
+}
+
+// GraphCanvasSection stores one manual canvas section for a graph. A section is
+// a named group of node ids; its container rectangle is derived from the live
+// member positions, so only membership and the title are persisted. SortOrder
+// keeps overlapping sections in the order the user created them.
+type GraphCanvasSection struct {
+	GraphPath string
+	SectionID string
+	Title     string
+	NodeIDs   []string
+	SortOrder int
+	UpdatedAt string
+}
+
+// ReadGraphCanvasSections returns the persisted canvas sections for one graph in
+// their stored order.
+func (s *Store) ReadGraphCanvasSections(graphPath string) ([]GraphCanvasSection, error) {
+	trimmedGraphPath := strings.TrimSpace(graphPath)
+	if trimmedGraphPath == "" {
+		return nil, fmt.Errorf("store: graph path must not be empty")
+	}
+
+	rows, err := s.db.Query(
+		`SELECT graph_path, section_id, title, node_ids_json, sort_order, updated_at
+		 FROM graph_canvas_sections WHERE graph_path = ? ORDER BY sort_order, section_id`,
+		trimmedGraphPath,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: query graph canvas sections: %w", err)
+	}
+	defer rows.Close()
+
+	sections := []GraphCanvasSection{}
+	for rows.Next() {
+		var section GraphCanvasSection
+		var nodeIDsJSON string
+		if err := rows.Scan(
+			&section.GraphPath,
+			&section.SectionID,
+			&section.Title,
+			&nodeIDsJSON,
+			&section.SortOrder,
+			&section.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("store: scan graph canvas section: %w", err)
+		}
+
+		nodeIDs := []string{}
+		if strings.TrimSpace(nodeIDsJSON) != "" {
+			if err := json.Unmarshal([]byte(nodeIDsJSON), &nodeIDs); err != nil {
+				return nil, fmt.Errorf("store: decode node ids for graph canvas section %q: %w", section.SectionID, err)
+			}
+		}
+		section.NodeIDs = nodeIDs
+		sections = append(sections, section)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate graph canvas sections: %w", err)
+	}
+
+	return sections, nil
+}
+
+// ReplaceGraphCanvasSections makes sections the complete persisted set for one
+// graph: the write removes sections that are no longer present, then upserts the
+// rest inside one transaction.
+func (s *Store) ReplaceGraphCanvasSections(graphPath string, sections []GraphCanvasSection) error {
+	trimmedGraphPath := strings.TrimSpace(graphPath)
+	if trimmedGraphPath == "" {
+		return fmt.Errorf("store: graph path must not be empty")
+	}
+
+	normalized := make([]GraphCanvasSection, 0, len(sections))
+	seen := map[string]struct{}{}
+	for index, section := range sections {
+		section.GraphPath = trimmedGraphPath
+		section.SectionID = strings.TrimSpace(section.SectionID)
+		section.Title = strings.TrimSpace(section.Title)
+		section.SortOrder = index
+		section.UpdatedAt = strings.TrimSpace(section.UpdatedAt)
+
+		if section.SectionID == "" {
+			return fmt.Errorf("store: canvas section id must not be empty")
+		}
+		if _, ok := seen[section.SectionID]; ok {
+			return fmt.Errorf("store: duplicate canvas section id %q", section.SectionID)
+		}
+		seen[section.SectionID] = struct{}{}
+
+		if section.Title == "" {
+			return fmt.Errorf("store: canvas section title must not be empty")
+		}
+
+		nodeIDs := make([]string, 0, len(section.NodeIDs))
+		for _, nodeID := range section.NodeIDs {
+			trimmedNodeID := strings.TrimSpace(nodeID)
+			if trimmedNodeID == "" || slices.Contains(nodeIDs, trimmedNodeID) {
+				continue
+			}
+			nodeIDs = append(nodeIDs, trimmedNodeID)
+		}
+		if len(nodeIDs) == 0 {
+			return fmt.Errorf("store: canvas section %q must contain at least one node", section.SectionID)
+		}
+		section.NodeIDs = nodeIDs
+
+		if section.UpdatedAt == "" {
+			section.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+
+		normalized = append(normalized, section)
+	}
+
+	lock := writeLockFor(s.path)
+	lock.Lock()
+	defer lock.Unlock()
+
+	return retryWriteError(func() error {
+		transaction, err := s.db.Begin()
+		if err != nil {
+			return fmt.Errorf("store: begin graph canvas sections transaction: %w", err)
+		}
+		defer func() { _ = transaction.Rollback() }()
+
+		if _, err := transaction.Exec(`DELETE FROM graph_canvas_sections WHERE graph_path = ?`, trimmedGraphPath); err != nil {
+			return fmt.Errorf("store: clear graph canvas sections for %q: %w", trimmedGraphPath, err)
+		}
+
+		for _, section := range normalized {
+			nodeIDsJSON, err := json.Marshal(section.NodeIDs)
+			if err != nil {
+				return fmt.Errorf("store: encode node ids for graph canvas section %q: %w", section.SectionID, err)
+			}
+
+			if _, err := transaction.Exec(
+				`INSERT INTO graph_canvas_sections (graph_path, section_id, title, node_ids_json, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				section.GraphPath,
+				section.SectionID,
+				section.Title,
+				string(nodeIDsJSON),
+				section.SortOrder,
+				section.UpdatedAt,
+			); err != nil {
+				return fmt.Errorf("store: write graph canvas section for %q in %q: %w", section.SectionID, section.GraphPath, err)
+			}
+		}
+
+		if err := transaction.Commit(); err != nil {
+			return fmt.Errorf("store: commit graph canvas sections transaction: %w", err)
+		}
+
+		return nil
+	})
 }

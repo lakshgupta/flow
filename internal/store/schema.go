@@ -43,7 +43,10 @@ import (
 //	8 — added pinned_blocks for pinned-block bookmarks, and backfilled
 //	    per-block identity/creation metadata (`tunes.flowBlock`) into every
 //	    stored block so legacy content can be pinned and grouped by date.
-const schemaVersion = 9
+//	9 — one `list-item` block per list, checklist and toggle item.
+//	10 — added graph_canvas_sections for manual canvas sections: a named group
+//	     of node ids whose container rectangle is derived from its members.
+const schemaVersion = 10
 
 // schemaMigration is one ordered schema step. Steps run inside a single
 // transaction and each applied version is recorded, so the bookkeeping shows
@@ -64,6 +67,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 7, apply: migrateToVersion7},
 	{version: 8, apply: migrateToVersion8},
 	{version: 9, apply: migrateToVersion9},
+	{version: 10, apply: migrateToVersion10},
 }
 
 // migrateToVersion2 adds the document path and preserved frontmatter columns.
@@ -276,6 +280,33 @@ func migrateToVersion9(transaction *sql.Tx) error {
 	return nil
 }
 
+// migrateToVersion10 adds the manual canvas sections table: each row is one
+// named group of node ids for a graph. The section rectangle is not stored
+// because it is derived from the live member node positions.
+func migrateToVersion10(transaction *sql.Tx) error {
+	if _, err := transaction.Exec(graphCanvasSectionsTableSQL); err != nil {
+		return fmt.Errorf("create graph_canvas_sections: %w", err)
+	}
+	return nil
+}
+
+// graphCanvasSectionsTableSQL creates the manual canvas sections table. Shared
+// by the initial schema and the v10 migration so a fresh database and a
+// migrated one agree.
+const graphCanvasSectionsTableSQL = `
+CREATE TABLE IF NOT EXISTS graph_canvas_sections (
+	graph_path TEXT NOT NULL,
+	section_id TEXT NOT NULL,
+	title TEXT NOT NULL,
+	node_ids_json TEXT NOT NULL,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (graph_path, section_id)
+);
+
+CREATE INDEX IF NOT EXISTS graph_canvas_sections_graph_idx ON graph_canvas_sections(graph_path, sort_order);
+`
+
 // pinnedBlocksTableSQL creates the pin table. Shared by the initial schema and
 // the v8 migration so a fresh database and a migrated one agree.
 const pinnedBlocksTableSQL = `
@@ -406,6 +437,7 @@ CREATE TABLE IF NOT EXISTS workspace_graph_directory_colors (
 	updated_at TEXT NOT NULL
 );
 
+` + graphCanvasSectionsTableSQL + `
 ` + pinnedBlocksTableSQL + `
 ` + workspaceConfigTableSQL + `
 ` + workspaceStateTableSQL + `

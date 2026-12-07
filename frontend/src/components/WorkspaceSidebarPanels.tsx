@@ -60,6 +60,8 @@ type GraphTreePanelProps = {
   onBackToContent?: () => void;
   onNavigateTOC?: (headingSlug: string) => void;
   onShowTOC?: () => void;
+  /** Total unfiled notes, shown as a badge on the Inbox row. */
+  inboxCount?: number;
   /** Total pinned blocks, shown as a badge on the Pinned row. */
   pinnedCount?: number;
   /** When set, the content tree expands and scrolls to this graph row. */
@@ -116,6 +118,7 @@ function GraphTreePanelComponent({
   onBackToContent = () => {},
   onNavigateTOC = () => {},
   onShowTOC = () => {},
+  inboxCount = 0,
   pinnedCount = 0,
   revealGraphPath = "",
   onGraphRevealed,
@@ -128,6 +131,10 @@ function GraphTreePanelComponent({
     }
 
     actions.selectHome();
+  };
+
+  const handleSelectInbox = () => {
+    actions.selectInbox();
   };
 
   const handleSelectPinned = () => {
@@ -149,7 +156,9 @@ function GraphTreePanelComponent({
       activeSurface={activeSurface}
       selectedDocumentId={selectedDocumentId}
       onSelectHome={handleSelectHome}
+      onSelectInbox={handleSelectInbox}
       onSelectPinned={handleSelectPinned}
+      inboxCount={inboxCount}
       pinnedCount={pinnedCount}
       onSelectGraph={actions.selectGraph}
       onOpenGraphViolations={actions.openGraphViolations}

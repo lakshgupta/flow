@@ -11,7 +11,10 @@ import { AppSidebar } from "./components/AppSidebar";
 import { GraphEmptyState } from "./components/GraphEmptyState";
 import type { GraphCanvasSurfaceLazyEntry } from "./components/GraphCanvasSurface";
 import { HomeSurface } from "./components/HomeSurface";
+import { InboxSurface } from "./components/InboxSurface";
 import { MiddleContent } from "./components/MiddleContent";
+import { QuickCaptureDialog } from "./components/QuickCaptureDialog";
+import { CommandPalette, type CommandPaletteAction, type CommandPaletteMode } from "./components/CommandPalette";
 import { PinnedSurface } from "./components/PinnedSurface";
 import { RightRailControls } from "./components/RightRailControls";
 import { RightSidebarPanel } from "./components/RightSidebarPanel";
@@ -74,7 +77,17 @@ import {
   normalizeGraphCanvasResponse,
   selectedGraphCanvasNode,
 } from "./lib/graphCanvasLeaf";
+import { createGraphCanvasSection } from "./lib/graphCanvasSections";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "./lib/graphColors";
+import {
+  INBOX_GRAPH_PATH,
+  buildInboxItems,
+  inboxDestinationGraphs,
+  inboxItemCount,
+  quickCaptureFileName,
+  quickCaptureTitle,
+  type InboxItem,
+} from "./lib/inbox";
 import { useTheme } from "./lib/theme";
 import { todayString } from "./lib/dateEntries";
 import { printNodesAsPdf } from "./lib/exportPdf";
@@ -91,8 +104,10 @@ import type {
   EdgeTypeViolation,
   GraphCanvasFlowNodeData,
   GraphCanvasPosition,
+  CreateDocumentPayload,
   GraphCanvasResponse,
   GraphCanvasResponseWire,
+  GraphCanvasSectionPayload,
   GraphCreateType,
   GraphLayoutPositionPayload,
   GraphLayoutResponse,
@@ -107,7 +122,7 @@ import type {
 } from "./types";
 import "./styles.css";
 
-type RightPanelTab = "calendar" | "search" | "home" | "violations";
+type RightPanelTab = "calendar" | "info" | "search" | "home" | "violations";
 type DocumentOpenMode = "center" | "right-rail";
 type CenterDocumentSidePanelMode = "hidden" | "properties";
 type RenameDialogState =
@@ -364,6 +379,10 @@ function FlowApp() {
   const [createNodeDialog, setCreateNodeDialog] = useState<{ type: GraphCreateType; graphPath: string; origin: "canvas" | "sidebar" } | null>(null);
   const [createNodeFileName, setCreateNodeFileName] = useState<string>("");
   const [createNodeFileNameError, setCreateNodeFileNameError] = useState<string>("");
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState<boolean>(false);
+  const [quickCapturePending, setQuickCapturePending] = useState<boolean>(false);
+  const [quickCaptureError, setQuickCaptureError] = useState<string>("");
+  const [paletteMode, setPaletteMode] = useState<CommandPaletteMode | null>(null);
   const [renameDialog, setRenameDialog] = useState<RenameDialogState | null>(null);
   const [renameValue, setRenameValue] = useState<string>("");
   const [renameError, setRenameError] = useState<string>("");
@@ -500,6 +519,27 @@ function FlowApp() {
   useEffect(() => {
     graphCanvasLayoutModeRef.current = graphCanvasLayoutMode;
   }, [graphCanvasLayoutMode]);
+
+  useEffect(() => {
+    function handlePaletteShortcut(event: KeyboardEvent): void {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== "k" && key !== "o") return;
+      if (quickCaptureOpen || createNodeDialog !== null || deleteDialogOpen || renameDialog !== null || settingsDialogOpen) {
+        return;
+      }
+      event.preventDefault();
+      setPaletteMode(key === "k" ? "commands" : "search");
+    }
+
+    window.addEventListener("keydown", handlePaletteShortcut);
+    return () => window.removeEventListener("keydown", handlePaletteShortcut);
+  }, [createNodeDialog, deleteDialogOpen, quickCaptureOpen, renameDialog, settingsDialogOpen]);
+
+  const searchPaletteDocuments = useCallback(async (query: string): Promise<SearchResult[]> => {
+    return requestJSON<SearchResult[]>(buildSearchRequestPath({ q: query }, 20));
+  }, []);
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab | "document">("search");
   const [localSearchOpen, setLocalSearchOpen] = useState(false);
@@ -716,6 +756,20 @@ function FlowApp() {
     setSidebarView("toc");
   }, []);
 
+  // Quick capture is deliberately global: the shortcut should work from the
+  // editor, the canvas and the Inbox itself without stealing Cmd/Ctrl+N.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "n") return;
+      event.preventDefault();
+      setQuickCaptureError("");
+      setQuickCaptureOpen(true);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
   // Cmd/Ctrl+Shift+\ returns from the sidebar table of contents to the content
   // tree, the counterpart to Cmd/Ctrl+\ toggling the sidebar. Only active while
   // the TOC is showing so the key is free everywhere else.
@@ -805,7 +859,14 @@ function FlowApp() {
   const selectedCanvasNodeEdgeCount = useMemo(() => {
     return countConnectedGraphCanvasEdges(graphCanvasData, selectedCanvasNodeId);
   }, [graphCanvasData, selectedCanvasNodeId]);
-  const workspaceSurfaceSection = activeSurface.kind === "graph" ? "Content" : "Home";
+  const workspaceSurfaceSection = activeSurface.kind === "graph"
+    ? "Content"
+    : activeSurface.kind === "inbox"
+      ? "Inbox"
+      : "Home";
+  const inboxItems = useMemo(() => buildInboxItems(graphTree), [graphTree]);
+  const inboxDestinations = useMemo(() => inboxDestinationGraphs(graphTree?.graphs ?? []), [graphTree]);
+  const inboxCount = useMemo(() => inboxItemCount(graphTree), [graphTree]);
   const trackedLocalWorkspaces = useMemo(() => {
     return (workspace?.workspaces ?? []).filter((entry) => entry.scope === "local");
   }, [workspace?.workspaces]);
@@ -963,7 +1024,7 @@ function FlowApp() {
    *  document, so it has a stable slot at the bottom of the pane instead of
    *  appearing above the tree. The Home surface is handled by re-selecting its
    *  row, so it does not get a footer entry. */
-  const showSidebarTOCToggle = sidebarView === "content" && activeSurface.kind !== "home" && selectedDocumentId !== "";
+  const showSidebarTOCToggle = sidebarView === "content" && activeSurface.kind === "graph" && selectedDocumentId !== "";
   const centerDocumentSidePanelLabel = "Document properties";
   const centerDocumentSidePanelTitle = "Properties";
   const centerDocumentSidePanelDescription = "Description, tags, color, and links for this document.";
@@ -3389,6 +3450,73 @@ function FlowApp() {
     });
   }
 
+  async function persistGraphCanvasSections(nextSections: GraphCanvasSectionPayload[], successMessage: string): Promise<void> {
+    if (selectedGraphPath === "") {
+      return;
+    }
+
+    const previousSections = graphCanvasData?.sections ?? [];
+    setGraphCanvasData((current) => (current === null ? current : { ...current, sections: nextSections }));
+
+    try {
+      await requestJSON<{ graph: string; sections: GraphCanvasSectionPayload[] }>("/api/graph-sections", {
+        method: "PUT",
+        body: JSON.stringify({ graph: selectedGraphPath, sections: nextSections }),
+      });
+      setMutationSuccess(successMessage);
+    } catch (sectionError) {
+      setGraphCanvasData((current) => (current === null ? current : { ...current, sections: previousSections }));
+      setMutationError(toErrorMessage(sectionError));
+    }
+  }
+
+  function handleCreateGraphCanvasSection(): void {
+    if (selectedGraphPath === "" || shiftSelectedNodes.length === 0) {
+      return;
+    }
+
+    const visibleNodeIds = new Set((graphCanvasData?.nodes ?? []).map((node) => node.id));
+    const nodeIds = shiftSelectedNodes.filter((nodeId) => visibleNodeIds.has(nodeId));
+    if (nodeIds.length === 0) {
+      return;
+    }
+
+    const existing = graphCanvasData?.sections ?? [];
+    const section = createGraphCanvasSection(existing, nodeIds);
+    setShiftSelectedNodes([]);
+    void persistGraphCanvasSections([...existing, section], `Section "${section.title}" created.`);
+  }
+
+  function handleRenameGraphCanvasSection(sectionId: string, title: string): void {
+    const trimmedTitle = title.trim();
+    if (trimmedTitle === "") {
+      return;
+    }
+
+    const existing = graphCanvasData?.sections ?? [];
+    const section = existing.find((candidate) => candidate.id === sectionId);
+    if (section === undefined || section.title === trimmedTitle) {
+      return;
+    }
+
+    void persistGraphCanvasSections(
+      existing.map((candidate) => (candidate.id === sectionId ? { ...candidate, title: trimmedTitle } : candidate)),
+      "Section renamed.",
+    );
+  }
+
+  function handleDeleteGraphCanvasSection(sectionId: string): void {
+    const existing = graphCanvasData?.sections ?? [];
+    if (!existing.some((section) => section.id === sectionId)) {
+      return;
+    }
+
+    void persistGraphCanvasSections(
+      existing.filter((section) => section.id !== sectionId),
+      "Section deleted.",
+    );
+  }
+
   async function persistGraphCanvasPosition(documentId: string, position: GraphCanvasPosition): Promise<void> {
     try {
       setGraphCanvasError("");
@@ -3615,6 +3743,18 @@ function FlowApp() {
     }
   }
 
+  async function handleSelectInbox(): Promise<void> {
+    if (activeSurface.kind === "inbox") return;
+    // Leaving an editor surface flushes its live content first, like Home and
+    // graph selection do, so opening the Inbox cannot drop a pending edit.
+    await flushPendingActiveEditorSave();
+    startTransition(() => {
+      clearContextPanel();
+      setSelectedCanvasNodeId("");
+      setActiveSurface({ kind: "inbox" });
+    });
+  }
+
   function handleOpenPinnedBlock(documentId: string, graphPath: string, blockId: string): void {
     // The document editor mounts and renders asynchronously; the pending
     // target is consumed by whichever editor renders this document.
@@ -3629,6 +3769,29 @@ function FlowApp() {
     }
 
     void openDocumentInCenter(documentId, graphPath);
+  }
+
+  async function handleOpenInboxItem(item: InboxItem): Promise<void> {
+    // Opening from the Inbox keeps the Inbox in the center and shows the note
+    // in the right rail, so filing several captures does not navigate away.
+    await flushPendingActiveEditorSave();
+    clearSurfaceFeedback();
+    setSidebarView("content");
+    setThreadExpanded(false);
+    setSelectedCanvasNodeId(item.id);
+    setSelectedDocumentOpenMode("right-rail");
+    setSelectedDocumentId(item.id);
+    setRightPanelTab("document");
+    setRightRailMaximized(false);
+    setRightRailCollapsed(false);
+  }
+
+  function handleFileInboxItem(item: InboxItem, targetGraph: string): void {
+    void handleSidebarMoveNode(
+      { id: item.id, type: item.type, title: item.title, path: item.path, fileName: item.fileName },
+      INBOX_GRAPH_PATH,
+      targetGraph,
+    );
   }
 
   function handleInspectDocument(documentId: string, graphPath: string): void {
@@ -4326,6 +4489,57 @@ function FlowApp() {
       setGraphCreateError(toErrorMessage(createError));
     } finally {
       setGraphCreatePendingType("");
+    }
+  }
+
+  async function handleQuickCaptureSubmit(titleInput: string, bodyInput: string): Promise<void> {
+    const trimmedTitle = titleInput.trim();
+    const trimmedBody = bodyInput.trim();
+    if (trimmedTitle === "" && trimmedBody === "") {
+      setQuickCaptureError("Write something to capture.");
+      return;
+    }
+
+    const now = new Date();
+    const timestamp = now.toISOString();
+    const fileName = quickCaptureFileName(now);
+    const payload: CreateDocumentPayload = {
+      type: "note",
+      featureSlug: INBOX_GRAPH_PATH,
+      fileName,
+      id: `${INBOX_GRAPH_PATH}/${fileName}`,
+      graph: INBOX_GRAPH_PATH,
+      title: trimmedTitle !== "" ? trimmedTitle : quickCaptureTitle(trimmedBody),
+      description: "",
+      tags: [],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      body: trimmedBody === "" ? "" : `${trimmedBody}\n`,
+      links: [],
+    };
+
+    setQuickCapturePending(true);
+    setQuickCaptureError("");
+    try {
+      const wailsCreate = getWailsCreate();
+      if (wailsCreate !== null) {
+        await wailsCreate(payload);
+      } else {
+        await requestJSON<DocumentResponse>("/api/documents", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+
+      setQuickCaptureOpen(false);
+      await refreshShellViews();
+      setMutationError("");
+      setMutationSuccess("Captured to Inbox.");
+      setLastSaveAt(Date.now());
+    } catch (captureError) {
+      setQuickCaptureError(toErrorMessage(captureError));
+    } finally {
+      setQuickCapturePending(false);
     }
   }
 
@@ -5313,6 +5527,7 @@ function FlowApp() {
   const sidebarNavigationActions = useSidebarNavigationActions({
     handleWorkspaceSelection,
     handleSelectHome,
+    handleSelectInbox,
     handleSelectPinned,
     handleSelectGraph,
     handleOpenGraphViolations,
@@ -5427,6 +5642,7 @@ function FlowApp() {
       edgeToolbar,
       relationshipTagCatalog,
       shiftSelectedNodes,
+      sections: graphCanvasData?.sections ?? [],
       connectingTarget,
       canvasContextMenu,
       nodeContextMenu,
@@ -5435,7 +5651,12 @@ function FlowApp() {
       connectingPointerPos,
       connectingStartPos,
     },
-    actions: graphCanvasOverlayActions,
+    actions: {
+      ...graphCanvasOverlayActions,
+      onCreateSection: handleCreateGraphCanvasSection,
+      onRenameSection: handleRenameGraphCanvasSection,
+      onDeleteSection: handleDeleteGraphCanvasSection,
+    },
   }), [
     canvasContextMenu,
     nodeContextMenu,
@@ -5446,6 +5667,7 @@ function FlowApp() {
     connectingTarget,
     edgeToolbar,
     graphCanvasData?.edges,
+    graphCanvasData?.sections,
     graphEdgeViolations,
     graphCanvasIntersectingNodeIds,
     graphCanvasIntersectionSourceId,
@@ -5586,6 +5808,123 @@ function FlowApp() {
     trackedLocalWorkspaces,
     workspace,
   ]);
+
+  const commandPaletteActions: CommandPaletteAction[] = [
+    {
+      id: "quick-capture",
+      label: "Quick capture",
+      description: "Send a note to the Inbox without leaving this view",
+      keywords: ["inbox", "new", "note", "capture"],
+      shortcut: "Ctrl/Cmd Shift N",
+      kind: "capture",
+      run: () => {
+        setQuickCaptureError("");
+        setQuickCaptureOpen(true);
+      },
+    },
+    {
+      id: "go-home",
+      label: "Go to Home",
+      description: "Open the workspace home document",
+      keywords: ["start", "dashboard"],
+      kind: "navigation",
+      run: () => {
+        void handleSelectHome();
+      },
+    },
+    {
+      id: "go-inbox",
+      label: "Go to Inbox",
+      description: "Review quick captures and unfiled notes",
+      keywords: ["capture", "notes", "triage"],
+      kind: "navigation",
+      run: () => {
+        void handleSelectInbox();
+      },
+    },
+    {
+      id: "go-pinned",
+      label: "Go to Pinned",
+      description: "Open your pinned blocks",
+      keywords: ["bookmarks", "favorites"],
+      kind: "navigation",
+      run: () => {
+        void handleSelectPinned();
+      },
+    },
+    {
+      id: "quick-switcher",
+      label: "Quick switcher",
+      description: "Jump to a document or graph",
+      keywords: ["open", "search", "find", "navigate"],
+      shortcut: "Ctrl/Cmd O",
+      kind: "search",
+      run: () => setPaletteMode("search"),
+    },
+    {
+      id: "workspace-search",
+      label: "Search workspace",
+      description: "Search titles, descriptions, and bodies in the right rail",
+      keywords: ["find", "full text"],
+      shortcut: "Ctrl/Cmd Shift F",
+      kind: "search",
+      run: () => {
+        void toggleRightPanel("search");
+      },
+    },
+    {
+      id: "open-calendar",
+      label: "Open calendar",
+      description: "Browse documents by date",
+      keywords: ["dates", "daily"],
+      kind: "navigation",
+      run: () => {
+        void handleDateOpen(todayString());
+      },
+    },
+    ...(selectedGraphPath !== ""
+      ? [
+          {
+            id: "new-note",
+            label: "New note in this graph",
+            description: `Create a note in ${selectedGraphPath}`,
+            keywords: ["create", "document"],
+            kind: "create" as const,
+            run: () => handleCreateGraphDocument("note"),
+          },
+          {
+            id: "new-task",
+            label: "New task in this graph",
+            description: `Create a task in ${selectedGraphPath}`,
+            keywords: ["create", "todo"],
+            kind: "create" as const,
+            run: () => handleCreateGraphDocument("task"),
+          },
+        ]
+      : []),
+    ...(selectedDocument !== null
+      ? [
+          {
+            id: "open-info",
+            label: "Open Info and backlinks",
+            description: `Context for ${selectedDocument.title}`,
+            keywords: ["details", "links", "references"],
+            kind: "info" as const,
+            run: () => {
+              void toggleRightPanel("info");
+            },
+          },
+        ]
+      : []),
+    {
+      id: "open-settings",
+      label: "Open settings",
+      description: "Workspace, appearance, and keyboard settings",
+      keywords: ["preferences", "config"],
+      kind: "settings",
+      run: () => setSettingsDialogOpen(true),
+    },
+  ];
 
   const deleteDocumentDialogActionRefs = useRef({
     setDeleteDialogOpen,
@@ -6017,6 +6356,7 @@ function FlowApp() {
             actions={sidebarNavigationActions}
             onReorderGraph={handleReorderGraph}
             onReorderFile={handleReorderFile}
+            inboxCount={inboxCount}
             pinnedCount={pinnedCount}
             sidebarView={sidebarView}
             tocItems={tocItems}
@@ -6076,7 +6416,29 @@ function FlowApp() {
           onOpenViolations={handleOpenViolationsPanel}
           showViolationsButton={activeSurface.kind === "graph"}
           violationsActive={rightPanelTab === "violations" && !rightRailCollapsed}
+          showInfoButton={selectedDocument !== null}
+          infoActive={rightPanelTab === "info" && !rightRailCollapsed}
         />
+          <CommandPalette
+            open={paletteMode !== null}
+            mode={paletteMode ?? "commands"}
+            commands={commandPaletteActions}
+            graphTree={graphTree}
+            searchDocuments={searchPaletteDocuments}
+            onOpenChange={(open) => {
+              setPaletteMode(open ? (paletteMode ?? "commands") : null);
+            }}
+            onOpenGraph={(graphPath) => {
+              void handleSelectGraph(graphPath);
+            }}
+            onOpenDocument={(result) => {
+              if (result.type === "home") {
+                void handleSelectHome();
+                return;
+              }
+              void openDocumentInCenter(result.id, result.graph);
+            }}
+          />
           <DeleteDocumentDialog
             open={deleteDialogOpen}
             target={deleteDialogTarget}
@@ -6084,6 +6446,18 @@ function FlowApp() {
             deletingDocument={deletingDocument}
             error={mutationError}
             actions={deleteDocumentDialogActions}
+          />
+          <QuickCaptureDialog
+            open={quickCaptureOpen}
+            pending={quickCapturePending}
+            error={quickCaptureError}
+            onOpenChange={(open) => {
+              setQuickCaptureOpen(open);
+              if (!open) setQuickCaptureError("");
+            }}
+            onSubmit={(title, body) => {
+              void handleQuickCaptureSubmit(title, body);
+            }}
           />
 
           <div className="workspace-shell-body">
@@ -6112,6 +6486,20 @@ function FlowApp() {
             homeSurfaceActions={homeSurfaceActions}
             pinnedSurface={
               <PinnedSurface onOpenBlock={handleOpenPinnedBlock} />
+            }
+            inboxSurface={
+              <InboxSurface
+                items={inboxItems}
+                destinations={inboxDestinations}
+                onOpenItem={(item) => {
+                  void handleOpenInboxItem(item);
+                }}
+                onFileItem={handleFileInboxItem}
+                onCapture={() => {
+                  setQuickCaptureError("");
+                  setQuickCaptureOpen(true);
+                }}
+              />
             }
             searchQuery={editorSearchQuery}
             searchIndex={editorLocalSearchIndex}
@@ -6181,6 +6569,10 @@ function FlowApp() {
           setCalendarFocusDate={setCalendarFocusDate}
           handleRightRailCalendarDocumentOpen={handleRightRailCalendarDocumentOpen}
           calendarError={calendarError}
+          onInspectDocument={handleInspectDocument}
+          onOpenGraph={(graphPath) => {
+            void handleSelectGraph(graphPath);
+          }}
           selectedGraphPath={selectedGraphPath}
           graphViolations={graphEdgeViolations}
           violationFixableEdgeKeys={fixableViolationEdgeKeys}

@@ -180,7 +180,26 @@ type graphCanvasResponse struct {
 	LayerGuidance   graph.GraphCanvasLayerGuidance `json:"layerGuidance"`
 	Nodes           []graph.GraphCanvasNode        `json:"nodes"`
 	Edges           []graph.GraphCanvasEdge        `json:"edges"`
+	Sections        []graphCanvasSectionRequest    `json:"sections"`
 	Viewport        *graphLayoutViewportRequest    `json:"viewport,omitempty"`
+}
+
+// graphCanvasSectionRequest is one manual canvas section: a named group of node
+// ids that the canvas draws as a single container.
+type graphCanvasSectionRequest struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	NodeIDs []string `json:"nodeIds"`
+}
+
+type graphSectionsRequest struct {
+	Graph    string                      `json:"graph"`
+	Sections []graphCanvasSectionRequest `json:"sections"`
+}
+
+type graphSectionsResponse struct {
+	Graph    string                      `json:"graph"`
+	Sections []graphCanvasSectionRequest `json:"sections"`
 }
 
 type graphLayoutViewportRequest struct {
@@ -256,6 +275,14 @@ type referenceTargetResponse struct {
 	Title      string `json:"title"`
 	Path       string `json:"path"`
 	Breadcrumb string `json:"breadcrumb"`
+}
+
+type backlinkResponse struct {
+	ID    string `json:"id"`
+	Type  string `json:"type"`
+	Graph string `json:"graph"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
 }
 
 type errorResponse struct {
@@ -534,6 +561,8 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleGraphCanvas(writer, request)
 	case request.URL.Path == "/api/graph-layout" && request.Method == http.MethodPut:
 		handler.handleGraphLayout(writer, request)
+	case request.URL.Path == "/api/graph-sections" && request.Method == http.MethodPut:
+		handler.handleGraphSections(writer, request)
 	case request.URL.Path == "/api/workspace" && request.Method == http.MethodGet:
 		handler.handleWorkspace(writer, request)
 	case request.URL.Path == "/api/graph-validation" && request.Method == http.MethodGet:
@@ -544,6 +573,8 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleSearch(writer, request)
 	case request.URL.Path == "/api/reference-targets" && request.Method == http.MethodGet:
 		handler.handleReferenceTargets(writer, request)
+	case request.URL.Path == "/api/backlinks" && request.Method == http.MethodGet:
+		handler.handleBacklinks(writer, request)
 	case request.URL.Path == "/api/files" && request.Method == http.MethodPost:
 		handler.handleUploadFile(writer, request)
 	case request.URL.Path == "/api/files" && request.Method == http.MethodGet:
@@ -1409,6 +1440,26 @@ func (handler *apiHandler) handleGraphCanvas(writer http.ResponseWriter, request
 		return
 	}
 
+	storedSections, err := workspace.GraphCanvasSections(handler.resolvedRoot(), selectedGraph)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "must not be empty") {
+			status = http.StatusBadRequest
+		}
+
+		writeError(writer, status, err.Error())
+		return
+	}
+
+	sections := make([]graphCanvasSectionRequest, 0, len(storedSections))
+	for _, section := range storedSections {
+		sections = append(sections, graphCanvasSectionRequest{
+			ID:      section.SectionID,
+			Title:   section.Title,
+			NodeIDs: section.NodeIDs,
+		})
+	}
+
 	view, err := graph.BuildGraphCanvasView(documents, selectedGraph, persistedLayouts)
 	if err != nil {
 		// If the graph exists as an empty directory (no documents yet), return an empty canvas
@@ -1422,6 +1473,7 @@ func (handler *apiHandler) handleGraphCanvas(writer http.ResponseWriter, request
 						AvailableGraphs: []string{selectedGraph},
 						Nodes:           []graph.GraphCanvasNode{},
 						Edges:           []graph.GraphCanvasEdge{},
+						Sections:        sections,
 					}
 					if hasViewport {
 						response.Viewport = &graphLayoutViewportRequest{X: viewport.X, Y: viewport.Y, Zoom: viewport.Zoom}
@@ -1441,6 +1493,7 @@ func (handler *apiHandler) handleGraphCanvas(writer http.ResponseWriter, request
 		LayerGuidance:   view.LayerGuidance,
 		Nodes:           view.Nodes,
 		Edges:           view.Edges,
+		Sections:        sections,
 	}
 	if hasViewport {
 		response.Viewport = &graphLayoutViewportRequest{X: viewport.X, Y: viewport.Y, Zoom: viewport.Zoom}
@@ -1542,6 +1595,95 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 	}
 
 	writeJSON(writer, http.StatusOK, graphLayoutResponse{Graph: selectedGraph, Positions: responsePositions, Viewport: responseViewport})
+}
+
+// handleGraphSections replaces the manual canvas sections of one graph. The
+// payload is the complete section set: sections omitted from it are removed, so
+// rename, reorder, create, and delete all share this one write.
+func (handler *apiHandler) handleGraphSections(writer http.ResponseWriter, request *http.Request) {
+	var payload graphSectionsRequest
+	if err := decodeJSONRequest(request, &payload); err != nil {
+		writeError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	selectedGraph := strings.TrimSpace(payload.Graph)
+	if selectedGraph == "" {
+		writeError(writer, http.StatusBadRequest, "graph must not be empty")
+		return
+	}
+
+	documents, _, err := workspace.LoadDocumentsBestEffort(handler.resolvedRoot().FlowPath)
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	view, err := graph.BuildGraphCanvasView(documents, selectedGraph, nil)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	visibleDocumentIDs := make(map[string]struct{}, len(view.Nodes))
+	for _, node := range view.Nodes {
+		visibleDocumentIDs[node.ID] = struct{}{}
+	}
+
+	sections := make([]store.GraphCanvasSection, 0, len(payload.Sections))
+	responseSections := make([]graphCanvasSectionRequest, 0, len(payload.Sections))
+	for _, section := range payload.Sections {
+		sectionID := strings.TrimSpace(section.ID)
+		if sectionID == "" {
+			writeError(writer, http.StatusBadRequest, "section id must not be empty")
+			return
+		}
+
+		title := strings.TrimSpace(section.Title)
+		if title == "" {
+			writeError(writer, http.StatusBadRequest, "section title must not be empty")
+			return
+		}
+
+		nodeIDs := make([]string, 0, len(section.NodeIDs))
+		for _, rawNodeID := range section.NodeIDs {
+			nodeID := strings.TrimSpace(rawNodeID)
+			if nodeID == "" {
+				continue
+			}
+			if _, ok := visibleDocumentIDs[nodeID]; !ok {
+				writeError(writer, http.StatusBadRequest, fmt.Sprintf("document %q is not visible in graph %q", nodeID, selectedGraph))
+				return
+			}
+			if slices.Contains(nodeIDs, nodeID) {
+				continue
+			}
+			nodeIDs = append(nodeIDs, nodeID)
+		}
+		if len(nodeIDs) == 0 {
+			writeError(writer, http.StatusBadRequest, fmt.Sprintf("section %q must contain at least one node", sectionID))
+			return
+		}
+
+		sections = append(sections, store.GraphCanvasSection{
+			GraphPath: selectedGraph,
+			SectionID: sectionID,
+			Title:     title,
+			NodeIDs:   nodeIDs,
+		})
+		responseSections = append(responseSections, graphCanvasSectionRequest{ID: sectionID, Title: title, NodeIDs: nodeIDs})
+	}
+
+	if err := workspace.ReplaceGraphCanvasSections(handler.resolvedRoot(), selectedGraph, sections); err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "canvas section") {
+			status = http.StatusBadRequest
+		}
+		writeError(writer, status, err.Error())
+		return
+	}
+
+	writeJSON(writer, http.StatusOK, graphSectionsResponse{Graph: selectedGraph, Sections: responseSections})
 }
 
 // commandRunRegistry lazily creates the run registry for this server.
@@ -2342,6 +2484,37 @@ func (handler *apiHandler) handleReferenceTargets(writer http.ResponseWriter, re
 	}
 
 	writeJSON(writer, http.StatusOK, responses)
+}
+
+func (handler *apiHandler) handleBacklinks(writer http.ResponseWriter, request *http.Request) {
+	targetID := strings.TrimSpace(request.URL.Query().Get("id"))
+	if targetID == "" {
+		writeError(writer, http.StatusBadRequest, "id must not be empty")
+		return
+	}
+
+	backlinks, err := index.ReadBacklinksWorkspace(handler.resolvedRoot().IndexPath, handler.resolvedRoot().FlowPath, targetID)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "must not be empty") {
+			status = http.StatusBadRequest
+		}
+		writeError(writer, status, err.Error())
+		return
+	}
+
+	response := make([]backlinkResponse, len(backlinks))
+	for i, backlink := range backlinks {
+		response[i] = backlinkResponse{
+			ID:    backlink.ID,
+			Type:  backlink.Type,
+			Graph: backlink.Graph,
+			Title: backlink.Title,
+			Path:  backlink.Path,
+		}
+	}
+
+	writeJSON(writer, http.StatusOK, response)
 }
 
 func (handler *apiHandler) handleNodeView(writer http.ResponseWriter, request *http.Request) {

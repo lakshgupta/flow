@@ -79,6 +79,8 @@ Graph canvas behavior:
 - Double click opens the right-side document editor without recentering or zooming the canvas.
 - Right-clicking a node opens its menu with **Open in right pane** and **Open full view**, alongside color, run, export, and delete actions.
 - Subgraphs of the selected graph are drawn as nested component frames (`architecture` containing `architecture/api` containing `architecture/api/handlers`), so a graph reads as an architecture diagram. The toolbar boxes button toggles the frames.
+- Shift-click nodes to select a group, then use **Section** in the selection action bar to group them into a manual canvas section. A section is a named container drawn behind its member cards, follows the cards when they move, and is renamed inline in its header. The header's remove button deletes the section without touching the documents.
+- Sections and their membership persist in `flow.db` (`graph_canvas_sections`) per graph; their rectangle is derived from the live member positions rather than stored.
 - The toolbar branch button filters the canvas to dependency links only, hiding inline-reference edges; toggle it off to see every edge again.
 - Dragging moves nodes freely; persistence happens on drag end.
 - Dragged positions and per-graph viewports are stored in `flow.db` (`graph_layout_positions`, `graph_layout_viewports`), not in the derived index and not in Markdown.
@@ -105,6 +107,30 @@ Bullets, numbered lists, checklists and toggle lists are made of one block per i
 - `Enter` on an empty item with no children leaves the list: the item becomes an empty paragraph and the caret moves into it. `Backspace` at the start of an item outdents it; on an empty item with no children it also leaves the list, and on an empty item with children it removes the item but keeps the children in the list.
 - A toggle item expands or collapses when you click its chevron; collapsed items hide every following block deeper than themselves. Insert a toggle item with `Ctrl/Cmd + Shift + O` and a checklist item with `Ctrl/Cmd + Shift + C`, or use the `/` menu.
 - Each item has its own identity and creation date, so pinning acts on one item, not the whole list. Dragging a block moves that item alone; its deeper followers stay in place, and inline formatting applies within the current item only.
+
+### Info and backlinks
+
+When a document is open, the right-rail **Info** button opens a read-only context panel. It shows the document type, graph, status, word count, creation and update times, description, and tags, plus three reference groups:
+
+- **Links** — outgoing links declared in the document metadata.
+- **Mentions in this note** — `[[...]]` references in the body.
+- **Backlinks** — documents that reference this one, combining declared note-to-note links with resolved inline mentions and non-note links.
+
+Clicking a link or backlink opens that document in the right rail; clicking the graph name opens the graph. Backlinks are served by `GET /api/backlinks?id=<document-id>` from the derived index's reverse-reference table.
+
+### Command palette and quick switcher
+
+Press `Ctrl/Cmd + K` anywhere to open the command palette, or `Ctrl/Cmd + O` to open the quick switcher.
+
+The command palette lists workspace actions: quick capture, Home, Inbox, Pinned, workspace search, calendar, creating a note or task in the current graph, opening Info and backlinks for the selected document, and settings. Type to filter, use `↑`/`↓` to move, and `Enter` to run an action. The list only offers actions that make sense in the current context; for example, note and task creation appear only while a graph is open, and Info appears only while a document is selected.
+
+The quick switcher searches document titles, descriptions, and bodies through the existing search API, and filters graph names locally. With an empty query it lists graphs; typing adds a **Documents** section. Selecting a graph opens its canvas, and selecting a document opens it in the center pane. Both overlays close with `Escape` or a click outside.
+
+### Quick capture and Inbox
+
+Press `Ctrl/Cmd + Shift + N` anywhere, or choose **Capture** on the **Inbox** page, to save a note without picking a graph. The dialog takes an optional title and a body; the first non-empty body line becomes the title when the title is blank. Captures are stored as notes in the dedicated `inbox` graph and appear on the **Inbox** page in the sidebar, between Home and Pinned.
+
+Inbox rows open the note in the right rail so the Inbox stays visible, and each row has a **File into** picker listing the other graphs. Filing moves the note with the normal document move path; the note leaves the Inbox and the sidebar badge updates. The `inbox` graph is hidden from the Content tree because the Inbox row is its only entry point.
 
 ### Pinned blocks
 

@@ -1,4 +1,4 @@
-import type { CalendarDocumentResponse, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, PinnedPage, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
+import type { Backlink, CalendarDocumentResponse, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, PinnedPage, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
 
 function normalizeGraphTreeResponse(response: GraphTreeResponse): GraphTreeResponse {
   return {
@@ -131,6 +131,11 @@ export async function deregisterLocalWorkspace(workspacePath: string): Promise<W
   return requestJSON<WorkspaceResponse>(`/api/workspace/local?${params.toString()}`, {
     method: "DELETE",
   });
+}
+
+export async function loadBacklinks(documentId: string): Promise<Backlink[]> {
+  const params = new URLSearchParams({ id: documentId });
+  return requestJSON<Backlink[]>(`/api/backlinks?${params.toString()}`);
 }
 
 export async function loadReferenceTargets(query: string, graphPath?: string, limit = 8): Promise<ReferenceTargetResponse[]> {

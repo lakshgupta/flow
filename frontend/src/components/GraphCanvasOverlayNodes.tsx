@@ -1,6 +1,6 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, ExternalLink, Pencil, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, ExternalLink, Pencil, SquareDashed, X } from "lucide-react";
 
 import { requestJSON } from "../lib/api";
 import { graphDirectoryColorHex } from "../lib/graphColors";
@@ -709,22 +709,38 @@ export function GraphCanvasOverlayNodes({
           </div>
         );
       })}
-      {shiftSelectedNodes.length >= 2 && (
+      {shiftSelectedNodes.length >= 1 && (
         <div className="canvas-action-bar">
           <span className="canvas-action-bar-count">{shiftSelectedNodes.length} selected</span>
           <button
             type="button"
-            className="canvas-action-bar-btn"
+            className="canvas-action-bar-btn canvas-action-bar-btn-secondary"
             onPointerDown={(event) => {
               event.stopPropagation();
             }}
             onClick={(event) => {
               event.stopPropagation();
-              onMerge();
+              controller.actions.onCreateSection();
             }}
+            aria-label="Create section from selection"
           >
-            Merge
+            <SquareDashed size={12} /> Section
           </button>
+          {shiftSelectedNodes.length >= 2 && (
+            <button
+              type="button"
+              className="canvas-action-bar-btn"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onMerge();
+              }}
+            >
+              Merge
+            </button>
+          )}
         </div>
       )}
       {shiftSelectedNodes.length < 2 && controller.state.selectedCanvasNodeId !== "" && intersectingNodeIds.length > 0 && (

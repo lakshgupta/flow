@@ -24,6 +24,9 @@ export type WorkspaceHeaderProps = {
   /** Show the edge-violations toggle in the rail controls (graph surfaces only). */
   showViolationsButton?: boolean;
   violationsActive?: boolean;
+  /** Show the Info/backlinks toggle when a document is selected. */
+  showInfoButton?: boolean;
+  infoActive?: boolean;
   /** True while a document autosave is in flight. */
   savingDocument?: boolean;
   /** True while the home-surface autosave is in flight. */
@@ -55,6 +58,8 @@ function WorkspaceHeaderComponent({
   onOpenViolations,
   showViolationsButton = false,
   violationsActive = false,
+  showInfoButton = false,
+  infoActive = false,
   savingDocument = false,
   savingHome = false,
   lastSaveAt = 0,
@@ -182,6 +187,8 @@ function WorkspaceHeaderComponent({
         <RightRailControls
           searchActive={rightPanelTab === "search" && !rightRailCollapsed}
           calendarActive={rightPanelTab === "calendar" && !rightRailCollapsed}
+          infoActive={infoActive}
+          showInfoButton={showInfoButton}
           showViolationsButton={showViolationsButton}
           violationsActive={violationsActive}
           showHomeButton={activeSurface.kind === "graph"}

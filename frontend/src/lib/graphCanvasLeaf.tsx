@@ -12,6 +12,7 @@ import type ELK from "elkjs/lib/elk.bundled.js";
 
 import { fileNameFromPath } from "./docUtils";
 import { graphDirectoryColorHex, resolveParentGraphDirectoryColor } from "./graphColors";
+import { normalizeGraphCanvasSections } from "./graphCanvasSections";
 import type {
   EdgeTypeSeverity,
   EdgeTypeViolation,
@@ -467,6 +468,7 @@ export function normalizeGraphCanvasResponse(response: GraphCanvasResponseWire):
     },
     nodes: response.nodes ?? [],
     edges: response.edges ?? [],
+    sections: normalizeGraphCanvasSections(response.sections),
     viewport: response.viewport ?? null,
   };
 }
