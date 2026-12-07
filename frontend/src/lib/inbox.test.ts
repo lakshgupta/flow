@@ -6,7 +6,9 @@ import {
   buildInboxItems,
   inboxDestinationGraphs,
   inboxItemCount,
+  inboxTaskCount,
   isInboxGraphPath,
+  isInboxTaskOpen,
   quickCaptureFileName,
   quickCaptureTitle,
 } from "./inbox";
@@ -43,6 +45,7 @@ function makeTree(): GraphTreeResponse {
             title: "Second thought",
             path: "inbox/second.md",
             fileName: "second.md",
+            status: "Ready",
           },
         ],
       },
@@ -71,8 +74,19 @@ describe("inbox helpers", () => {
     const items = buildInboxItems(makeTree());
 
     expect(items.map((item) => item.id)).toEqual(["inbox/first", "inbox/second"]);
-    expect(items[1]).toMatchObject({ graph: "inbox", fileName: "second.md" });
+    expect(items[1]).toMatchObject({ graph: "inbox", fileName: "second.md", status: "Ready" });
     expect(buildInboxItems(null)).toEqual([]);
+  });
+
+  it("counts tasks and keeps notes out of the open-task filter", () => {
+    const items = buildInboxItems(makeTree());
+
+    expect(inboxTaskCount(items)).toBe(1);
+    expect(isInboxTaskOpen({ type: "task", status: "Ready" })).toBe(true);
+    expect(isInboxTaskOpen({ type: "task", status: "Running" })).toBe(true);
+    expect(isInboxTaskOpen({ type: "task", status: "Done" })).toBe(false);
+    expect(isInboxTaskOpen({ type: "task", status: "success" })).toBe(false);
+    expect(isInboxTaskOpen({ type: "note", status: "Done" })).toBe(true);
   });
 
   it("uses the graph total for the sidebar badge", () => {

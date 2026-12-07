@@ -167,6 +167,8 @@ type graphTreeFileResponse struct {
 	Title    string `json:"title"`
 	Path     string `json:"path"`
 	FileName string `json:"fileName"`
+	// Status is the task lifecycle status for task documents, omitted otherwise.
+	Status string `json:"status,omitempty"`
 }
 
 type graphTreeResponse struct {
@@ -1247,6 +1249,7 @@ func (handler *apiHandler) handleGraphTree(writer http.ResponseWriter, _ *http.R
 			Title:    file.Title,
 			Path:     file.Path,
 			FileName: file.FileName,
+			Status:   file.Status,
 		})
 	}
 

@@ -84,6 +84,8 @@ import {
   buildInboxItems,
   inboxDestinationGraphs,
   inboxItemCount,
+  inboxTaskCount,
+  isInboxTaskOpen,
   quickCaptureFileName,
   quickCaptureTitle,
   type InboxItem,
@@ -228,6 +230,7 @@ function buildGraphTreeFile(document: DocumentResponse): GraphTreeFileData {
     path: document.path,
     fileName: fileNameFromPath(document.path),
     color: document.color,
+    status: document.status,
   };
 }
 
@@ -865,8 +868,14 @@ function FlowApp() {
       ? "Inbox"
       : "Home";
   const inboxItems = useMemo(() => buildInboxItems(graphTree), [graphTree]);
+  const [inboxOpenTasksOnly, setInboxOpenTasksOnly] = useState(false);
+  const visibleInboxItems = useMemo(
+    () => (inboxOpenTasksOnly ? inboxItems.filter(isInboxTaskOpen) : inboxItems),
+    [inboxItems, inboxOpenTasksOnly],
+  );
   const inboxDestinations = useMemo(() => inboxDestinationGraphs(graphTree?.graphs ?? []), [graphTree]);
   const inboxCount = useMemo(() => inboxItemCount(graphTree), [graphTree]);
+  const inboxTasks = useMemo(() => inboxTaskCount(inboxItems), [inboxItems]);
   const trackedLocalWorkspaces = useMemo(() => {
     return (workspace?.workspaces ?? []).filter((entry) => entry.scope === "local");
   }, [workspace?.workspaces]);
@@ -3794,6 +3803,34 @@ function FlowApp() {
     );
   }
 
+  async function handleCompleteInboxItem(item: InboxItem): Promise<void> {
+    try {
+      clearMutationFeedback();
+      // Desktop updates bypass the HTTP layer, matching the canvas status path.
+      const wailsUpdate = getWailsUpdate();
+      const updatedDocument = wailsUpdate !== null
+        ? await wailsUpdate({ documentID: item.id, patch: { status: "Done" } })
+        : await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(item.id)}`, {
+            method: "PUT",
+            body: JSON.stringify({ status: "Done" }),
+          });
+
+      setGraphTree((current) => updateGraphTreeDocumentEntry(current, updatedDocument, updatedDocument));
+
+      if (selectedDocumentRef.current?.id === updatedDocument.id) {
+        syncSelectedDocumentState(updatedDocument, { preserveFormState: false });
+      }
+
+      if (documentThreadRef.current.some((entry) => entry.documentId === updatedDocument.id)) {
+        setThreadDocumentsById((current) => ({ ...current, [updatedDocument.id]: updatedDocument }));
+      }
+
+      setMutationSuccess(`Marked "${item.title}" done.`);
+    } catch (completeFailure) {
+      setMutationError(toErrorMessage(completeFailure));
+    }
+  }
+
   function handleInspectDocument(documentId: string, graphPath: string): void {
     void openDocumentInRightRail(documentId, graphPath);
   }
@@ -6489,8 +6526,14 @@ function FlowApp() {
             }
             inboxSurface={
               <InboxSurface
-                items={inboxItems}
+                items={visibleInboxItems}
                 destinations={inboxDestinations}
+                taskCount={inboxTasks}
+                showOpenTasksOnly={inboxOpenTasksOnly}
+                onToggleOpenTasks={() => setInboxOpenTasksOnly((current) => !current)}
+                onCompleteItem={(item) => {
+                  void handleCompleteInboxItem(item);
+                }}
                 onOpenItem={(item) => {
                   void handleOpenInboxItem(item);
                 }}

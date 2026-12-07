@@ -16,6 +16,8 @@ export type InboxItem = {
   fileName: string;
   graph: string;
   color?: string;
+  /** Task lifecycle status for task captures; empty for notes. */
+  status?: string;
 };
 
 /** Documents waiting in the inbox, newest-first tree order preserved. */
@@ -31,7 +33,24 @@ export function buildInboxItems(graphTree: GraphTreeResponse | null): InboxItem[
     fileName: file.fileName,
     graph: graph.graphPath,
     color: file.color,
+    status: file.status,
   }));
+}
+
+/**
+ * isInboxTaskOpen reports whether an inbox item still needs action. Notes are
+ * always shown; a task stops being open once it reaches Done or Success.
+ */
+export function isInboxTaskOpen(item: Pick<InboxItem, "type" | "status">): boolean {
+  if (item.type !== "task") return true;
+
+  const status = (item.status ?? "").trim().toLowerCase();
+  return status !== "done" && status !== "success";
+}
+
+/** Number of captured tasks in the inbox, used to offer the open-task filter. */
+export function inboxTaskCount(items: InboxItem[]): number {
+  return items.filter((item) => item.type === "task").length;
 }
 
 /** Count used by the sidebar badge; falls back to the loaded direct files. */

@@ -81,6 +81,8 @@ type GraphTreeFile struct {
 	Path       string
 	FileName   string
 	ParseError string
+	// Status is the task lifecycle status for task documents and empty otherwise.
+	Status string
 }
 
 type DocumentParseFailure struct {
@@ -175,9 +177,9 @@ func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
 	defer release()
 
 	rows, err := database.Query(
-		`SELECT id, type, graph, title, path, '' AS parse_error FROM documents WHERE graph != ''
+		`SELECT id, type, graph, title, path, '' AS parse_error, task_status FROM documents WHERE graph != ''
 		 UNION ALL
-		 SELECT id, type, graph, title, path, parse_error FROM parse_failures WHERE graph != ''
+		 SELECT id, type, graph, title, path, parse_error, '' AS task_status FROM parse_failures WHERE graph != ''
 		 ORDER BY graph, path`,
 	)
 	if err != nil {
@@ -188,7 +190,7 @@ func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
 	files := []GraphTreeFile{}
 	for rows.Next() {
 		var file GraphTreeFile
-		if err := rows.Scan(&file.ID, &file.Type, &file.Graph, &file.Title, &file.Path, &file.ParseError); err != nil {
+		if err := rows.Scan(&file.ID, &file.Type, &file.Graph, &file.Title, &file.Path, &file.ParseError, &file.Status); err != nil {
 			return nil, fmt.Errorf("scan graph tree file: %w", err)
 		}
 		file.FileName = filepath.Base(file.Path)

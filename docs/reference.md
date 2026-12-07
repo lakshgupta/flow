@@ -132,6 +132,8 @@ Press `Ctrl/Cmd + Shift + N` anywhere, or choose **Capture** on the **Inbox** pa
 
 Inbox rows open the note in the right rail so the Inbox stays visible, and each row has a **File into** picker listing the other graphs. Filing moves the note with the normal document move path; the note leaves the Inbox and the sidebar badge updates. The `inbox` graph is hidden from the Content tree because the Inbox row is its only entry point.
 
+Captured tasks show their status and a check button that marks them **Done** in place. **Open tasks only** filters the list to tasks that are not Done or Success while leaving captured notes visible; the filter stays available when it hides every row, so it can be turned back off.
+
 ### Pinned blocks
 
 Pin a block from its settings menu (`⋮⋮` → **Pin**); the entry becomes **Unpin** while the block is pinned, and a small pin appears at the start of the block. Pinned blocks appear on the **Pinned** page in the sidebar, between Home and Favorites. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, list items, quotes, tables, code and embeds.

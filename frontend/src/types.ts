@@ -67,6 +67,8 @@ export type GraphTreeFileData = {
   title: string;
   path: string;
   fileName: string;
+  /** Task lifecycle status for task documents; empty for every other type. */
+  status?: string;
   /** Per-node color override (a GraphDirectoryColorId such as "rose" or "sky"). Empty string means no override. */
   color?: string;
 };

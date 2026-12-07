@@ -2169,6 +2169,31 @@ func TestNewMuxGraphLayoutPersistsViewportInIndexDatabase(t *testing.T) {
 	}
 }
 
+func TestNewMuxGraphTreeFilesExposeTaskStatus(t *testing.T) {
+	t.Parallel()
+
+	root := createGraphTreeHTTPAPITestWorkspace(t)
+	handler, err := NewMux(Options{Root: root})
+	if err != nil {
+		t.Fatalf("NewMux() error = %v", err)
+	}
+
+	tree := performJSONRequest[graphTreeResponse](t, handler, http.MethodGet, "/api/graphs")
+	filesByID := map[string]graphTreeFileResponse{}
+	for _, graphNode := range tree.Graphs {
+		for _, file := range graphNode.Files {
+			filesByID[file.ID] = file
+		}
+	}
+
+	if task := filesByID["task-1"]; task.Status != "Ready" {
+		t.Fatalf("task-1 status = %q, want Ready", task.Status)
+	}
+	if command := filesByID["cmd-1"]; command.Status != "" {
+		t.Fatalf("cmd-1 status = %q, want empty for a command", command.Status)
+	}
+}
+
 func TestNewMuxGraphSectionsPersistAndValidateMembership(t *testing.T) {
 	t.Parallel()
 
