@@ -8,6 +8,7 @@ package desktop
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
+#include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -151,6 +152,58 @@ static void flow_add_pinch_filter(GdkWindow* window) {
 	gdk_window_add_filter(window, flow_on_pinch_event, NULL);
 }
 
+static int flow_snapshot_count = 0;
+
+static void flow_snapshot_ready(GObject* source, GAsyncResult* result, gpointer data) {
+	GError* error = NULL;
+	cairo_surface_t* surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
+	const char* path = (const char*)data;
+	if (surface != NULL) {
+		cairo_surface_write_to_png(surface, path);
+		cairo_surface_destroy(surface);
+	}
+	fprintf(stderr, "[pinch] snapshot path=%s title=%s error=%s\n", path,
+		webkit_web_view_get_title(WEBKIT_WEB_VIEW(source)),
+		error != NULL ? error->message : "none");
+	if (error != NULL) {
+		g_error_free(error);
+	}
+}
+
+static gboolean flow_take_snapshot(gpointer data) {
+	const char* dir = getenv("FLOW_DEBUG_SNAPSHOT");
+	if (dir == NULL) {
+		return G_SOURCE_REMOVE;
+	}
+	gchar* path = g_strdup_printf("%s/snapshot-%d.png", dir, ++flow_snapshot_count);
+	webkit_web_view_get_snapshot(WEBKIT_WEB_VIEW(data), WEBKIT_SNAPSHOT_REGION_VISIBLE,
+		WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL, flow_snapshot_ready, path);
+	return G_SOURCE_REMOVE;
+}
+
+static void flow_on_load_changed(WebKitWebView* web_view, WebKitLoadEvent load_event, gpointer data) {
+	if (getenv("FLOW_DEBUG_PINCH") != NULL) {
+		fprintf(stderr, "[pinch] load-changed event=%d title=%s\n", load_event,
+			webkit_web_view_get_title(web_view));
+	}
+	if (load_event == WEBKIT_LOAD_FINISHED) {
+		g_timeout_add(2000, flow_take_snapshot, web_view);
+	}
+}
+
+static gboolean flow_on_load_failed(WebKitWebView* web_view, WebKitLoadEvent load_event,
+	const gchar* failing_uri, GError* error, gpointer data) {
+	fprintf(stderr, "[pinch] load-failed uri=%s error=%s\n",
+		failing_uri != NULL ? failing_uri : "(null)",
+		error != NULL ? error->message : "(null)");
+	return FALSE;
+}
+
+static void flow_on_web_process_terminated(WebKitWebView* web_view,
+	WebKitWebProcessTerminationReason reason, gpointer data) {
+	fprintf(stderr, "[pinch] web process terminated reason=%d\n", reason);
+}
+
 static gboolean flow_install_pinch_hook_once(void) {
 	GList* toplevels = gtk_window_list_toplevels();
 	gboolean installed = FALSE;
@@ -161,14 +214,19 @@ static gboolean flow_install_pinch_hook_once(void) {
 			continue;
 		}
 		GtkWidget* widget = GTK_WIDGET(web_view);
-		// Select the gesture mask so the window keeps receiving pinch events.
-		gtk_widget_add_events(widget, GDK_TOUCHPAD_GESTURE_MASK);
-		gtk_widget_add_events(window, GDK_TOUCHPAD_GESTURE_MASK);
 		flow_pinch_view = web_view;
+		if (getenv("FLOW_DEBUG_SNAPSHOT") != NULL) {
+			g_signal_connect(web_view, "load-changed", G_CALLBACK(flow_on_load_changed), NULL);
+			g_signal_connect(web_view, "load-failed", G_CALLBACK(flow_on_load_failed), NULL);
+			g_signal_connect(web_view, "web-process-terminated",
+				G_CALLBACK(flow_on_web_process_terminated), NULL);
+			if (webkit_web_view_is_loading(web_view)) {
+				g_message("already loading at hook install");
+			}
+			g_timeout_add(3000, flow_take_snapshot, web_view);
+		}
 		flow_add_pinch_filter(gtk_widget_get_window(widget));
 		flow_add_pinch_filter(gdk_window_get_toplevel(gtk_widget_get_window(widget)));
-		// Undo any page zoom applied before the hook existed.
-		webkit_web_view_set_zoom_level(web_view, 1.0);
 		if (getenv("FLOW_DEBUG_PINCH") != NULL) {
 			gint offset_x = 0;
 			gint offset_y = 0;
@@ -199,6 +257,9 @@ static gboolean flow_retry_pinch_hook(gpointer data) {
 }
 
 static void flow_install_pinch_hook(void) {
+	if (getenv("FLOW_DISABLE_PINCH") != NULL) {
+		return;
+	}
 	if (flow_install_pinch_hook_once()) {
 		return;
 	}
