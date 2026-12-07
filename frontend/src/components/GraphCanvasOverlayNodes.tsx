@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, ExternalLink, Pencil, SquareDashed, X } from "lucide-react";
 
 import { requestJSON } from "../lib/api";
+import { canvasViewportWorldRect, cullGraphCanvasNodes } from "../lib/canvasCulling";
 import { graphDirectoryColorHex } from "../lib/graphColors";
 import { graphCanvasTypeClassName, graphCanvasTypeLabel, TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
 import { graphCanvasOverlayPosition } from "../lib/graphCanvasUtils";
@@ -669,9 +670,36 @@ export function GraphCanvasOverlayNodes({
   }, [shiftSelectedNodes]);
   const intersectingSet = useMemo(() => new Set(intersectingNodeIds), [intersectingNodeIds]);
 
+  // Off-screen culling: cards outside the viewport (plus a pan margin) are not
+  // mounted at all. The controller keeps the full node list because edges,
+  // frames and sections still need every position; only this render list shrinks.
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const shell = graphCanvasShellRef.current;
+    if (shell === null) {
+      return;
+    }
+
+    const measure = () => setCanvasSize({ width: shell.clientWidth, height: shell.clientHeight });
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [graphCanvasShellRef]);
+
+  const renderedGraphCanvasNodes = useMemo(() => {
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+      return graphCanvasNodes;
+    }
+
+    const rect = canvasViewportWorldRect(rfViewport, canvasSize.width, canvasSize.height);
+    return cullGraphCanvasNodes(graphCanvasNodes, rect);
+  }, [canvasSize, graphCanvasNodes, rfViewport]);
+
   return (
     <>
-      {graphCanvasNodes.map((node) => {
+      {renderedGraphCanvasNodes.map((node) => {
         // Wrapper keeps the per-frame transform; the memoized row below only
         // re-renders when this node's content or selection state changes.
         const position = graphCanvasOverlayPosition(node);

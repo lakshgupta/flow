@@ -186,7 +186,7 @@ At startup, `internal/core.RunPreUpgrade` detects a version upgrade or pending s
 | Editor inline tools | `components/editor/blocktools/{StrikeInline,ReferenceInline,TextStyleInline,HighlightInline,TextColorInline}.ts`, `lib/editorInkPalette.ts`, `src/blockEditor/inlineMarkdown.ts` (frontend half of the inline codec) |
 | Graph visuals | `GraphTree.tsx`, `GraphCanvasOverlay*`, `HomeSurface.tsx` |
 | Presentation | `lib/presentationNavigation.ts` (pure reducer + `buildOrderedPresentationGraph`), `hooks/usePresentationMode.ts`, `components/PresentationOverlay.tsx` |
-| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/graphCanvasFrames.ts` (nested component frames from graph paths), `lib/graphCanvasSections.ts` (manual sections: derived container boxes from persisted membership), `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
+| Canvas utils | `lib/graphCanvasUtils.tsx`, `lib/graphCanvasFrames.ts` (nested component frames from graph paths), `lib/graphCanvasSections.ts` (manual sections: derived container boxes from persisted membership), `lib/canvasCulling.ts` (viewport culling for the card overlay), `lib/canvasZoom.ts`, `lib/exportPdf.ts`, `lib/imageUploader.ts` |
 
 > Frontend holds **transient** UI state; persistence & invariants live in backend.
 

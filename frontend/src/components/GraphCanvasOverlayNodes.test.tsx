@@ -214,3 +214,52 @@ describe("GraphCanvasOverlayNodes task status dropdown", () => {
     expect(onDescriptionSave).not.toHaveBeenCalled();
   });
 });
+
+describe("GraphCanvasOverlayNodes viewport culling", () => {
+  function makeShellRef(width: number, height: number) {
+    const shell = document.createElement("div");
+    Object.defineProperty(shell, "clientWidth", { value: width, configurable: true });
+    Object.defineProperty(shell, "clientHeight", { value: height, configurable: true });
+    return { current: shell };
+  }
+
+  it("mounts only the cards inside the viewport", () => {
+    const near = makeNode("note-near", "note");
+    const far = {
+      ...makeNode("note-far", "note"),
+      position: { x: 9000, y: 9000 },
+    } as Node<GraphCanvasFlowNodeData>;
+    const controller = makeController(near, vi.fn());
+    controller.state.graphCanvasNodes = [near, far];
+
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={makeShellRef(800, 600)} />);
+
+    expect(document.querySelector('[data-nodeid="note-near"]')).not.toBeNull();
+    expect(document.querySelector('[data-nodeid="note-far"]')).toBeNull();
+  });
+
+  it("mounts the off-screen card again when it moves into view", () => {
+    const near = makeNode("note-near", "note");
+    const controller = makeController(near, vi.fn());
+    controller.state.graphCanvasNodes = [near];
+
+    const { rerender } = render(
+      <GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={makeShellRef(800, 600)} />,
+    );
+    expect(document.querySelector('[data-nodeid="note-near"]')).not.toBeNull();
+
+    // Pan the viewport far away: the card leaves the view and stops rendering.
+    rerender(
+      <GraphCanvasOverlayNodes
+        controller={{ ...controller, state: { ...controller.state, rfViewport: { x: -40_000, y: -40_000, zoom: 1 } } }}
+        graphCanvasShellRef={makeShellRef(800, 600)}
+      />,
+    );
+    expect(document.querySelector('[data-nodeid="note-near"]')).toBeNull();
+
+    rerender(
+      <GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={makeShellRef(800, 600)} />,
+    );
+    expect(document.querySelector('[data-nodeid="note-near"]')).not.toBeNull();
+  });
+});
