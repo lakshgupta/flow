@@ -8,8 +8,6 @@ package desktop
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 // WebKitGTK handles touchpad pinch natively as page zoom and never delivers it
 // to JavaScript, so the canvas zoom path cannot see the gesture. Handle the
@@ -123,10 +121,6 @@ static gboolean flow_on_pinch_event(GtkWidget* widget, GdkEvent* event, gpointer
 	}
 
 	GdkEventTouchpadPinch* pinch = &event->touchpad_pinch;
-	if (getenv("FLOW_DEBUG_PINCH") != NULL) {
-		fprintf(stderr, "[pinch] phase=%d scale=%f x=%f y=%f\n",
-			pinch->phase, pinch->scale, pinch->x, pinch->y);
-	}
 	if (pinch->phase == GDK_TOUCHPAD_GESTURE_PHASE_UPDATE && pinch->scale > 0.0) {
 		gdouble x = pinch->x;
 		gdouble y = pinch->y;
@@ -163,15 +157,6 @@ static gboolean flow_install_pinch_hook_once(void) {
 		GtkWidget* widget = GTK_WIDGET(web_view);
 		flow_pinch_view = web_view;
 		flow_install_pinch_handler(widget);
-		if (getenv("FLOW_DEBUG_PINCH") != NULL) {
-			gint offset_x = 0;
-			gint offset_y = 0;
-			flow_view_offset(&offset_x, &offset_y);
-			GtkAllocation allocation;
-			gtk_widget_get_allocation(widget, &allocation);
-			fprintf(stderr, "[pinch] hook installed offset=%d,%d size=%dx%d\n",
-				offset_x, offset_y, allocation.width, allocation.height);
-		}
 		installed = TRUE;
 	}
 	g_list_free(toplevels);
@@ -184,19 +169,12 @@ static gboolean flow_retry_pinch_hook(gpointer data) {
 		return G_SOURCE_REMOVE;
 	}
 	if (++attempts >= 50) {
-		if (getenv("FLOW_DEBUG_PINCH") != NULL) {
-			fprintf(stderr, "[pinch] no webview found; giving up\n");
-		}
 		return G_SOURCE_REMOVE;
 	}
 	return G_SOURCE_CONTINUE;
 }
 
 static void flow_install_pinch_hook(void) {
-	// Escape hatch for diagnosing rendering or input issues in the desktop app.
-	if (getenv("FLOW_DISABLE_PINCH") != NULL) {
-		return;
-	}
 	if (flow_install_pinch_hook_once()) {
 		return;
 	}
