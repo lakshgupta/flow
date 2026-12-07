@@ -22,7 +22,7 @@ import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { GraphTreePanel, WorkspaceSelectorPanel, type SidebarView } from "./components/WorkspaceSidebarPanels";
 import { CreateNodeDialog, DeleteDocumentDialog, RenameDialog } from "./components/WorkflowDialogs";
-import type { EdgeToolbarState, GraphCanvasOverlayController } from "./components/graphCanvasOverlayController";
+import type { EdgeToolbarState, GraphCanvasOverlayActions, GraphCanvasOverlayController } from "./components/graphCanvasOverlayController";
 import { RightRailCalendarPanel, RightRailSearchPanel } from "./components/RightRailPanels";
 import { ThreadPanelStack } from "./components/ThreadPanels";
 import { LocalSearchBar } from "./components/LocalSearchBar";
@@ -49,6 +49,7 @@ import { useHomeSurfaceActions } from "./hooks/useHomeSurfaceActions";
 import { useRightRailDocumentActions } from "./hooks/useRightRailDocumentActions";
 import { useRightRailControlsActions } from "./hooks/useRightRailControlsActions";
 import { useSidebarNavigationActions } from "./hooks/useSidebarNavigationActions";
+import { useStableActionHandlers } from "./hooks/useStableActionHandlers";
 import { useThreadPanelActions } from "./hooks/useThreadPanelActions";
 import {
   createDocumentFormState,
@@ -5665,6 +5666,17 @@ function FlowApp() {
     rfViewportRef,
   });
 
+  // Pan/zoom frames recreate this merged action object, so memoized canvas cards
+  // and rows would otherwise re-render even though their data did not change.
+  // Forward through a ref to keep the identity stable while calling the latest
+  // handlers.
+  const stableGraphCanvasOverlayActions = useStableActionHandlers<GraphCanvasOverlayActions>({
+    ...graphCanvasOverlayActions,
+    onCreateSection: handleCreateGraphCanvasSection,
+    onRenameSection: handleRenameGraphCanvasSection,
+    onDeleteSection: handleDeleteGraphCanvasSection,
+  });
+
   const graphCanvasOverlayController = useMemo<GraphCanvasOverlayController>(() => ({
     state: {
       edges: graphCanvasData?.edges ?? [],
@@ -5688,12 +5700,7 @@ function FlowApp() {
       connectingPointerPos,
       connectingStartPos,
     },
-    actions: {
-      ...graphCanvasOverlayActions,
-      onCreateSection: handleCreateGraphCanvasSection,
-      onRenameSection: handleRenameGraphCanvasSection,
-      onDeleteSection: handleDeleteGraphCanvasSection,
-    },
+    actions: stableGraphCanvasOverlayActions,
   }), [
     canvasContextMenu,
     nodeContextMenu,
@@ -5709,13 +5716,13 @@ function FlowApp() {
     graphCanvasIntersectingNodeIds,
     graphCanvasIntersectionSourceId,
     graphCanvasNodes,
-    graphCanvasOverlayActions,
     graphCanvasViewport,
     hoveredEdgeTooltip,
     relationshipTagCatalog,
     selectedCanvasNodeId,
     selectedEdgeId,
     shiftSelectedNodes,
+    stableGraphCanvasOverlayActions,
   ]);
 
   const homeSurfaceActions = useHomeSurfaceActions({

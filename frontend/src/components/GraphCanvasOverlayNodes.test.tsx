@@ -215,6 +215,37 @@ describe("GraphCanvasOverlayNodes task status dropdown", () => {
   });
 });
 
+describe("GraphCanvasOverlayNodes world layer", () => {
+  it("moves one world container and leaves card transforms in world space", () => {
+    const controller = makeController(makeNode("note-a", "note"), vi.fn());
+    controller.state.graphCanvasNodes = [{ ...controller.state.graphCanvasNodes[0], position: { x: 120, y: 80 } }];
+
+    const { container, rerender } = render(
+      <GraphCanvasOverlayNodes
+        controller={{ ...controller, state: { ...controller.state, rfViewport: { x: 10, y: 20, zoom: 2 } } }}
+        graphCanvasShellRef={{ current: null }}
+      />,
+    );
+
+    const world = container.querySelector(".graph-canvas-overlay-world") as HTMLElement;
+    expect(world.style.transform).toBe("translate(10px, 20px) scale(2)");
+
+    const card = container.querySelector('[data-nodeid="note-a"]') as HTMLElement;
+    expect(card.style.transform).toBe("translate(120px, 80px)");
+
+    // Panning only changes the world layer, never the card transform.
+    rerender(
+      <GraphCanvasOverlayNodes
+        controller={{ ...controller, state: { ...controller.state, rfViewport: { x: 400, y: 300, zoom: 2 } } }}
+        graphCanvasShellRef={{ current: null }}
+      />,
+    );
+
+    expect((container.querySelector(".graph-canvas-overlay-world") as HTMLElement).style.transform).toBe("translate(400px, 300px) scale(2)");
+    expect((container.querySelector('[data-nodeid="note-a"]') as HTMLElement).style.transform).toBe("translate(120px, 80px)");
+  });
+});
+
 describe("GraphCanvasOverlayNodes viewport culling", () => {
   function makeShellRef(width: number, height: number) {
     const shell = document.createElement("div");

@@ -3860,6 +3860,15 @@ body > .ct {
   pointer-events: none;
 }
 
+/* One world-space container carries the viewport transform for every card, so
+   panning and zooming move a single layer instead of rewriting each card. */
+.graph-canvas-overlay-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 .graph-canvas-overlay-node {
   position: absolute;
   top: 0;
@@ -3867,6 +3876,7 @@ body > .ct {
   user-select: none;
   pointer-events: auto;
 }
+
 
 /* Component frames: one nested container per subgraph of the selected graph. */
 .graph-canvas-frame-layer {

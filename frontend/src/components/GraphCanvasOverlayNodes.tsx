@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Check, File as FileIcon, Download, ExternalLink, Pencil, SquareDashed, X } from "lucide-react";
 
 import { requestJSON } from "../lib/api";
-import { canvasViewportWorldRect, cullGraphCanvasNodes } from "../lib/canvasCulling";
+import { canvasViewportWorldRect, cullGraphCanvasNodes, quantizedCanvasCullKey } from "../lib/canvasCulling";
 import { useCanvasShellSize } from "../hooks/useCanvasShellSize";
 import { graphDirectoryColorHex } from "../lib/graphColors";
 import { graphCanvasTypeClassName, graphCanvasTypeLabel, TASK_STATUS_OPTIONS } from "../lib/graphCanvasUtils";
@@ -428,6 +428,87 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
   );
 });
 
+type OverlayNodeListProps = {
+  nodes: Node<GraphCanvasFlowNodeData>[];
+  actions: GraphCanvasOverlayActions;
+  handlers: OverlayNodeRowHandlers;
+  draftTitles: Record<string, string>;
+  draftDescriptions: Record<string, string>;
+  shiftSelectionIndexById: Map<string, number>;
+  connectingTarget: string | null;
+  intersectingSet: Set<string>;
+  intersectingNodeIds: string[];
+  intersectingSourceNodeId: string | null;
+  onNodeClick: GraphCanvasOverlayActions["onNodeClick"];
+  onNodeDoubleClick: GraphCanvasOverlayActions["onNodeDoubleClick"];
+  onNodeContextMenu: (event: ReactMouseEvent<HTMLDivElement>, nodeId: string) => void;
+};
+
+/**
+ * The card list lives inside one world-space container that carries the
+ * viewport transform. Card wrappers therefore only hold their world position,
+ * and pan/zoom never rewrites 200 per-card transforms. This component is
+ * memoized so those frames skip React work for the cards entirely.
+ */
+const GraphCanvasOverlayNodeList = memo(function GraphCanvasOverlayNodeList({
+  nodes,
+  actions,
+  handlers,
+  draftTitles,
+  draftDescriptions,
+  shiftSelectionIndexById,
+  connectingTarget,
+  intersectingSet,
+  intersectingNodeIds,
+  intersectingSourceNodeId,
+  onNodeClick,
+  onNodeDoubleClick,
+  onNodeContextMenu,
+}: OverlayNodeListProps) {
+  return (
+    <>
+      {nodes.map((node) => {
+        const position = graphCanvasOverlayPosition(node);
+        const shiftSelectionIndex = shiftSelectionIndexById.get(node.id);
+        const isShiftSelected = shiftSelectionIndex !== undefined;
+        return (
+          <div
+            key={node.id}
+            data-nodeid={node.id}
+            className={[
+              "graph-canvas-overlay-node",
+              isShiftSelected ? "canvas-node-shift-selected" : "",
+              connectingTarget === node.id ? "canvas-node-connecting-target" : "",
+              intersectingSet.has(node.id) ? "canvas-node-intersecting" : "",
+              intersectingSourceNodeId === node.id && intersectingNodeIds.length > 0 ? "canvas-node-intersection-source" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={(event) => onNodeClick(event, node.id)}
+            onDoubleClick={(event) => onNodeDoubleClick(event, node.id)}
+            onContextMenu={(event) => onNodeContextMenu(event, node.id)}
+            style={{
+              transform: `translate(${position.x}px, ${position.y}px)`,
+              transformOrigin: "top left",
+              zIndex: node.data.zIndex ?? 0,
+            }}
+          >
+            <OverlayNodeRow
+              node={node}
+              draftTitle={draftTitles[node.id]}
+              draftDescription={draftDescriptions[node.id]}
+              isShiftSelected={isShiftSelected}
+              shiftSelectionIndex={isShiftSelected ? shiftSelectionIndex : -1}
+              actions={actions}
+              handlers={handlers}
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+});
+
 export function GraphCanvasOverlayNodes({
   controller,
   graphCanvasShellRef,
@@ -676,6 +757,10 @@ export function GraphCanvasOverlayNodes({
   // frames and sections still need every position; only this render list shrinks.
   const canvasSize = useCanvasShellSize(graphCanvasShellRef);
 
+  // The cull key is quantized so the visible card list only changes when the
+  // viewport leaves a pan/zoom bucket; between buckets the memoized list below
+  // skips rendering on viewport frames.
+  const cullKey = quantizedCanvasCullKey(rfViewport, canvasSize);
   const renderedGraphCanvasNodes = useMemo(() => {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) {
       return graphCanvasNodes;
@@ -683,48 +768,34 @@ export function GraphCanvasOverlayNodes({
 
     const rect = canvasViewportWorldRect(rfViewport, canvasSize.width, canvasSize.height);
     return cullGraphCanvasNodes(graphCanvasNodes, rect);
-  }, [canvasSize, graphCanvasNodes, rfViewport]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasSize.width, canvasSize.height, cullKey, graphCanvasNodes]);
 
   return (
     <>
-      {renderedGraphCanvasNodes.map((node) => {
-        // Wrapper keeps the per-frame transform; the memoized row below only
-        // re-renders when this node's content or selection state changes.
-        const position = graphCanvasOverlayPosition(node);
-        const screenX = position.x * rfViewport.zoom + rfViewport.x;
-        const screenY = position.y * rfViewport.zoom + rfViewport.y;
-        const shiftSelectionIndex = shiftSelectionIndexById.get(node.id);
-        const isShiftSelected = shiftSelectionIndex !== undefined;
-        return (
-          <div
-            key={node.id}
-            data-nodeid={node.id}
-            className={[
-              "graph-canvas-overlay-node",
-              isShiftSelected ? "canvas-node-shift-selected" : "",
-              connectingTarget === node.id ? "canvas-node-connecting-target" : "",
-              intersectingSet.has(node.id) ? "canvas-node-intersecting" : "",
-              intersectingSourceNodeId === node.id && intersectingNodeIds.length > 0 ? "canvas-node-intersection-source" : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            onClick={(event) => onNodeClick(event, node.id)}
-            onDoubleClick={(event) => onNodeDoubleClick(event, node.id)}
-            onContextMenu={(event) => handleNodeContextMenu(event, node.id)}
-            style={{ transform: `translate(${screenX}px, ${screenY}px) scale(${rfViewport.zoom})`, transformOrigin: "top left", zIndex: node.data.zIndex ?? 0 }}
-          >
-            <OverlayNodeRow
-              node={node}
-              draftTitle={draftTitles[node.id]}
-              draftDescription={draftDescriptions[node.id]}
-              isShiftSelected={isShiftSelected}
-              shiftSelectionIndex={isShiftSelected ? shiftSelectionIndex : -1}
-              actions={controller.actions}
-              handlers={rowHandlers}
-            />
-          </div>
-        );
-      })}
+      <div
+        className="graph-canvas-overlay-world"
+        style={{
+          transform: `translate(${rfViewport.x}px, ${rfViewport.y}px) scale(${rfViewport.zoom})`,
+          transformOrigin: "0 0",
+        }}
+      >
+        <GraphCanvasOverlayNodeList
+          nodes={renderedGraphCanvasNodes}
+          actions={controller.actions}
+          handlers={rowHandlers}
+          draftTitles={draftTitles}
+          draftDescriptions={draftDescriptions}
+          shiftSelectionIndexById={shiftSelectionIndexById}
+          connectingTarget={connectingTarget}
+          intersectingSet={intersectingSet}
+          intersectingNodeIds={intersectingNodeIds}
+          intersectingSourceNodeId={intersectingSourceNodeId}
+          onNodeClick={onNodeClick}
+          onNodeDoubleClick={onNodeDoubleClick}
+          onNodeContextMenu={handleNodeContextMenu}
+        />
+      </div>
       {shiftSelectedNodes.length >= 1 && (
         <div className="canvas-action-bar">
           <span className="canvas-action-bar-count">{shiftSelectedNodes.length} selected</span>
