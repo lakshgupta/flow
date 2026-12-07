@@ -51,6 +51,23 @@ import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 
 import { htmlInlineToMarkdown, mdastInlineChildrenToHTML } from './inlineMarkdown'
+import {
+  blockIndentLevel,
+  blockIndentMarker,
+  parseBlockIndentMarker,
+  withBlockIndent,
+} from './blockIndent'
+import {
+  imageAlignLevel,
+  imageAlignMarker,
+  imageWidthLevel,
+  imageWidthMarker,
+  parseImageAlignMarker,
+  parseImageWidthMarker,
+  withImageAlign,
+  withImageWidth,
+  type ImageAlign,
+} from './imageWidth'
 
 /** A generic mdast node — we only need the fields we actually read. */
 type MdastNode = {
@@ -115,12 +132,57 @@ const MAX_HEADING_LEVEL = 3
 // markdown → blocks
 // ---------------------------------------------------------------------------
 
+/** Raw `value` of a leaf mdast node (html, code, text), empty when absent. */
+function nodeText(node: MdastNode): string {
+  const value = (node as { value?: unknown }).value
+  return typeof value === 'string' ? value : ''
+}
+
 /** Parse a markdown document into Editor.js block data. */
 export function markdownToBlocks(markdown: string): FlowBlock[] {
   const tree = parser.parse(markdown ?? '')
   const blocks: FlowBlock[] = []
+  // Marker comments belong to the block after them, not to a block of their
+  // own: an `<!-- flow-indent: N -->` line carries indentation markdown cannot
+  // express on the block itself, and `<!-- flow-image-width: N -->` carries a
+  // resized image's width (see `blockEditor/blockIndent`, `imageWidth`).
+  let pendingIndent = 0
+  let pendingImageWidth = 0
+  let pendingImageAlign: ImageAlign | null = null
   for (const child of (tree.children ?? []) as unknown as MdastNode[]) {
+    if (child.type === 'html') {
+      const level = parseBlockIndentMarker(nodeText(child))
+      if (level !== null) {
+        pendingIndent = level
+        continue
+      }
+      const width = parseImageWidthMarker(nodeText(child))
+      if (width !== null) {
+        pendingImageWidth = width
+        continue
+      }
+      const align = parseImageAlignMarker(nodeText(child))
+      if (align !== null) {
+        pendingImageAlign = align
+        continue
+      }
+    }
+    const start = blocks.length
     appendBlockForNode(child, markdown, blocks)
+    if (blocks.length > start) {
+      if (pendingIndent > 0) {
+        blocks[start] = withBlockIndent(blocks[start], pendingIndent)
+        pendingIndent = 0
+      }
+      if (pendingImageWidth > 0 && blocks[start].type === 'image') {
+        blocks[start] = withImageWidth(blocks[start], pendingImageWidth)
+        pendingImageWidth = 0
+      }
+      if (pendingImageAlign !== null && blocks[start].type === 'image') {
+        blocks[start] = withImageAlign(blocks[start], pendingImageAlign)
+        pendingImageAlign = null
+      }
+    }
   }
   if (blocks.length === 0) {
     // Empty document: the editor expects at least one (empty) paragraph.
@@ -457,7 +519,18 @@ export function blocksToMarkdown(blocks: FlowBlock[]): string {
     }
     flushList()
     const md = blockToMarkdown(block)
-    if (md !== '') parts.push(md)
+    if (md === '') continue
+    // Indentation and image width ride on their own marker lines: indenting a
+    // block in markdown itself would change what the block is, and `![…](…)`
+    // has no width.
+    const markers: string[] = []
+    const indent = blockIndentLevel(block)
+    if (indent > 0) markers.push(blockIndentMarker(indent))
+    const width = imageWidthLevel(block)
+    if (width > 0) markers.push(imageWidthMarker(width))
+    const align = imageAlignLevel(block)
+    if (align !== 'left') markers.push(imageAlignMarker(align))
+    parts.push(markers.length > 0 ? `${markers.join('\n')}\n${md}` : md)
   }
   flushList()
   return parts.join('\n\n')

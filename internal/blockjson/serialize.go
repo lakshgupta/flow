@@ -45,6 +45,18 @@ func serializeBlocks(blocks []Block) string {
 		}
 		flushList()
 		if rendered := blockToMarkdown(block); rendered != "" {
+			// Indentation and image width travel on their own marker lines:
+			// indenting a block in markdown itself would change what the block
+			// is, and `![…](…)` has no width.
+			if align := imageAlignLevel(block); align != ImageAlignLeft {
+				rendered = imageAlignMarker(align) + "\n" + rendered
+			}
+			if width := imageWidthLevel(block); width > 0 {
+				rendered = imageWidthMarker(width) + "\n" + rendered
+			}
+			if level := blockIndentLevel(block); level > 0 {
+				rendered = indentMarker(level) + "\n" + rendered
+			}
 			parts = append(parts, rendered)
 		}
 	}

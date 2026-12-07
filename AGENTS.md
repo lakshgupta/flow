@@ -90,7 +90,7 @@ Useful for CLI-only changes. The web UI will be broken until frontend is rebuilt
 
 ### Version
 
-`internal/buildinfo/VERSION` is the single source of truth (currently `0.5.0-dev`). The release CI validates the git tag against this file.
+`internal/buildinfo/VERSION` is the single source of truth (currently `0.12.3`). The release CI validates the git tag against this file.
 
 ### Desktop build tags
 

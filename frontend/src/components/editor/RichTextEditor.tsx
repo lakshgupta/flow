@@ -33,6 +33,9 @@ import {
 } from '../../lib/blockScrollTarget'
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
 import { decorateListItems } from './blocktools/ListItem'
+import { applyBlockIndent, resolveBlockIndentKey, stampBlockIndents } from './blocktools/BlockIndentTune'
+import { blockStyleShortcutFor, blockStyleTarget, type BlockStyleShortcut } from './blocktools/blockStyleShortcuts'
+import { markdownShortcutData, markdownShortcutFor } from './blocktools/markdownShortcuts'
 import { formatClock, SlashMenu, writeDatedEntry } from './blocktools/SlashMenu'
 import { datesWithEntries, toISODateString } from '../../lib/dateEntries'
 import { loadCalendarDocuments } from '../../lib/api'
@@ -244,7 +247,7 @@ function syncPinnedBlockDecorations(holder: HTMLElement | null, pinnedIds: Set<s
     if (pinned && existing === null) {
       const marker = document.createElement('span')
       marker.className = 'flow-pinned-block-marker'
-      marker.title = 'Pinned'
+      marker.title = 'Pinned block'
       marker.dataset.flowPinnedMarker = ''
       marker.innerHTML = PINNED_MARKER_HTML
       block.appendChild(marker)
@@ -656,6 +659,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // then satisfy any reveal request that arrived while this render ran.
       if (holder !== null) {
         stampBlockIds(holder, nextBlocks)
+        stampBlockIndents(holder, nextBlocks)
         syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
         decorateListItems(holder)
         tryScrollToPendingBlock()
@@ -848,6 +852,132 @@ function withTrailingNewline(markdown: string): string {
       onInsertBlock: (block, target) => replaceEmptyBlockWith(target, block.type, block.data),
       onInsertImage: (target) => requestSlashImage(target),
     })
+    // Tab / Shift+Tab indents the block under the caret — table, image, diagram,
+    // code, quote, paragraph alike. List items keep Tab for their own nesting,
+    // and editor chrome outside a block's content keeps its focus handling; both
+    // are filtered out in `resolveBlockIndentKey`.
+    const handleIndentKey = (event: KeyboardEvent): void => {
+      const indent = resolveBlockIndentKey(event, holder)
+      if (indent === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      applyBlockIndent(indent.content, indent.to)
+      const index = Array.from(holder.querySelectorAll('.ce-block')).indexOf(indent.block)
+      if (index >= 0) editorRef.current?.blocks.getBlockByIndex(index)?.dispatchChange()
+    }
+    holder.addEventListener('keydown', handleIndentKey, true)
+
+    // ── Keyboard parity with Confluence / Docmost ───────────────────────────
+
+    /** Apply a block-style chord (paragraph/headings/lists/quote/code) to the
+     *  block under the caret, preserving its inline text through Editor.js's
+     *  conversionConfig. */
+    const applyBlockStyle = (shortcut: BlockStyleShortcut): void => {
+      const editorInstance = editorRef.current
+      if (editorInstance === null) return
+      const index = editorInstance.blocks.getCurrentBlockIndex()
+      if (index < 0) return
+      const block = editorInstance.blocks.getBlockByIndex(index)
+      if (block === undefined) return
+      const item = block.holder.querySelector<HTMLElement>('.flow-list-item')
+      const depth = Number(item?.dataset.depth ?? 0) || 0
+      const target = blockStyleTarget(shortcut, depth)
+      suppressEmitRef.current = true
+      void editorInstance.blocks.convert(block.id, target.type, target.data as never)
+        .then(() => {
+          suppressEmitRef.current = false
+          try {
+            editorInstance.caret.setToBlock(index, 'end')
+          } catch {
+            // Blocks without an editable root have no caret target.
+          }
+          emitLiveEditor()
+        })
+        .catch((error: unknown) => {
+          suppressEmitRef.current = false
+          // eslint-disable-next-line no-console
+          console.error('[flow] block style shortcut failed', { shortcut, error })
+        })
+    }
+
+    const handleBlockStyleShortcut = (event: KeyboardEvent): void => {
+      if (!(event.target instanceof Node) || !holder.contains(event.target)) return
+      const shortcut = blockStyleShortcutFor(event)
+      if (shortcut === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      applyBlockStyle(shortcut)
+    }
+
+    /** Markdown marker + Space at the start of an empty paragraph becomes the
+     *  matching block, the way Confluence and Docmost do it. */
+    /** Ctrl/Cmd+Shift+S toggles `<s>` on the selection. Editor.js only wires
+     *  an inline tool's shortcut once its toolbar has opened, so a keyboard-only
+     *  selection would miss the first press; this keeps the chord reliable. */
+    const handleStrikeShortcut = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
+      if (event.key.toLowerCase() !== 's') return
+      const selection = window.getSelection()
+      if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return
+      const range = selection.getRangeAt(0)
+      const container = range.commonAncestorContainer
+      const element = container instanceof HTMLElement ? container : container.parentElement
+      if (element === null || !holder.contains(element)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const existing = element.closest('s')
+      if (existing !== null && holder.contains(existing)) {
+        existing.replaceWith(...Array.from(existing.childNodes))
+      } else {
+        const wrapper = document.createElement('s')
+        wrapper.appendChild(range.extractContents())
+        range.insertNode(wrapper)
+        const wrapped = document.createRange()
+        wrapped.selectNodeContents(wrapper)
+        selection.removeAllRanges()
+        selection.addRange(wrapped)
+      }
+      const editorInstance = editorRef.current
+      editorInstance?.blocks.getBlockByIndex(editorInstance.blocks.getCurrentBlockIndex())?.dispatchChange()
+    }
+
+    const handleMarkdownShortcut = (event: KeyboardEvent): void => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+      const target = event.target
+      if (!(target instanceof HTMLElement) || !holder.contains(target)) return
+      const paragraph = target.closest<HTMLElement>('.ce-paragraph')
+      if (paragraph === null || !paragraph.isContentEditable) return
+      const selection = window.getSelection()
+      if (selection === null || selection.rangeCount === 0 || !selection.isCollapsed) return
+      const range = selection.getRangeAt(0)
+      if (!paragraph.contains(range.startContainer)) return
+      // The caret must sit at the end of the marker, and the marker alone is
+      // the block's whole text.
+      const after = range.cloneRange()
+      after.selectNodeContents(paragraph)
+      after.setStart(range.startContainer, range.startOffset)
+      if (after.toString() !== '') return
+      const shortcut = markdownShortcutFor(paragraph.textContent ?? '')
+      if (shortcut === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      const index = blockIndexForElement(paragraph)
+      const { type, data } = markdownShortcutData(shortcut)
+      replaceEmptyBlockWith(paragraph, type, data)
+      // A divider has no caret of its own: start a paragraph underneath it.
+      if (shortcut.type === 'delimiter' && index >= 0) {
+        const editorInstance = editorRef.current
+        if (editorInstance !== null) {
+          editorInstance.blocks.insert('paragraph', { text: '' }, undefined, index + 1, false)
+          editorInstance.caret.setToBlock(index + 1, 'start')
+          emitLiveEditor()
+        }
+      }
+    }
+
+    holder.addEventListener('keydown', handleBlockStyleShortcut)
+    holder.addEventListener('keydown', handleMarkdownShortcut)
+    holder.addEventListener('keydown', handleStrikeShortcut)
     // Editor.js's own official tools and our local tools don't satisfy the
     // strict `ToolConstructable` type (e.g. render signature variance), but
     // they are the documented, working integrations — cast the config.
@@ -877,9 +1007,9 @@ function withTrailingNewline(markdown: string): string {
         'textColor',
       ],
       tools,
-      // One global tune gives every block (including paragraph and the
-      // built-in tools) a durable id/creation time and the Pin/Unpin entry.
-      tunes: ['flowBlock'],
+      // Global tunes: every block (including paragraph and the built-in tools)
+      // gets a durable id/creation time with Pin/Unpin, plus an indent level.
+      tunes: ['flowBlock', 'flowIndent'],
       onChange: () => {
         if (suppressEmitRef.current) return
         const current = editorRef.current
@@ -929,6 +1059,10 @@ function withTrailingNewline(markdown: string): string {
       cancelPendingEmit()
       referenceAutocomplete.destroy()
       slashMenu.destroy()
+      holder.removeEventListener('keydown', handleIndentKey, true)
+      holder.removeEventListener('keydown', handleBlockStyleShortcut)
+      holder.removeEventListener('keydown', handleMarkdownShortcut)
+      holder.removeEventListener('keydown', handleStrikeShortcut)
       editorRef.current = null
       // The next mount creates a fresh instance whose holder is empty; keep the
       // render chain from carrying this instance's state across the remount.

@@ -12,12 +12,14 @@ type DocumentLinkStat = {
   nodeId: string;
   context: string;
   linkType: string;
+  graphPath?: string;
 };
 
 type EditableLinkDetail = {
   nodeId: string;
   context: string;
   linkType: string;
+  graphPath?: string;
 };
 
 function formatLinkCount(count: number, direction: "incoming" | "outgoing"): string {
@@ -52,6 +54,8 @@ export interface DocumentPropertiesPanelProps {
   onAddOutgoingLink: (nodeId: string) => void;
   onRemoveOutgoingLink: (nodeId: string) => void;
   onUpdateLinkDetail: (nodeId: string, field: "linkType" | "context", value: string) => void;
+  /** Open a linked document (either direction) as a thread panel. */
+  onOpenLink: (nodeId: string, graphPath: string) => void;
   updateFormField: (field: keyof DocumentFormState, value: string) => void;
 }
 
@@ -64,6 +68,7 @@ export function DocumentPropertiesPanel({
   onAddOutgoingLink,
   onRemoveOutgoingLink,
   onUpdateLinkDetail,
+  onOpenLink,
   updateFormField,
 }: DocumentPropertiesPanelProps) {
   const [newLinkTarget, setNewLinkTarget] = useState<string>("");
@@ -82,7 +87,6 @@ export function DocumentPropertiesPanel({
   return (
     <div className="center-document-properties">
       <section className="center-document-properties-section" aria-label="Document details">
-        <h5>Details</h5>
         <label className="center-document-properties-field editor-field">
           <span>Description</span>
           <textarea
@@ -132,7 +136,11 @@ export function DocumentPropertiesPanel({
 
       {isTypedDocument && (
         <section className="center-document-properties-section" aria-label="Document type fields">
-          <h5>{selectedDocument.type === "task" ? "Task" : "Command"}</h5>
+          <h5 className="center-document-properties-section-heading">
+            <span className="center-document-properties-heading-label">
+              {selectedDocument.type === "task" ? "Task" : "Command"}
+            </span>
+          </h5>
 
           {selectedDocument.type === "task" ? (
             <label className="center-document-properties-field editor-field">
@@ -189,28 +197,24 @@ export function DocumentPropertiesPanel({
         </section>
       )}
 
-      <section className="center-document-properties-section" aria-label="Editable outgoing links">
-        <h5>Links</h5>
-        <section className="center-document-properties-link-stats" aria-label="Document link stats">
-          <div
-            className="center-document-link-stat"
-            title={`Outgoing links: ${summarizeLinks(linkStats.outgoing)}`}
+      <section className="center-document-properties-section" aria-label="Outgoing links">
+        <h5 className="center-document-properties-section-heading">
+          <span className="center-document-properties-heading-label">
+            <ArrowUpRight size={13} aria-hidden="true" />
+            Outgoing links
+          </span>
+          <span
+            className="center-document-properties-heading-count"
+            title={`${formatLinkCount(linkStats.outgoing.length, "outgoing")}: ${summarizeLinks(linkStats.outgoing)}`}
           >
-            <ArrowUpRight size={14} aria-hidden="true" />
-            <span>{formatLinkCount(linkStats.outgoing.length, "outgoing")}</span>
-          </div>
-          <div
-            className="center-document-link-stat"
-            title={`Incoming links: ${summarizeLinks(linkStats.incoming)}`}
-          >
-            <ArrowDownLeft size={14} aria-hidden="true" />
-            <span>{formatLinkCount(linkStats.incoming.length, "incoming")}</span>
-          </div>
-        </section>
+            {linkStats.outgoing.length}
+          </span>
+        </h5>
+        <p className="center-document-properties-section-note">This document links to these documents.</p>
         <div className="center-document-properties-link-add-row">
           <Input
             aria-label="Add outgoing link target"
-            placeholder="Target document ID"
+            placeholder="Document ID or title"
             value={newLinkTarget}
             onChange={(event) => setNewLinkTarget(event.target.value)}
             list="document-link-target-options"
@@ -223,7 +227,7 @@ export function DocumentPropertiesPanel({
             onClick={handleAddOutgoingLink}
           >
             <Plus size={14} aria-hidden="true" />
-            Add
+            Add link
           </Button>
           <datalist id="document-link-target-options">
             {availableLinkTargets.map((target) => (
@@ -237,7 +241,15 @@ export function DocumentPropertiesPanel({
           editableOutgoingLinks.map((link) => (
             <div key={link.nodeId} className="center-document-properties-link-row">
               <div className="center-document-properties-link-row-header">
-                <p className="center-document-properties-link-node">{link.nodeId}</p>
+                <button
+                  type="button"
+                  className="center-document-properties-link-node center-document-properties-link-open"
+                  title={`Open ${link.nodeId}`}
+                  aria-label={`Open linked document ${link.nodeId}`}
+                  onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
+                >
+                  {link.nodeId}
+                </button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -271,14 +283,34 @@ export function DocumentPropertiesPanel({
         )}
       </section>
 
-      <section className="center-document-properties-section" aria-label="Incoming links details">
-        <h5>Backlinks</h5>
+      <section className="center-document-properties-section" aria-label="Incoming links">
+        <h5 className="center-document-properties-section-heading">
+          <span className="center-document-properties-heading-label">
+            <ArrowDownLeft size={13} aria-hidden="true" />
+            Incoming links
+          </span>
+          <span
+            className="center-document-properties-heading-count"
+            title={`${formatLinkCount(linkStats.incoming.length, "incoming")}: ${summarizeLinks(linkStats.incoming)}`}
+          >
+            {linkStats.incoming.length}
+          </span>
+        </h5>
+        <p className="center-document-properties-section-note">Other documents link here.</p>
         {linkStats.incoming.length === 0 ? (
           <p className="center-document-properties-links-empty">No incoming links yet.</p>
         ) : (
           linkStats.incoming.map((link) => (
             <div key={link.nodeId} className="center-document-properties-link-row">
-              <p className="center-document-properties-link-node">{link.nodeId}</p>
+              <button
+                type="button"
+                className="center-document-properties-link-node center-document-properties-link-open"
+                title={`Open ${link.nodeId}`}
+                aria-label={`Open linking document ${link.nodeId}`}
+                onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
+              >
+                {link.nodeId}
+              </button>
               <p className="center-document-properties-link-meta">{describeIncomingLink(link)}</p>
             </div>
           ))

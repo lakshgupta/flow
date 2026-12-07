@@ -61,7 +61,7 @@ describe("CommandPalette", () => {
     const commands: CommandPaletteAction[] = [
       {
         id: "go-pinned",
-        label: "Go to Pinned",
+        label: "Go to Pinned blocks",
         description: "Open your pinned blocks",
         keywords: ["bookmarks"],
         kind: "navigation",
@@ -78,7 +78,7 @@ describe("CommandPalette", () => {
 
     const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "pinned" } });
-    expect(screen.getByText("Go to Pinned")).toBeInTheDocument();
+    expect(screen.getByText("Go to Pinned blocks")).toBeInTheDocument();
     expect(screen.queryByText("Open settings")).not.toBeInTheDocument();
 
     fireEvent.keyDown(input, { key: "Enter" });

@@ -71,6 +71,10 @@ describe('normalizeListItem', () => {
 })
 
 describe('ListItem', () => {
+  it('allows line breaks in its content when Editor.js sanitizes the saved data', () => {
+    expect(ListItem.sanitize).toEqual({ content: { br: true } })
+  })
+
   it('renders the marker, checkbox, chevron and editable text', () => {
     const { root, text } = mount({ marker: 'check', depth: 1, content: 'todo', checked: true })
     expect(root.dataset.marker).toBe('check')
@@ -166,6 +170,26 @@ describe('outliner keys', () => {
     text.dispatchEvent(event)
     await vi.waitFor(() => expect(secondRoot.dataset.depth).toBe('1'))
     expect(followerRoot.dataset.depth).toBe('2')
+    expect(firstRoot.dataset.depth).toBe('0')
+  })
+
+  it('outdents on Shift+Tab when the platform reports ISO_Left_Tab', async () => {
+    const blocks: BlockAPI[] = []
+    const api = createApi(blocks, () => 1)
+    const first = new ListItem({ data: { marker: 'bullet', depth: 0, content: 'parent' }, api })
+    const second = new ListItem({ data: { marker: 'bullet', depth: 1, content: 'child' }, api })
+    const firstRoot = first.render()
+    const secondRoot = second.render()
+    blocks.push(fakeBlock('a', firstRoot), fakeBlock('b', secondRoot))
+
+    const text = secondRoot.querySelector<HTMLElement>('.flow-list-item-text')
+    if (text === null) throw new Error('missing item text')
+    // Linux/X11 Chromium reports Shift+Tab as ISO_Left_Tab (keyCode 9, code Tab).
+    const event = new KeyboardEvent('keydown', { key: 'ISO_Left_Tab', shiftKey: true, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'keyCode', { value: 9 })
+    text.dispatchEvent(event)
+    await vi.waitFor(() => expect(secondRoot.dataset.depth).toBe('0'))
+    expect(event.defaultPrevented).toBe(true)
     expect(firstRoot.dataset.depth).toBe('0')
   })
 

@@ -80,11 +80,17 @@ Document bodies are stored as Editor.js block JSON, which is why the web and des
 config/flow.index
 config/flow.index.tmp*
 config/gui-server.json
+config/desktop-app.json
 config/credentials
+config/backups/
+config/flow.db
 logs/
+tmp/
 flow.db-wal
 flow.db-shm
 ```
+
+`config/flow.db` is the legacy pre-move database path: it stays ignored so a leftover copy from an older workspace is never committed, and Flow moves it to `.flow/flow.db` the first time that workspace opens.
 
 ## Use Flow As A Notes App
 
@@ -283,16 +289,16 @@ curl -fsSL https://github.com/lakshgupta/flow/releases/latest/download/flow-inst
 **Install a specific version**:
 
 ```bash
-curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.12.0/flow-install.sh
-chmod +x flow-install.sh && ./flow-install.sh 0.12.0
+curl -fsSL -o flow-install.sh https://github.com/lakshgupta/flow/releases/download/v0.12.3/flow-install.sh
+chmod +x flow-install.sh && ./flow-install.sh 0.12.3
 ```
 
 **Or run an already downloaded installer**, with or without a version:
 
 ```bash
 bash ./flow-install.sh
-bash ./flow-install.sh 0.12.0
-bash ./flow-install.sh v0.12.0
+bash ./flow-install.sh 0.12.3
+bash ./flow-install.sh v0.12.3
 ```
 
 If installing from a repository checkout:

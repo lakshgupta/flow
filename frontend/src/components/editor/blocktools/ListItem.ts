@@ -24,6 +24,7 @@ import {
   TOGGLE_OPEN_GLYPH,
   type ListMarker,
 } from '../../../blockEditor/markdownCodec'
+import { isTabKey } from './keyboard'
 
 export interface ListItemData extends BlockToolData {
   marker?: ListMarker
@@ -133,6 +134,14 @@ export class ListItem implements BlockTool {
 
   static get isReadOnlySupported() {
     return true
+  }
+
+  // Without an explicit sanitizer Editor.js applies its base inline whitelist
+  // to `content`, which drops `<br>` — a Shift+Enter line break inside an item
+  // rendered fine but vanished on save. The paragraph tool declares the same
+  // allowance for its `text` field.
+  static get sanitize() {
+    return { content: { br: true } }
   }
 
   // Lets Editor.js's style control and "Convert to" carry the item's text when
@@ -305,7 +314,7 @@ export class ListItem implements BlockTool {
       await this.split(text)
       return
     }
-    if (event.key === 'Tab') {
+    if (isTabKey(event)) {
       event.preventDefault()
       event.stopPropagation()
       await this.changeDepth(event.shiftKey ? -1 : 1)

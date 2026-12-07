@@ -26,6 +26,12 @@ export class RawMarkdown implements BlockTool {
     return true
   }
 
+  /** Keep Enter inside the textarea instead of letting Editor.js split the
+   *  block; the raw source needs to stay multi-line. */
+  static get enableLineBreaks() {
+    return true
+  }
+
   constructor({ data, api, readOnly }: { data?: Partial<RawMarkdownData>; api: API; readOnly?: boolean }) {
     this.api = api
     this.readOnly = readOnly === true

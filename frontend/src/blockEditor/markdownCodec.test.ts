@@ -140,6 +140,108 @@ describe('round-trips (parse → serialize → parse equality)', () => {
     roundTrip('```mermaid\ngraph TD; A-->B; B-->C;\n```')
   })
 
+  it('carries block indentation on a marker line', () => {
+    const markdown = '<!-- flow-indent: 2 -->\n\n| a | b |\n| --- | --- |\n| 1 | 2 |'
+    const blocks = markdownToBlocks(markdown)
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].type).toBe('table')
+    expect(blocks[0].tunes).toEqual({ flowIndent: { indent: 2 } })
+
+    const serialized = blocksToMarkdown(blocks)
+    expect(serialized.startsWith('<!-- flow-indent: 2 -->\n')).toBe(true)
+    expect(markdownToBlocks(serialized)).toEqual(blocks)
+  })
+
+  it('applies an indent marker to the next block only, clamped', () => {
+    const blocks = markdownToBlocks('<!-- flow-indent: 99 -->\n\nfirst\n\nsecond')
+
+    expect(blocks.map((block) => block.type)).toEqual(['paragraph', 'paragraph'])
+    expect(blocks[0].tunes).toEqual({ flowIndent: { indent: 6 } })
+    expect(blocks[1].tunes).toBeUndefined()
+  })
+
+  it('never writes an indent marker for a list item', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'list-item',
+      data: { marker: 'bullet', depth: 0, content: 'item' },
+      tunes: { flowIndent: { indent: 3 } },
+    }]
+
+    expect(blocksToMarkdown(blocks)).toBe('- item')
+  })
+
+  it('carries an image width on a marker line', () => {
+    const markdown = '<!-- flow-image-width: 60 -->\n\n![alt](https://example.com/a.png)'
+    const blocks = markdownToBlocks(markdown)
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].type).toBe('image')
+    expect(blocks[0].tunes).toEqual({ flowImageSize: { width: 60 } })
+
+    const serialized = blocksToMarkdown(blocks)
+    expect(serialized.startsWith('<!-- flow-image-width: 60 -->\n')).toBe(true)
+    expect(markdownToBlocks(serialized)).toEqual(blocks)
+  })
+
+  it('clamps an image width marker and ignores it before a non-image block', () => {
+    const image = markdownToBlocks('<!-- flow-image-width: 250 -->\n\n![alt](https://example.com/a.png)')
+    expect(image[0].tunes).toEqual({ flowImageSize: { width: 100 } })
+
+    const paragraph = markdownToBlocks('<!-- flow-image-width: 60 -->\n\ntext')
+    expect(paragraph[0].tunes).toBeUndefined()
+  })
+
+  it('carries image alignment on a marker line', () => {
+    const markdown = '<!-- flow-image-align: center -->\n\n![alt](https://example.com/a.png)'
+    const blocks = markdownToBlocks(markdown)
+
+    expect(blocks[0].type).toBe('image')
+    expect(blocks[0].tunes).toEqual({ flowImageSize: { align: 'center' } })
+
+    const serialized = blocksToMarkdown(blocks)
+    expect(serialized.startsWith('<!-- flow-image-align: center -->\n')).toBe(true)
+    expect(markdownToBlocks(serialized)).toEqual(blocks)
+  })
+
+  it('writes no alignment marker for a left-aligned image and ignores an align marker before text', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'image',
+      data: { file: { url: '/x.png' }, caption: 'x' },
+      tunes: { flowImageSize: { align: 'left' } },
+    }]
+    expect(blocksToMarkdown(blocks)).toBe('![x](/x.png)')
+
+    const paragraph = markdownToBlocks('<!-- flow-image-align: full -->\n\ntext')
+    expect(paragraph[0].tunes).toBeUndefined()
+  })
+
+  it('writes all three markers when an image is indented, resized and centered', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'image',
+      data: { file: { url: '/x.png' }, caption: 'x' },
+      tunes: { flowIndent: { indent: 2 }, flowImageSize: { width: 40, align: 'center' } },
+    }]
+
+    expect(blocksToMarkdown(blocks)).toBe(
+      '<!-- flow-indent: 2 -->\n<!-- flow-image-width: 40 -->\n<!-- flow-image-align: center -->\n![x](/x.png)',
+    )
+    expect(markdownToBlocks(blocksToMarkdown(blocks))).toEqual(blocks)
+  })
+
+  it('writes both markers when an image is indented and resized', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'image',
+      data: { file: { url: '/x.png' }, caption: 'x' },
+      tunes: { flowIndent: { indent: 2 }, flowImageSize: { width: 40 } },
+    }]
+
+    expect(blocksToMarkdown(blocks)).toBe(
+      '<!-- flow-indent: 2 -->\n<!-- flow-image-width: 40 -->\n![x](/x.png)',
+    )
+    expect(markdownToBlocks(blocksToMarkdown(blocks))).toEqual(blocks)
+  })
+
   it('excalidraw block round-trips', () => {
     roundTrip('```excalidraw\n{"elements":[],"files":{}}\n```')
   })

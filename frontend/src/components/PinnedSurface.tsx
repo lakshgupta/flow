@@ -159,7 +159,7 @@ export function PinnedSurface({ onOpenBlock }: PinnedSurfaceProps) {
   return (
     <section className="pinned-surface" aria-label="Pinned blocks">
       <header className="pinned-surface-header">
-        <h1 className="pinned-surface-title">Pinned</h1>
+        <h1 className="pinned-surface-title">Pinned blocks</h1>
         <p className="pinned-surface-subtitle">
           {total === 0 ? "No pinned blocks yet." : `${total} pinned block${total === 1 ? "" : "s"}`}
         </p>

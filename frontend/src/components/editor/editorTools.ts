@@ -29,6 +29,8 @@ import { FlowAttachment } from './blocktools/FlowAttachment'
 import { FlowPDF } from './blocktools/FlowPDF'
 import { FlowCommand, type FlowCommandCandidate } from './blocktools/FlowCommand'
 import { BlockPinTune, type BlockPinController } from './blocktools/BlockPinTune'
+import { BlockIndentTune } from './blocktools/BlockIndentTune'
+import { ImageResizeTune } from './blocktools/ImageResizeTune'
 import { ListItem } from './blocktools/ListItem'
 
 /**
@@ -112,6 +114,9 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     table: { class: Table, shortcut: 'CMD+SHIFT+T' },
     image: {
       class: ImageTool,
+      // Only the image tool carries a width, so the resize tune is attached
+      // per tool instead of globally.
+      tunes: ['flowImageSize'],
       config: {
         uploader: {
           async uploadByFile(file: File) {
@@ -137,6 +142,8 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     },
     delimiter: { class: Delimiter, shortcut: 'CMD+SHIFT+D' },
     inlineCode: { class: InlineCode, shortcut: 'CMD+E' },
+    // Ctrl/Cmd+Shift+S is handled by the editor shell, not here: Editor.js
+    // registers an inline tool shortcut only after its toolbar opens once.
     strike: { class: StrikeInline },
     highlight: { class: HighlightInline },
     textColor: { class: TextColorInline },
@@ -151,6 +158,11 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     // Global tune (enabled for every block through the editor's `tunes` list):
     // durable block identity/creation time plus the Pin/Unpin menu entry.
     flowBlock: { class: BlockPinTune, config: { controller: options.pinController } },
+    // Second global tune: per-block indentation for the tools that have no
+    // nesting model of their own (tables, images, diagrams, code, quotes).
+    flowIndent: { class: BlockIndentTune },
+    // Image-only tune (`image.tunes`): stores the resized width percentage.
+    flowImageSize: { class: ImageResizeTune },
     rawMarkdown: RawMarkdown,
   }
 }

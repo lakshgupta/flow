@@ -642,6 +642,7 @@ export const EditableThreadDocumentPanel = memo(function EditableThreadDocumentP
               onAddOutgoingLink={actions.addOutgoingLink}
               onRemoveOutgoingLink={actions.removeOutgoingLink}
               onUpdateLinkDetail={actions.updateLinkDetail}
+              onOpenLink={(nodeId, graphPath) => actions.openInlineReference(panel.documentId, nodeId, graphPath)}
               updateFormField={(field, value) => handleFieldChange(field, value)}
             />
           </aside>

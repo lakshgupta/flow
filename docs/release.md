@@ -78,7 +78,7 @@ cd frontend
 npm run build
 
 cd ..
-go test ./internal/config ./internal/workspace ./internal/markdown ./internal/graph ./internal/execution ./internal/index ./internal/httpapi ./cmd/flow
+go test ./...
 ```
 
 `npm run build` calls `scripts/sync-frontend-version.sh` automatically, and `scripts/build-release.sh` does the same before `npm ci`, so the frontend manifest version stays aligned with `internal/buildinfo/VERSION` across local and release builds.

@@ -461,7 +461,7 @@ describe("GraphTree", () => {
     await waitFor(() => expect(within(row("Research")).getByRole("button", { name: "Collapse" })).toBeInTheDocument());
   });
 
-  it("offers favorites from the graph's more-actions menu, not a row button", async () => {
+  it("offers graph pinning from the more-actions menu, not a row button", async () => {
     const user = userEvent.setup();
 
     render(
@@ -491,18 +491,18 @@ describe("GraphTree", () => {
       </SidebarProvider>,
     );
 
-    // The star used to sit in the row and eat into the graph name's width.
+    // The pin control lives in the menu and does not eat into the graph name's width.
     const executionRow = screen.getByText("Execution").closest("li");
     expect(executionRow).not.toBeNull();
-    expect(within(executionRow!).queryByRole("button", { name: /favorites/i })).toBeNull();
+    expect(within(executionRow!).queryByRole("button", { name: /^pinned?$/i })).toBeNull();
 
     await user.click(within(executionRow!).getByRole("button", { name: "More actions for Execution" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Add to favorites" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Pin graph" }));
 
     expect(JSON.parse(window.localStorage.getItem("flow_favorite_graphs") ?? "[]")).toEqual(["execution"]);
   });
 
-  it("unpins a graph from the Favorites row menu", async () => {
+  it("unpins a graph from the Pinned graphs row menu", async () => {
     window.localStorage.setItem("flow_favorite_graphs", JSON.stringify(["execution"]));
     const user = userEvent.setup();
 
@@ -533,17 +533,17 @@ describe("GraphTree", () => {
       </SidebarProvider>,
     );
 
-    // The Favorites row carries the unpin action in its own menu now, not a
-    // standalone star that eats the graph name's width.
-    const favoritesSection = screen.getByRole("button", { name: /^Favorites/ }).closest("li");
-    expect(favoritesSection).not.toBeNull();
-    const favoritesRow = within(favoritesSection!).getByText("Execution").closest("li");
-    expect(within(favoritesRow!).queryByRole("button", { name: /^(Add|Remove) Execution (to|from) favorites$/i })).toBeNull();
+    // The Pinned graphs section carries the unpin action in its row menu now,
+    // not a standalone control that eats the graph name's width.
+    const pinnedSection = screen.getByText("Pinned graphs", { selector: ".graph-section-title" }).closest("li");
+    expect(pinnedSection).not.toBeNull();
+    const pinnedRow = within(pinnedSection!).getByText("Execution").closest("li");
+    expect(within(pinnedRow!).queryByRole("button", { name: /^(pin|unpin) Execution$/i })).toBeNull();
 
-    await user.click(within(favoritesRow!).getByRole("button", { name: "More actions for Execution in Favorites" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
+    await user.click(within(pinnedRow!).getByRole("button", { name: "More actions for Execution in Pinned graphs" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin graph" }));
 
     expect(JSON.parse(window.localStorage.getItem("flow_favorite_graphs") ?? "[]")).toEqual([]);
-    expect(within(favoritesSection!).queryByText("Execution")).toBeNull();
+    expect(within(pinnedSection!).queryByText("Execution")).toBeNull();
   });
 });

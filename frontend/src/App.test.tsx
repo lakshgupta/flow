@@ -5069,15 +5069,14 @@ describe("App graph canvas flows", () => {
 
     await waitFor(() => {
       const propertiesPanel = screen.getByLabelText("Document properties");
-      const linkStats = within(propertiesPanel).getByLabelText("Document link stats");
-      expect(within(linkStats).getByText("1 outgoing link")).toBeInTheDocument();
-      expect(within(linkStats).getByText("1 incoming link")).toBeInTheDocument();
-      expect(within(linkStats).getByTitle(/note-2 \(related work\)/)).toBeInTheDocument();
+      const outgoingSection = within(propertiesPanel).getByLabelText("Outgoing links");
+      expect(within(outgoingSection).getByTitle("1 outgoing link: note-2 (related work)")).toBeInTheDocument();
+      expect(within(outgoingSection).getByText("note-2")).toBeInTheDocument();
     });
 
     await waitFor(() => {
       const propertiesPanel = screen.getByLabelText("Document properties");
-      const incomingSection = within(propertiesPanel).getByLabelText("Incoming links details");
+      const incomingSection = within(propertiesPanel).getByLabelText("Incoming links");
       expect(within(incomingSection).getByText("note-3")).toBeInTheDocument();
       expect(within(incomingSection).queryByText("note-2")).not.toBeInTheDocument();
     });

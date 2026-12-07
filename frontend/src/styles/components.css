@@ -227,7 +227,7 @@
 
 
 /*
- * Left tree rows. Home, Favorites and Content rows share one language: no
+ * Left tree rows. Home, the Pinned graphs section and Content rows share one language: no
  * border, a tinted fill for hover and selection, --row-height, --text-sm. These
  * rules only set what the shadcn sidebar row leaves to the caller, so a row never
  * drifts out of the row it is built on (docs/DESIGN.md).
@@ -238,20 +238,68 @@
   gap: var(--space-2);
 }
 
+/* Primary destinations (Home / Inbox / Pinned) are quiet rows that only gain a
+   fill on hover or when selected. Tailwind's `data-active:` variant matches the
+   attribute's presence, so `data-active="false"` also received the accent fill
+   and all three rows looked selected; the inactive state is reset explicitly
+   below and only the true state is painted. */
 .graph-button {
   width: 100%;
   min-height: var(--row-height);
+  padding: 0.3rem 0.55rem;
+  gap: 0.55rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
   font-size: var(--text-sm);
   font-weight: 500;
+  color: var(--muted-foreground);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.graph-button svg {
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.graph-button:hover {
+  background: var(--surface-warm-alt);
   color: var(--foreground);
 }
 
+.graph-button:hover svg {
+  color: var(--foreground);
+}
 
+.graph-navigation .graph-button[data-active="false"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+
+.graph-button[data-active="true"] {
+  background: var(--surface-warm-glow);
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--warm-border));
+  color: var(--accent-foreground);
+}
+
+.graph-button[data-active="true"] svg {
+  color: var(--primary);
+}
+
+.graph-button:focus-visible,
+.graph-section-header:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 
 .graph-button-labels strong {
   display: block;
   font-weight: 500;
-  color: var(--foreground);
+  color: inherit;
   font-size: var(--text-sm);
   line-height: 1.25;
 }
@@ -306,31 +354,39 @@
   flex-direction: column;
 }
 
-/* Group headers sit one step below the rows they label: a quiet kicker, no
-   border, and a fill only on hover. */
+/* Group headers keep the destinations' label type (size, weight and sentence
+   case) so the rail reads as one list; a muted colour, count pill and collapse
+   control are what distinguish a group from a destination. No border, and a
+   fill only on hover. */
 .graph-section-header {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0.55rem;
   width: 100%;
   min-height: var(--row-height);
-  padding-block: 0.2rem;
+  padding: 0.3rem 0.55rem;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--muted-foreground);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .graph-section-header:hover {
   background: var(--surface-warm-alt);
   color: var(--foreground);
+}
+
+.graph-section-header svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  color: color-mix(in srgb, var(--muted-foreground) 78%, transparent);
 }
 
 .graph-section-title {
@@ -378,14 +434,14 @@
 }
 
 .dark .graph-section-header {
-  background: color-mix(in srgb, var(--card) 88%, var(--background));
-  border-color: color-mix(in srgb, var(--border) 90%, transparent);
-  color: color-mix(in srgb, var(--foreground) 94%, var(--muted-foreground));
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
 }
 
 .dark .graph-section-header:hover {
   background: color-mix(in srgb, var(--accent) 34%, var(--card));
-  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+  color: var(--foreground);
 }
 
 .dark .graph-section-count {
@@ -3058,21 +3114,96 @@ body > .ct {
 }
 
 /*
+ * Inline selection toolbar.
+ *
+ * Editor.js ships a light popover whose hit areas grow with whatever a tool
+ * renders, and our tools mix an SVG marker, the letters `A` and `[[ ]]`, and a
+ * labelled style control (`H2 ▾`). Each one therefore sat on a different
+ * baseline inside a different box. The rules below give the row one square,
+ * flex-centred control per tool and put the popover on the app's surface, so
+ * every glyph shares a centre line and the toolbar stops looking like a
+ * collection of differently sized chips.
+ */
+body .ce-popover--inline .ce-popover__container {
+  align-items: center;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
+}
+
+body .ce-popover--inline .ce-popover__items {
+  align-items: center;
+  gap: 2px;
+}
+
+/* The item is only the hit wrapper; the tool's own button paints the state, so
+   the default item hover/focus fill would show as a second highlight. */
+body .ce-popover--inline .ce-popover-item {
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+body .ce-popover--inline .ce-popover-item:hover:not(.ce-popover-item--no-hover),
+body .ce-popover--inline .ce-popover-item--focused:not(.ce-popover-item--no-focus) {
+  background: transparent;
+}
+
+body .ce-popover--inline .ce-popover-item__icon {
+  width: auto;
+  height: auto;
+}
+
+/* One hit area for every inline tool, whatever its glyph. */
+body .ce-popover--inline .ce-inline-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 1.85rem;
+  height: 1.85rem;
+  padding: 0 0.35rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+body .ce-popover--inline .ce-inline-tool:hover {
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+body .ce-popover--inline .ce-inline-tool--active {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+/* Icons are optical glyphs, not content: one size, centred in the hit area. */
+body .ce-popover--inline .ce-inline-tool svg {
+  display: block;
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+/*
  * The text-style button shows the style the caret is in plus a caret, so it
  * reads as a menu rather than as a second block-conversion control (Editor.js's
  * own "Convert to" item sits at the other end of the same toolbar; see
  * docs/architecture.md). Blocks the control cannot convert hide the item
  * entirely, so there is no dead button to explain.
  */
-.flow-text-style-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.1rem;
-  width: auto;
-  padding-inline: 0.25rem;
+body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
+  gap: 0.15rem;
+  padding-inline: 0.3rem;
   font-weight: 600;
-  font-size: var(--text-xs);
-  letter-spacing: -0.01em;
+  font-size: var(--text-2xs);
 }
 
 .flow-text-style-caret {
@@ -3132,7 +3263,6 @@ body > .ct {
 
 /* Local block tools ------------------------------------------------------- */
 
-.flow-code-block textarea,
 .flow-raw-markdown-block textarea {
   width: 100%;
   resize: vertical;
@@ -3140,16 +3270,186 @@ body > .ct {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--text-sm);
   line-height: 1.5;
-  color: var(--foreground);
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
   background: color-mix(in srgb, var(--muted) 55%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--border) 75%, transparent);
   border-radius: var(--radius-md);
   outline: none;
 }
 
-.flow-raw-markdown-block textarea {
-  border-style: dashed;
-  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+/* Code blocks keep a highlight layer stacked behind a transparent textarea.
+   Both layers must share every text metric so the caret sits on the glyphs. */
+.flow-code-block {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.flow-code-block-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.flow-code-block-copy {
+  padding: 0.12rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.flow-code-block-copy:hover {
+  color: var(--foreground);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.flow-code-block-copy[data-state='copied'] {
+  color: var(--flow-ink-green);
+  border-color: color-mix(in srgb, var(--flow-ink-green) 45%, transparent);
+}
+
+.flow-code-block-lang-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--text-2xs);
+  color: var(--muted-foreground);
+}
+
+.flow-code-block-lang {
+  padding: 0.12rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.flow-code-editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.flow-code-gutter,
+.flow-code-code > * {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.flow-code-gutter {
+  overflow: hidden;
+  padding-inline: 0.5rem 0.45rem;
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
+  text-align: right;
+  user-select: none;
+}
+
+.flow-code-code {
+  display: grid;
+  min-width: 0;
+}
+
+.flow-code-code > * {
+  grid-area: 1 / 1;
+}
+
+.flow-code-block textarea {
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--foreground);
+  overflow: auto;
+}
+
+.flow-code-block textarea::selection {
+  background: color-mix(in srgb, var(--primary) 32%, transparent);
+}
+
+.flow-code-highlight {
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--foreground);
+}
+
+/* Prism tokens, mapped onto the ink palette so both themes stay legible. */
+.flow-code-highlight .token.comment,
+.flow-code-highlight .token.prolog,
+.flow-code-highlight .token.doctype,
+.flow-code-highlight .token.cdata {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.flow-code-highlight .token.punctuation {
+  color: color-mix(in srgb, var(--foreground) 55%, var(--muted-foreground));
+}
+
+.flow-code-highlight .token.keyword,
+.flow-code-highlight .token.atrule,
+.flow-code-highlight .token.selector,
+.flow-code-highlight .token.important,
+.flow-code-highlight .token.rule {
+  color: var(--flow-ink-violet);
+}
+
+.flow-code-highlight .token.string,
+.flow-code-highlight .token.char,
+.flow-code-highlight .token.regex,
+.flow-code-highlight .token.attr-value,
+.flow-code-highlight .token.inserted {
+  color: var(--flow-ink-green);
+}
+
+.flow-code-highlight .token.number,
+.flow-code-highlight .token.boolean,
+.flow-code-highlight .token.entity,
+.flow-code-highlight .token.url {
+  color: var(--flow-ink-amber);
+}
+
+.flow-code-highlight .token.function,
+.flow-code-highlight .token.class-name,
+.flow-code-highlight .token.builtin,
+.flow-code-highlight .token.list.punctuation {
+  color: var(--flow-ink-teal);
+}
+
+.flow-code-highlight .token.property,
+.flow-code-highlight .token.tag,
+.flow-code-highlight .token.constant,
+.flow-code-highlight .token.symbol,
+.flow-code-highlight .token.variable,
+.flow-code-highlight .token.deleted {
+  color: var(--flow-ink-red);
+}
+
+.flow-code-highlight .token.operator,
+.flow-code-highlight .token.attr-name,
+.flow-code-highlight .token.namespace {
+  color: var(--flow-ink-slate);
 }
 
 .flow-math-block-preview {
@@ -4817,7 +5117,7 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 
 .graph-button-home {
   font-weight: 500;
-  margin-bottom: 0.9rem;
+  margin-bottom: 0;
 }
 
 .detail-card-context {

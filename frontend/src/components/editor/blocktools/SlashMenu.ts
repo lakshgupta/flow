@@ -31,6 +31,7 @@ import {
   dateEntryLabel,
   toISODateString,
 } from '../../../lib/dateEntries'
+import { isTabKey } from './keyboard'
 
 export type SlashCommandId =
   | 'text'
@@ -412,6 +413,13 @@ export class SlashMenu {
       return
     }
 
+    // Tab (including Shift+Tab as ISO_Left_Tab on Linux) steps the list.
+    if (isTabKey(event)) {
+      claim(event)
+      this.moveActive(event.shiftKey ? -1 : 1)
+      return
+    }
+
     switch (event.key) {
       case 'Escape':
         claim(event)
@@ -424,10 +432,6 @@ export class SlashMenu {
       case 'ArrowUp':
         claim(event)
         this.moveActive(-1)
-        return
-      case 'Tab':
-        claim(event)
-        this.moveActive(1)
         return
       case 'Enter':
         // The menu owns Enter: without stopping the event here, Editor.js also

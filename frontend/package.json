@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:visual": "playwright test tests/visual-regression.spec.ts --project=chromium",
     "test:visual:ui": "playwright test --ui",
+    "test:keyboard:real": "playwright test tests/keyboard-shortcuts-real.spec.ts --project=chromium",
     "test:editor:real": "playwright test tests/editor-navigation-real.spec.ts tests/editor-width-real.spec.ts tests/inline-formatting-real.spec.ts tests/list-selection-real.spec.ts tests/image-upload-real.spec.ts tests/excalidraw-real.spec.ts tests/mermaid-real.spec.ts --project=chromium",
     "preview": "vite preview"
   },
@@ -35,6 +36,7 @@
     "markdown-it": "^15.0.0",
     "markdown-it-anchor": "^9.2.1",
     "mermaid": "^11.17.0",
+    "prismjs": "^1.30.0",
     "radix-ui": "^1.6.7",
     "react": "^19.2.8",
     "react-day-picker": "^10.0.1",
@@ -50,6 +52,7 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.5",
+    "@types/prismjs": "^1.26.6",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.1.0",

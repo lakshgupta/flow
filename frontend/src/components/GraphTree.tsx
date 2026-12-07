@@ -1,4 +1,4 @@
-import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Inbox, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Star, Terminal, Trash2 } from "lucide-react";
+import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Inbox, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
@@ -24,7 +24,7 @@ import {
   SidebarMenuSubItem,
 } from "./ui/sidebar";
 import { GRAPH_DIRECTORY_COLOR_OPTIONS, graphDirectoryColorHex } from "../lib/graphColors";
-import { useFavorites } from "../lib/useFavorites";
+import { usePinnedGraphs } from "../lib/usePinnedGraphs";
 import { isInboxGraphPath } from "../lib/inbox";
 import type { GraphTreeFileData, GraphTreeNodeData, GraphTreeResponse, SurfaceState } from "../types";
 
@@ -115,8 +115,8 @@ type FileTreeRowProps = {
   collapsedSet: Set<string>;
   isCollapsed: boolean;
   onToggleCollapse: (path: string) => void;
-  isFavorite: (path: string) => boolean;
-  toggleFavorite: (path: string) => void;
+  isGraphPinned: (path: string) => boolean;
+  toggleGraphPin: (path: string) => void;
   draggedItem: DraggedItem | null;
   dropTargetGraphPath: string;
   dropTargetFile: { graphPath: string; fileId: string } | null;
@@ -150,7 +150,7 @@ function GraphViolationBadge({
 }: {
   graph: GraphTreeNodeData;
   onOpenViolations: () => void;
-  /** Disambiguates the aria-label when the same graph appears in two sections (Content + Favorites). */
+  /** Disambiguates the aria-label when the same graph appears in two sections (Content + Pinned graphs). */
   contextLabel?: string;
 }) {
   const errorCount = graph.errorCount ?? 0;
@@ -203,8 +203,8 @@ function FileTreeRowComponent({
   collapsedSet,
   isCollapsed,
   onToggleCollapse,
-  isFavorite,
-  toggleFavorite,
+  isGraphPinned,
+  toggleGraphPin,
   draggedItem,
   dropTargetGraphPath,
   dropTargetFile,
@@ -217,7 +217,7 @@ function FileTreeRowComponent({
 }: FileTreeRowProps) {
   const isActive = activeSurface.kind === "graph" && activeSurface.graphPath === node.data.graphPath;
   const canvasDisabled = node.data.canvasDisabled === true;
-  const isFav = isFavorite(node.data.graphPath);
+  const isPinned = isGraphPinned(node.data.graphPath);
   const files = node.data.files ?? [];
   const hasChildren = node.children.length > 0;
   const hasExpandableContent = hasChildren || files.length > 0;
@@ -352,9 +352,9 @@ function FileTreeRowComponent({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" side="right">
-            <DropdownMenuItem onClick={() => { toggleFavorite(node.data.graphPath); }}>
-              <Star size={12} className={isFav ? "fill-amber-500 text-amber-500" : ""} />
-              {isFav ? "Remove from favorites" : "Add to favorites"}
+            <DropdownMenuItem onClick={() => { toggleGraphPin(node.data.graphPath); }}>
+              <Pin size={12} className={isPinned ? "fill-current" : ""} />
+              {isPinned ? "Unpin graph" : "Pin graph"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => { onRenameGraph(node.data.graphPath); }}>
@@ -632,8 +632,8 @@ function FileTreeRowComponent({
                     collapsedSet={collapsedSet}
                     isCollapsed={collapsedSet.has(child.data.graphPath)}
                     onToggleCollapse={onToggleCollapse}
-                    isFavorite={isFavorite}
-                    toggleFavorite={toggleFavorite}
+                    isGraphPinned={isGraphPinned}
+                    toggleGraphPin={toggleGraphPin}
                     draggedItem={draggedItem}
                     dropTargetGraphPath={dropTargetGraphPath}
                     dropTargetFile={dropTargetFile}
@@ -686,9 +686,9 @@ type GraphTreeProps = {
 };
 
 export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectInbox = () => {}, onSelectPinned = () => {}, inboxCount = 0, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
-  const { toggleFavorite, isFavorite } = useFavorites();
+  const { toggleGraphPin, isGraphPinned } = usePinnedGraphs();
   const [contentExpanded, setContentExpanded] = useState(true);
-  const [favoritesExpanded, setFavoritesExpanded] = useState(true);
+  const [pinnedGraphsExpanded, setPinnedGraphsExpanded] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [newGraphName, setNewGraphName] = useState("");
   const [addingGraph, setAddingGraph] = useState(false);
@@ -699,7 +699,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
   const newGraphInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const dragScrollRAFRef = useRef<number>(0);
-  // Reveal request originating inside this tree (favorites click): the
+  // Reveal request originating inside this tree (a pinned graph click): the
   // App-level revealGraphPath prop is reserved for external callers (TOC back
   // link), so internal requests use their own state and feed the same effect.
   const [selfRevealGraphPath, setSelfRevealGraphPath] = useState("");
@@ -717,7 +717,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
     () => (graphTree?.graphs ?? []).filter((graph) => !isInboxGraphPath(graph.graphPath)),
     [graphTree],
   );
-  const favoriteGraphs = useMemo(() => allGraphs.filter((g) => isFavorite(g.graphPath)), [allGraphs, isFavorite]);
+  const pinnedGraphs = useMemo(() => allGraphs.filter((g) => isGraphPinned(g.graphPath)), [allGraphs, isGraphPinned]);
   const fileTree = useMemo(() => buildFileTree(allGraphs), [allGraphs]);
 
   // Graphs start collapsed. Expansion is remembered per workspace, so switching
@@ -769,7 +769,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
     }
   }, [allGraphs, workspacePath]);
 
-  // Reveal request (e.g. from the TOC back link or a favorites click): expand
+  // Reveal request (e.g. from the TOC back link or a pinned graph click): expand
   // the target graph and every ancestor, then scroll its row into view once
   // the expanded tree has re-rendered, and report completion so the request
   // is not replayed.
@@ -896,7 +896,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
           >
             <Pin size={16} />
             <span className="graph-button-labels">
-              <strong>Pinned</strong>
+              <strong>Pinned blocks</strong>
             </span>
             {pinnedCount > 0 && (
               <span className="graph-section-count">{pinnedCount}</span>
@@ -907,24 +907,24 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
         <SidebarMenuItem className="graph-section graph-section-mt">
           <SidebarMenuButton
             className="graph-section-header"
-            onClick={() => setFavoritesExpanded((e) => !e)}
+            onClick={() => setPinnedGraphsExpanded((e) => !e)}
             type="button"
           >
-            <Star size={16} />
-            <span className="graph-section-title">Favorites</span>
-            {favoriteGraphs.length > 0 && (
-              <span className="graph-section-count">{favoriteGraphs.length}</span>
+            <Pin size={16} />
+            <span className="graph-section-title">Pinned graphs</span>
+            {pinnedGraphs.length > 0 && (
+              <span className="graph-section-count">{pinnedGraphs.length}</span>
             )}
-            {favoritesExpanded ? (
+            {pinnedGraphsExpanded ? (
               <Minus className="graph-section-toggle-icon" size={14} />
             ) : (
               <Plus className="graph-section-toggle-icon" size={14} />
             )}
           </SidebarMenuButton>
-          {favoritesExpanded && (
+          {pinnedGraphsExpanded && (
             <SidebarMenuSub className="graph-section-content">
-              {favoriteGraphs.length > 0 ? (
-                favoriteGraphs.map((graph) => {
+              {pinnedGraphs.length > 0 ? (
+                pinnedGraphs.map((graph) => {
                   const isActive =
                     activeSurface.kind === "graph" && activeSurface.graphPath === graph.graphPath;
                   const graphColorStyle = graphRowStyle(graph.color);
@@ -946,21 +946,21 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                           <span className="graph-path" title={graph.countLabel}>{graph.countLabel}</span>
                         </span>
                       </SidebarMenuSubButton>
-                      <GraphViolationBadge graph={graph} contextLabel="in Favorites" onOpenViolations={() => onOpenGraphViolations(graph.graphPath)} />
+                      <GraphViolationBadge graph={graph} contextLabel="in Pinned graphs" onOpenViolations={() => onOpenGraphViolations(graph.graphPath)} />
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
                             className="graph-row-menu-btn"
-                            aria-label={`More actions for ${graph.displayName} in Favorites`}
+                            aria-label={`More actions for ${graph.displayName} in Pinned graphs`}
                           >
                             <MoreHorizontal size={14} />
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" side="right">
-                          <DropdownMenuItem onClick={() => { toggleFavorite(graph.graphPath); }}>
-                            <Star size={12} className="fill-amber-500 text-amber-500" />
-                            Remove from favorites
+                          <DropdownMenuItem onClick={() => { toggleGraphPin(graph.graphPath); }}>
+                            <Pin size={12} />
+                            Unpin graph
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -968,7 +968,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                   );
                 })
               ) : (
-                <p className="empty-state-inline graph-section-empty">Star a graph below to pin it here.</p>
+                <p className="empty-state-inline graph-section-empty">Pin a graph below to keep it here.</p>
               )}
             </SidebarMenuSub>
           )}
@@ -1087,8 +1087,8 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                     collapsedSet={collapsed}
                     isCollapsed={collapsed.has(node.data.graphPath)}
                     onToggleCollapse={handleToggleCollapse}
-                    isFavorite={isFavorite}
-                    toggleFavorite={toggleFavorite}
+                    isGraphPinned={isGraphPinned}
+                    toggleGraphPin={toggleGraphPin}
                     draggedItem={draggedItem}
                     dropTargetGraphPath={dropTargetGraphPath}
                     dropTargetFile={dropTargetFile}

@@ -1,6 +1,7 @@
 import { loadReferenceTargets } from '../../../lib/api'
 
 import type { ReferenceDocumentCandidate } from './ReferenceInline'
+import { isTabKey } from './keyboard'
 
 export type ReferenceCandidateSearch = (query: string, graph?: string) => Promise<ReferenceDocumentCandidate[]>
 
@@ -130,7 +131,7 @@ export class ReferenceAutocomplete {
       this.dismiss()
       return
     }
-    if (event.key === 'Tab' || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    if (isTabKey(event) || event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       this.dismiss()
       return
     }

@@ -30,8 +30,39 @@ func parseMarkdown(markdown string) []Block {
 	document := markdownParser.Parser().Parse(text.NewReader(source))
 
 	blocks := make([]Block, 0)
+	pendingIndent := 0
+	pendingImageWidth := 0
+	pendingImageAlign := ""
 	for child := document.FirstChild(); child != nil; child = child.NextSibling() {
-		blocks = append(blocks, blocksForNode(child, source)...)
+		// Marker comments belong to the block after them, not to a block.
+		if level, ok := indentMarkerForNode(child, source); ok {
+			pendingIndent = level
+			continue
+		}
+		if width, ok := imageWidthMarkerForNode(child, source); ok {
+			pendingImageWidth = width
+			continue
+		}
+		if align, ok := imageAlignMarkerForNode(child, source); ok {
+			pendingImageAlign = align
+			continue
+		}
+		produced := blocksForNode(child, source)
+		if len(produced) > 0 {
+			if pendingIndent > 0 {
+				applyIndentTune(&produced[0], pendingIndent)
+				pendingIndent = 0
+			}
+			if pendingImageWidth > 0 {
+				applyImageWidthTune(&produced[0], pendingImageWidth)
+				pendingImageWidth = 0
+			}
+			if pendingImageAlign != "" {
+				applyImageAlignTune(&produced[0], pendingImageAlign)
+				pendingImageAlign = ""
+			}
+		}
+		blocks = append(blocks, produced...)
 	}
 	if len(blocks) == 0 {
 		blocks = append(blocks, paragraphBlock(""))

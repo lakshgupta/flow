@@ -56,14 +56,14 @@ Layout rules:
 
 ## Browser GUI Details
 
-`flow service` opens a desktop-oriented three-panel workspace in the browser.
+`flow service` opens a desktop-oriented workspace in the browser: a left rail, a center pane that stacks open documents as a thread, and a right rail for the contextual editor and Info panel.
 
-- The left rail contains search, Home, and the visible graph tree.
+- The left rail contains search and the Home, Inbox, Pinned blocks, Pinned graphs and Content entries, all in one sentence-case label style.
 - The Search panel accepts one Elasticsearch-style query string across titles, descriptions, labels, bodies, graph paths, ids, task status, and command names. Results are ranked by field relevance and carry explicit type labels such as `Home`, `Note`, `Task`, and `Command`.
-- The middle panel shows Home by default and switches to the selected graph canvas when you choose a graph.
-- Switching to a different workspace (including from the global workspace selector) resets the middle panel to Home for that workspace and refreshes the index before loading tree/canvas data, so graph and document changes are reflected.
+- The center pane shows Home by default and switches to the selected graph canvas when you choose a graph. Opening a document renders it as the first panel of the center thread stack; following a reference or clicking a link appends another panel, so several documents can stay open side by side.
+- Switching to a different workspace (including from the global workspace selector) resets the center pane to Home for that workspace and refreshes the index before loading tree/canvas data, so graph and document changes are reflected.
 - While a workspace switch is in flight, the bottom of the left sidebar shows `Loading workspace...` until the refreshed workspace snapshot is applied.
-- The right panel opens as the contextual editor for the selected document.
+- The right rail hosts the **Info** context panel and can also show a document (for example when an Inbox row is opened); the center pane keeps the thread stack.
 - The left and right split bars are draggable, and their width ratios persist in `.flow/flow.db`.
 - The settings dialog includes an export action to download the entire current workspace data as a zip archive.
 - The settings dialog includes a dedicated `Workspaces` section for viewing and de-registering tracked local workspaces.
@@ -94,8 +94,11 @@ Editing behavior:
 - Home, notes, tasks, and commands all support a shared optional `description` field.
 - `description` is shown in the Home surface, the right-side document panel, and search results.
 - The browser editor is WYSIWYG for Home bodies and graph document bodies.
-- Typing `/` opens the slash-command menu for supported block actions.
-- Selecting text opens a floating toolbar for inline formatting such as bold, italic, links, and highlight.
+- Typing `/` at the start of any empty block — a paragraph or a list item at any depth — opens the slash-command menu. Its rows are grouped under **Basic blocks**, **Lists**, **Media & embeds**, **Diagrams**, and **Calendar**, and cover every block the per-block `+` toolbox offers (text, headings 1–3, lists, checklist, toggle, quote, table, divider, code, math, Mermaid, Excalidraw, image, attachment, PDF, command, dates). Arrow keys move through the list (which scrolls to keep the choice visible), typing filters it, and a section's own name is searchable (`/dia`). A list command chosen inside a list item keeps that item's depth.
+- Selecting text opens a floating toolbar for inline formatting such as bold, italic, links, highlight, text colour, and `[[document]]` references.
+- `Tab` / `Shift+Tab` indents or outdents the block under the caret for every block type except list items, which nest their own list instead. The block settings (drag-handle) menu also offers **Indent** / **Outdent**. The level is stored in the block's tune data and carried in Markdown as an `<!-- flow-indent: N -->` line.
+- Selecting an image shows a corner grip that resizes it between 15% and 100% of the column; the block settings menu adds **Align left**, **Align center**, **Full width**, and **Reset image size**. Width and alignment live in the block's tune data and travel in Markdown as `<!-- flow-image-width: N -->` and `<!-- flow-image-align: … -->` lines.
+- The right sidebar's **Index** view lists a document's headings; the footer's **Show index** button opens it, and the back arrow (or `Ctrl/Cmd + Shift + \`) returns to the content tree.
 - Highlight is persisted as inline HTML `<mark>` inside the canonical Markdown body.
 - Rendered markdown views include fold/unfold toggles for nested list branches.
 - The editor stores one `list-item` block per bullet, numbered, checklist or toggle item; the Markdown body remains the source for CLI authoring and export.
@@ -106,8 +109,28 @@ Bullets, numbered lists, checklists and toggle lists are made of one block per i
 
 - `Enter` splits at the caret and inserts a sibling item after the current item's subtree; `Tab` indents the item (and every following deeper item) and `Shift+Tab` outdents it.
 - `Enter` on an empty item with no children leaves the list: the item becomes an empty paragraph and the caret moves into it. `Backspace` at the start of an item outdents it; on an empty item with no children it also leaves the list, and on an empty item with children it removes the item but keeps the children in the list.
-- A toggle item expands or collapses when you click its chevron; collapsed items hide every following block deeper than themselves. Insert a toggle item with `Ctrl/Cmd + Shift + O` and a checklist item with `Ctrl/Cmd + Shift + C`, or use the `/` menu.
+- A toggle item expands or collapses when you click its chevron; collapsed items hide every following block deeper than themselves. Insert any list marker from the `/` menu; the keyboard chords `Ctrl/Cmd + Shift + 7 / 8 / 9` turn the current block into an ordered, bullet, or task item.
 - Each item has its own identity and creation date, so pinning acts on one item, not the whole list. Dragging a block moves that item alone; its deeper followers stay in place, and inline formatting applies within the current item only.
+
+### Keyboard model
+
+The editor follows the Confluence and Docmost conventions where Flow has the matching block:
+
+- `Ctrl/Cmd + B` / `I` bold and italic, `Ctrl/Cmd + E` inline code, `Ctrl/Cmd + Shift + S` strikethrough, `Ctrl/Cmd + K` link. The link chord acts on a text selection and opens the link input; with no selection the same chord opens the command palette.
+- `Ctrl/Cmd + Alt + 0 / 1 / 2 / 3` paragraph and headings 1–3; `Ctrl/Cmd + Shift + 7 / 8 / 9` ordered, bullet, and task lists; `Ctrl/Cmd + Shift + B` quote; `Ctrl/Cmd + Alt + C` code block.
+- At the start of an empty paragraph, a Markdown marker plus `Space` becomes the block: `#`–`###` headings, `-` or `*` bullet, `1.` ordered, `[]` task, `>>` toggle, `>` quote, ``` code, and `---` divider.
+- `Tab` / `Shift+Tab` indent and outdent the block under the caret (list items nest their own list). On Linux the browser may report Shift+Tab as `ISO_Left_Tab`; the editor treats both as the same key, so the caret never falls through to Editor.js's block navigation.
+- `Shift + Enter` inserts a line break inside a block, including inside a list item, and the break survives save and reload. In list items, `Enter` inserts a sibling, and `Backspace` at the start outdents or leaves the list.
+- In a code block, `Tab` / `Shift+Tab` indent and outdent the code at the caret (or every selected line). With focus outside the code textarea, the same keys indent and outdent the block instead.
+
+### Document properties
+
+The properties panel for the active document edits its **Description**, **Tags**, and **Node color**, plus the document's type fields (task status, or a command's name, environment, and run script). Links are split by direction:
+
+- **Outgoing links** — links this document declares to others; the composer adds one and each row edits the link type and context or removes the link.
+- **Incoming links** — documents that link here.
+
+Clicking a link in either group opens that document in the thread. The panel only ever edits outgoing links; incoming links are read-only.
 
 ### Info and backlinks
 
@@ -123,13 +146,13 @@ Clicking a link or backlink opens that document in the right rail; clicking the 
 
 Press `Ctrl/Cmd + K` anywhere to open the command palette, or `Ctrl/Cmd + O` to open the quick switcher.
 
-The command palette lists workspace actions: quick capture, Home, Inbox, Pinned, workspace search, calendar, creating a note or task in the current graph, opening Info and backlinks for the selected document, and settings. Type to filter, use `↑`/`↓` to move, and `Enter` to run an action. The list only offers actions that make sense in the current context; for example, note and task creation appear only while a graph is open, and Info appears only while a document is selected.
+The command palette lists workspace actions: quick capture, Home, Inbox, Pinned blocks, workspace search, calendar, creating a note or task in the current graph, opening Info and backlinks for the selected document, and settings. Type to filter, use `↑`/`↓` to move, and `Enter` to run an action. The list only offers actions that make sense in the current context; for example, note and task creation appear only while a graph is open, and Info appears only while a document is selected.
 
 The quick switcher searches document titles, descriptions, and bodies through the existing search API, and filters graph names locally. With an empty query it lists graphs; typing adds a **Documents** section. Selecting a graph opens its canvas, and selecting a document opens it in the center pane. Both overlays close with `Escape` or a click outside.
 
 ### Quick capture and Inbox
 
-Press `Ctrl/Cmd + Shift + N` anywhere, or choose **Capture** on the **Inbox** page, to save a note without picking a graph. The dialog takes an optional title and a body; the first non-empty body line becomes the title when the title is blank. Captures are stored as notes in the dedicated `inbox` graph and appear on the **Inbox** page in the sidebar, between Home and Pinned.
+Press `Ctrl/Cmd + Shift + N` anywhere, or choose **Capture** on the **Inbox** page, to save a note without picking a graph. The dialog takes an optional title and a body; the first non-empty body line becomes the title when the title is blank. Captures are stored as notes in the dedicated `inbox` graph and appear on the **Inbox** page in the sidebar, between Home and Pinned blocks.
 
 Inbox rows open the note in the right rail so the Inbox stays visible, and each row has a **File into** picker listing the other graphs. Filing moves the note with the normal document move path; the note leaves the Inbox and the sidebar badge updates. The `inbox` graph is hidden from the Content tree because the Inbox row is its only entry point.
 
@@ -137,7 +160,9 @@ Captured tasks show their status and a check button that marks them **Done** in 
 
 ### Pinned blocks
 
-Pin a block from its settings menu (`⋮⋮` → **Pin**); the entry becomes **Unpin** while the block is pinned, and a small pin appears at the start of the block. Pinned blocks appear on the **Pinned** page in the sidebar, between Home and Favorites. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, list items, quotes, tables, code and embeds.
+Pin a block from its settings menu (`⋮⋮` → **Pin**); the entry becomes **Unpin** while the block is pinned, and a small pin appears at the start of the block. Pinned blocks appear on the **Pinned blocks** page in the sidebar, below Inbox. Rows are grouped by the day the block was created, newest first; a page lists 20 pins with Previous/Next controls. Clicking a row opens the document and scrolls to that block with a brief highlight. The pin button on a row removes it immediately (the count badge and the page update), and pinning survives app restarts because pins are stored in the workspace database. Blocks created before this feature show the date their document was created, which is the earliest recoverable timestamp. The block settings entry is available for every block type, including paragraphs, headings, list items, quotes, tables, code and embeds.
+
+Graphs use the same **Pin** / **Unpin** vocabulary: choose **Pin graph** in a graph row's more-actions menu to add the graph to the **Pinned graphs** section of the graph tree, and **Unpin graph** to remove it. A graph pin is a sidebar shortcut stored in the browser's local storage; it does not change the graph or its documents.
 
 ### Block authoring without the GUI
 
@@ -158,6 +183,9 @@ Every block the `/` menu inserts is authored through a document's Markdown body,
 | Image | `![alt](/api/files?path=…)` as its own paragraph |
 | Attachment, PDF | `[name](/api/files?path=…)` as its own paragraph |
 | Command | fenced with `flow-command`: a document id, then an optional task |
+| Block indentation | an `<!-- flow-indent: N -->` line (N = 1–6) immediately before the block; the codec consumes it on import, so tables, images, diagrams and other blocks keep their indent through `flow export` → `flow import`. List items nest by indentation instead |
+| Image width | an `<!-- flow-image-width: N -->` line (N = 15–100, a percentage of the image column) immediately before the image, after any indent marker; the codec consumes it on import, so a resized image keeps its width through `flow export` → `flow import`. Images at their natural size write no marker |
+| Image alignment | an `<!-- flow-image-align: center -->` or `<!-- flow-image-align: full -->` line immediately before the image, after the width marker; left-aligned images write no marker. Consumed on import, so alignment survives `flow export` → `flow import` |
 | Inline formatting | `**bold**`, `*italic*`, `~~strike~~`, `code`, `<mark>`, and `<span style="color: var(--flow-ink-<tone>)">` (red, amber, green, teal, violet, slate); `[[document-id]]` references and `[YYYY-MM-DD](#flow-date?date=YYYY-MM-DD&entry=1)` calendar entries (the `/` trigger adds `&time=HH:MM` when time is included). Only these entry links reach the calendar pane; a date that merely appears in prose or a heading does not |
 
 Image, attachment, and PDF blocks need an uploaded asset first: run `flow upload --file <path> --document <id> --format markdown` and put the line it prints in the body. Any construct the codec does not model survives verbatim in a `rawMarkdown` block, so authoring never loses content.
@@ -271,6 +299,7 @@ The graph tree is derived from stored document paths under `data/content/` rathe
 - A document whose stored path is `data/content/development/parser/build.md` belongs to the `development/parser` graph even if its `graph` value says otherwise.
 - Parent graph nodes such as `design` and `development` remain visible when descendants contain documents, even if no document sits directly in the parent graph.
 - Empty graphs are omitted from visible graph trees in the CLI and GUI.
+- A graph can be pinned from its row menu (**Pin graph**); pinned graphs appear in the **Pinned graphs** section above Content, outside their normal tree position. The pin is stored in the browser's local storage and never changes the stored document paths.
 - Home is a separate top-level surface and is excluded from graph counts.
 
 ## CLI Command Reference
@@ -402,7 +431,7 @@ npm run build
 cd ..
 go build ./cmd/flow
 ./flow version
-go test ./internal/config ./internal/workspace ./internal/markdown ./internal/graph ./internal/execution ./internal/index ./internal/httpapi ./cmd/flow
+go test ./...
 ```
 
 The frontend build emits bundled assets into `internal/httpapi/static/`, and the Go binary embeds those assets for `flow service`.

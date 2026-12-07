@@ -1153,9 +1153,10 @@ function FlowApp() {
         nodeId,
         context: existing?.context ?? "",
         linkType: existing?.linkType ?? "",
+        graphPath: documentGraphById.get(nodeId) ?? selectedDocument.graph,
       };
     });
-  }, [editableLinkDetails, formState.links, selectedDocument]);
+  }, [documentGraphById, editableLinkDetails, formState.links, selectedDocument]);
 
   const availableLinkTargets = useMemo((): string[] => {
     if (selectedDocument === null) {
@@ -5888,9 +5889,9 @@ function FlowApp() {
     },
     {
       id: "go-pinned",
-      label: "Go to Pinned",
+      label: "Go to Pinned blocks",
       description: "Open your pinned blocks",
-      keywords: ["bookmarks", "favorites"],
+      keywords: ["bookmarks", "pins", "pinned"],
       kind: "navigation",
       run: () => {
         void handleSelectPinned();
