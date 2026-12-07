@@ -397,6 +397,10 @@ function GraphCanvasSurfaceComponent({
           maxZoom={CANVAS_MAX_ZOOM}
           nodes={graphCanvasNodes}
           edges={graphCanvasEdges}
+          // Nodes are rendered by the overlay above; React Flow's own ghost
+          // nodes and handles only need to exist inside the viewport, so large
+          // graphs do not pay for hundreds of invisible DOM nodes either.
+          onlyRenderVisibleElements
           onNodesChange={(changes) => onApplyNodeChanges(applyNodesPositions(graphCanvasNodes, changes))}
           onNodeClick={(_, node) => actions.handleNodeClick(node.id)}
           onNodeDoubleClick={(_, node) => actions.handleNodeDoubleClick(node.id)}
