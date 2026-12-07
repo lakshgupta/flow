@@ -11,6 +11,18 @@ export function canvasWheelZoomStep(deltaMode: number): number {
   return deltaMode === 1 ? 0.05 : deltaMode ? 1 : 0.002;
 }
 
+/**
+ * pinchScaleToWheelDelta converts a touchpad pinch scale (relative to the
+ * previous gesture update) into the wheel deltaY the canvas zoom expects. A
+ * scale above 1 spreads the fingers and zooms in, which is a negative deltaY.
+ */
+export function pinchScaleToWheelDelta(scale: number): number {
+  if (!Number.isFinite(scale) || scale <= 0 || scale === 1) {
+    return 0;
+  }
+  return -Math.log2(scale) / canvasWheelZoomStep(0);
+}
+
 export type CanvasViewport = { x: number; y: number; zoom: number };
 export type CanvasPoint = { x: number; y: number };
 

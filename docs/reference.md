@@ -292,6 +292,7 @@ Core commands:
   - Stops a running service.
 - `flow desktop`
   - Starts the desktop app in the background and returns immediately.
+  - On Linux, touchpad pinch over the graph canvas zooms the canvas at the gesture position instead of zooming the whole window; pinch elsewhere in the window does nothing.
 - `flow desktop stop`
   - Stops the running desktop app.
 - `flow create <note|task|command> ...`

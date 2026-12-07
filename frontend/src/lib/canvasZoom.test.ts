@@ -5,7 +5,28 @@ import {
   CANVAS_MIN_ZOOM,
   canvasWheelZoomStep,
   canvasZoomAroundPoint,
+  pinchScaleToWheelDelta,
 } from "./canvasZoom";
+
+describe("pinchScaleToWheelDelta", () => {
+  it("maps a spreading pinch to zoom in and a pinching one to zoom out", () => {
+    expect(pinchScaleToWheelDelta(1.2)).toBeLessThan(0);
+    expect(pinchScaleToWheelDelta(0.8)).toBeGreaterThan(0);
+  });
+
+  it("produces the zoom factor the gesture asked for", () => {
+    const deltaY = pinchScaleToWheelDelta(1.25);
+    const zoomFactor = Math.pow(2, -deltaY * canvasWheelZoomStep(0));
+
+    expect(zoomFactor).toBeCloseTo(1.25, 6);
+  });
+
+  it("ignores empty or invalid scales", () => {
+    expect(pinchScaleToWheelDelta(1)).toBe(0);
+    expect(pinchScaleToWheelDelta(0)).toBe(0);
+    expect(pinchScaleToWheelDelta(Number.NaN)).toBe(0);
+  });
+});
 
 describe("canvasWheelZoomStep", () => {
   it("uses a line step for Firefox-style deltaMode 1", () => {

@@ -24,7 +24,7 @@ import { GraphCanvasOverlaySections } from "./GraphCanvasOverlaySections";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { Input } from "./ui/input";
 
-import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM } from "../lib/canvasZoom";
+import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, pinchScaleToWheelDelta } from "../lib/canvasZoom";
 import { ContextEdge, EdgeEditContext, applyNodesPositions, buildGraphCanvasFlowEdges, type GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
 import type { GraphCanvasFlowNodeData, GraphCanvasPosition, GraphCanvasResponse } from "../types";
 
@@ -228,6 +228,36 @@ function GraphCanvasSurfaceComponent({
     shell.addEventListener("wheel", handleShellWheelCapture, { capture: true, passive: false });
     return () => {
       shell.removeEventListener("wheel", handleShellWheelCapture, { capture: true });
+    };
+  }, [actions, graphCanvasShellRef]);
+
+  // The Linux desktop shell forwards touchpad pinch gestures here (WebKitGTK
+  // consumes them as page zoom), so pinch over the canvas zooms the graph at the
+  // gesture position instead of the whole window.
+  useEffect(() => {
+    const handleCanvasPinch = (event: Event) => {
+      const detail = (event as CustomEvent<{ scale?: number; x?: number; y?: number }>).detail;
+      if (detail === undefined || typeof detail.scale !== "number" || typeof detail.x !== "number" || typeof detail.y !== "number") {
+        return;
+      }
+      const deltaY = pinchScaleToWheelDelta(detail.scale);
+      if (deltaY === 0) {
+        return;
+      }
+      const shell = graphCanvasShellRef.current;
+      if (shell === null) {
+        return;
+      }
+      const rect = shell.getBoundingClientRect();
+      if (detail.x < rect.left || detail.x > rect.right || detail.y < rect.top || detail.y > rect.bottom) {
+        return;
+      }
+      actions.zoomCanvasByWheel(deltaY, 0, detail.x, detail.y);
+    };
+
+    window.addEventListener("flow:canvas-pinch", handleCanvasPinch);
+    return () => {
+      window.removeEventListener("flow:canvas-pinch", handleCanvasPinch);
     };
   }, [actions, graphCanvasShellRef]);
 

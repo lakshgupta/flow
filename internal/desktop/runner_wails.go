@@ -94,6 +94,9 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 	// bundle icon remains the canonical source and this just reinforces it.
 	wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		applyMacOSDockIcon()
+		// WebKitGTK consumes touchpad pinch as page zoom; forward it to the
+		// canvas zoom instead. No-op off Linux/GTK.
+		installPinchZoomHook()
 	})
 
 	// Expose the window quit to non-HTTP callers (the CLI child's signal
