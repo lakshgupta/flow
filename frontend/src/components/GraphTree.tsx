@@ -1,4 +1,4 @@
-import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Inbox, Layers, Minus, MoreHorizontal, Paintbrush, Pencil, Pin, Plus, Printer, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { CheckSquare, ChevronDown, ChevronRight, EyeOff, FileText, FolderPlus, Home, Inbox, Layers, Minus, MoreHorizontal, Paintbrush, Paperclip, Pencil, Pin, Plus, Printer, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import {
@@ -26,7 +26,7 @@ import {
 import { GRAPH_DIRECTORY_COLOR_OPTIONS, graphDirectoryColorHex } from "../lib/graphColors";
 import { usePinnedGraphs } from "../lib/usePinnedGraphs";
 import { isInboxGraphPath } from "../lib/inbox";
-import type { GraphTreeFileData, GraphTreeNodeData, GraphTreeResponse, SurfaceState } from "../types";
+import type { GraphTreeAttachmentData, GraphTreeFileData, GraphTreeNodeData, GraphTreeResponse, SurfaceState } from "../types";
 
 type FileTreeNode = {
   data: GraphTreeNodeData;
@@ -97,6 +97,7 @@ type FileTreeRowProps = {
   onSelectGraph: (graphName: string) => void;
   onOpenGraphViolations: (graphPath: string) => void;
   onOpenDocument: (documentId: string, graphPath: string) => void;
+  onOpenDocumentAttachment: (documentId: string, graphPath: string, attachment: GraphTreeAttachmentData) => void;
   onCreateGraph: (name: string) => void;
   onCreateNode: (graphPath: string, type: "note" | "task" | "command") => void;
   onRenameGraph: (graphPath: string) => void;
@@ -185,6 +186,7 @@ function FileTreeRowComponent({
   onSelectGraph,
   onOpenGraphViolations,
   onOpenDocument,
+  onOpenDocumentAttachment,
   onCreateGraph,
   onCreateNode,
   onRenameGraph,
@@ -599,6 +601,23 @@ function FileTreeRowComponent({
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuSubItem>
+          {!isCollapsed && (file.attachments ?? []).map((attachment, attachmentIndex) => (
+            <SidebarMenuSubItem
+              key={`${file.id}:attachment:${attachmentIndex}:${attachment.url}`}
+              className="graph-attachment-row"
+              style={{ paddingLeft: `${depth * 0.5 + 2.7}rem` }}
+            >
+              <button
+                type="button"
+                className="graph-attachment-link"
+                title={attachment.name}
+                onClick={() => onOpenDocumentAttachment(file.id, node.data.graphPath, attachment)}
+              >
+                <Paperclip size={11} aria-hidden="true" />
+                <span>{attachment.name}</span>
+              </button>
+            </SidebarMenuSubItem>
+          ))}
             </Fragment>
           )
         })}
@@ -614,6 +633,7 @@ function FileTreeRowComponent({
                     onSelectGraph={onSelectGraph}
                     onOpenGraphViolations={onOpenGraphViolations}
                     onOpenDocument={onOpenDocument}
+                    onOpenDocumentAttachment={onOpenDocumentAttachment}
                     onCreateGraph={onCreateGraph}
                     onCreateNode={onCreateNode}
                     onRenameGraph={onRenameGraph}
@@ -663,6 +683,7 @@ type GraphTreeProps = {
   onSelectGraph: (graphName: string) => void;
   onOpenGraphViolations: (graphPath: string) => void;
   onOpenDocument: (documentId: string, graphPath: string) => void;
+  onOpenDocumentAttachment?: (documentId: string, graphPath: string, attachment: GraphTreeAttachmentData) => void;
   onCreateGraph: (name: string) => void;
   onCreateNode: (graphPath: string, type: "note" | "task" | "command") => void;
   onRenameGraph: (graphPath: string) => void;
@@ -685,7 +706,7 @@ type GraphTreeProps = {
   workspacePath?: string;
 };
 
-export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectInbox = () => {}, onSelectPinned = () => {}, inboxCount = 0, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
+export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSelectHome, onSelectInbox = () => {}, onSelectPinned = () => {}, inboxCount = 0, pinnedCount = 0, onSelectGraph, onOpenGraphViolations, onOpenDocument, onOpenDocumentAttachment = () => {}, onCreateGraph, onCreateNode, onRenameGraph, onRenameNode, onMoveNode, onMoveGraph, onReorderGraph, onReorderFile, onDeleteNode, onDeleteGraph, onDownloadGraph, onSetGraphColor, onSetNodeColor, onSetGraphCanvasDisabled, onRebuildIndex, revealGraphPath = "", onGraphRevealed, workspacePath = "" }: GraphTreeProps) {
   const { toggleGraphPin, isGraphPinned } = usePinnedGraphs();
   const [contentExpanded, setContentExpanded] = useState(true);
   const [pinnedGraphsExpanded, setPinnedGraphsExpanded] = useState(true);
@@ -1069,6 +1090,7 @@ export function GraphTree({ graphTree, activeSurface, selectedDocumentId, onSele
                     onSelectGraph={onSelectGraph}
                     onOpenGraphViolations={onOpenGraphViolations}
                     onOpenDocument={onOpenDocument}
+                    onOpenDocumentAttachment={onOpenDocumentAttachment}
                     onCreateGraph={onCreateGraph}
                     onCreateNode={onCreateNode}
                     onRenameGraph={onRenameGraph}

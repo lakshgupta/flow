@@ -48,7 +48,7 @@ describe('applyBlockIndent', () => {
     const content = document.createElement('div')
 
     applyBlockIndent(content, 2)
-    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('3rem')
+    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('calc(40px + 1.65rem)')
     expect(content.dataset.flowIndent).toBe('2')
 
     applyBlockIndent(content, 0)
@@ -61,6 +61,15 @@ describe('applyBlockIndent', () => {
 function blockWith(inner: string): { holder: HTMLElement; block: HTMLElement; target: HTMLElement } {
   const holder = document.createElement('div')
   holder.className = 'codex-editor'
+  // Tab nests a block under the one above it, so the block under test needs a
+  // neighbour above it in the holder.
+  const above = document.createElement('div')
+  above.className = 'ce-block'
+  const aboveContent = document.createElement('div')
+  aboveContent.className = 'ce-block__content'
+  aboveContent.innerHTML = '<div class="ce-paragraph" contenteditable="true">above</div>'
+  above.appendChild(aboveContent)
+  holder.appendChild(above)
   const block = document.createElement('div')
   block.className = 'ce-block'
   const content = document.createElement('div')
@@ -169,6 +178,26 @@ describe('resolveBlockIndentKey', () => {
     expect(result).toMatchObject({ from: 2, to: 1 })
   })
 
+  it('nests the block under the one above, not one step past its own level', () => {
+    const { holder, block, target } = blockWith('<div class="image-tool"><img src="pic.png" /></div>')
+    const content = block.firstElementChild as HTMLElement
+
+    // The block above is flush, so the image becomes its child.
+    expect(keyIntent(target, holder)).toMatchObject({ from: 0, to: 1 })
+
+    // Once it is that child, Tab has nowhere to go.
+    applyBlockIndent(content, 1)
+    expect(keyIntent(target, holder)).toBeNull()
+  })
+
+  it('follows the level of the block above', () => {
+    const { holder, target } = blockWith('<div class="image-tool"><img src="pic.png" /></div>')
+    const above = holder.querySelectorAll<HTMLElement>('.ce-block')[0]
+
+    applyBlockIndent(above.querySelector('.ce-block__content') as HTMLElement, 1)
+    expect(keyIntent(target, holder)).toMatchObject({ from: 0, to: 2 })
+  })
+
   it('does not indent past the level bounds', () => {
     const { holder, block, target } = blockWith('<div class="ce-paragraph" contenteditable="true"></div>')
     const content = block.firstElementChild as HTMLElement
@@ -194,8 +223,8 @@ describe('stampBlockIndents', () => {
       { type: 'paragraph', data: {} },
     ] as never)
 
-    expect(first.content.style.getPropertyValue('--flow-block-indent')).toBe('1.5rem')
-    expect(second.content.style.getPropertyValue('--flow-block-indent')).toBe('4.5rem')
+    expect(first.content.style.getPropertyValue('--flow-block-indent')).toBe('calc(20px + 1.65rem)')
+    expect(second.content.style.getPropertyValue('--flow-block-indent')).toBe('calc(60px + 1.65rem)')
     expect(third.content.style.getPropertyValue('--flow-block-indent')).toBe('')
   })
 })
@@ -207,7 +236,7 @@ describe('BlockIndentTune', () => {
 
     expect(tune.save()).toEqual({ indent: 2 })
     expect(tune.wrap(content)).toBe(content)
-    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('3rem')
+    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('calc(40px + 1.65rem)')
   })
 
   it('saves the level the rendered column carries, so a Tab change is kept', () => {
@@ -242,7 +271,7 @@ describe('BlockIndentTune', () => {
     const [indent] = tune.render() as Array<{ onActivate?: () => void }>
 
     indent.onActivate?.()
-    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('1.5rem')
+    expect(content.style.getPropertyValue('--flow-block-indent')).toBe('calc(20px + 1.65rem)')
     expect(tune.save()).toEqual({ indent: 1 })
 
     indent.onActivate?.()

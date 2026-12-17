@@ -61,6 +61,14 @@ export type GraphTreeNodeData = {
   files: GraphTreeFileData[];
 };
 
+export type GraphTreeAttachmentData = {
+  name: string;
+  url: string;
+  kind: "pdf" | "attachment";
+  /** Occurrence among blocks that point at the same URL (0-based). */
+  index?: number;
+};
+
 export type GraphTreeFileData = {
   id: string;
   type: string;
@@ -71,6 +79,8 @@ export type GraphTreeFileData = {
   status?: string;
   /** Per-node color override (a GraphDirectoryColorId such as "rose" or "sky"). Empty string means no override. */
   color?: string;
+  /** Attachment blocks embedded in this node, in document order. */
+  attachments?: GraphTreeAttachmentData[];
 };
 
 export type GraphTreeResponse = {

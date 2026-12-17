@@ -6,6 +6,7 @@ import { CommandTasksPanel } from "./CommandTasksPanel";
 import { DocumentPropertiesPanel } from "./DocumentPropertiesPanel";
 import { RenderedMarkdown } from "./RenderedMarkdown";
 import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
+import { PdfReader } from "./editor/pdf/PdfReader";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -18,6 +19,14 @@ import {
 import { Skeleton } from "./ui/skeleton";
 
 import type { FlowBlock } from "../blockEditor/markdownCodec";
+import {
+  clearAttachmentFocusTarget,
+  currentAttachmentFocusTarget,
+  subscribeAttachmentFocusTarget,
+  type AttachmentFocusTarget,
+} from "../lib/attachmentFocusTarget";
+import { getPdfHighlights, setPdfHighlights, subscribePdfHighlights } from "../lib/pdfHighlightStore";
+import { getPdfZoom, setPdfZoom } from "../lib/pdfZoomStore";
 import { documentBlocksKey } from "../lib/saveGate";
 import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
@@ -232,6 +241,54 @@ const PanelLoadingSkeleton = memo(function PanelLoadingSkeleton() {
   );
 });
 
+const ThreadAssetPdf = memo(function ThreadAssetPdf({ asset }: { asset: ThreadAssetEntry }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (host === null) return;
+    let reader: PdfReader | null = new PdfReader(host, {
+      url: asset.href,
+      zoom: getPdfZoom(asset.href),
+      fillHeight: true,
+      showGrip: false,
+      highlights: getPdfHighlights(asset.href) ?? [],
+      onChange: () => {
+        if (reader !== null) {
+          setPdfHighlights(asset.href, reader.getHighlights());
+          setPdfZoom(asset.href, reader.getZoom());
+        }
+      },
+    });
+    const unsubscribe = subscribePdfHighlights(asset.href, (next) => {
+      if (reader === null) return;
+      if (JSON.stringify(reader.getHighlights()) === JSON.stringify(next)) return;
+      reader.setHighlights(next);
+    });
+    const opened = reader.open();
+    const reveal = (target: AttachmentFocusTarget | null): void => {
+      if (target === null || target.documentId !== asset.id || target.url !== asset.href) return;
+      if (reader === null) return;
+      const highlightId = target.highlightId;
+      clearAttachmentFocusTarget(asset.id, asset.href);
+      if (highlightId === undefined) return;
+      void opened.then(() => {
+        if (reader !== null) reader.focusHighlight(highlightId);
+      });
+    };
+    const unsubscribeFocus = subscribeAttachmentFocusTarget(reveal);
+    reveal(currentAttachmentFocusTarget());
+    return () => {
+      unsubscribe();
+      unsubscribeFocus();
+      reader?.destroy();
+      reader = null;
+    };
+  }, [asset.href, asset.id]);
+
+  return <div className="thread-panel-asset-body thread-panel-asset-body-pdf" ref={hostRef} />;
+});
+
 const ThreadAssetShell = memo(function ThreadAssetShell({
   title,
   description,
@@ -247,13 +304,17 @@ const ThreadAssetShell = memo(function ThreadAssetShell({
         <h2 className="thread-panel-title">{title}</h2>
         {description.trim() !== "" ? <p className="thread-panel-description">{description}</p> : null}
       </div>
-      <div className="thread-panel-asset-body">
-        <iframe
-          src={asset.kind === "pdf" ? `${asset.href}#page=1&view=FitH` : asset.href}
-          title={asset.name}
-          className="thread-panel-asset-frame"
-        />
-      </div>
+      {asset.kind === "pdf" ? (
+        <ThreadAssetPdf asset={asset} />
+      ) : (
+        <div className="thread-panel-asset-body">
+          <iframe
+            src={asset.href}
+            title={asset.name}
+            className="thread-panel-asset-frame"
+          />
+        </div>
+      )}
     </div>
   );
 });

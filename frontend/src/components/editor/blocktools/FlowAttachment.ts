@@ -2,11 +2,15 @@
  * File attachment block tool.
  *
  * A thin adapter over `@editorjs/attaches` (the official tool, chosen for its
- * finished card UI) that does the two things Flow needs on top of it:
+ * finished card UI) that does the things Flow needs on top of it:
  *
  * 1. Routes uploads through the workspace uploader so a file dropped into a
  *    note lands beside that document instead of in a global bucket.
- * 2. Normalizes the stored `file` object. The markdown codec can only express
+ * 2. Turns a PDF upload into a `pdf` block so the reader opens it, instead of
+ *    leaving it as an attachment card with no viewer.
+ * 3. Makes the download control an explicit download link for every
+ *    attachment, including cards that came from markdown.
+ * 4. Normalizes the stored `file` object. The markdown codec can only express
  *    url and name in a link, so a block parsed from `[report](/api/files?…)`
  *    arrives without `extension` — and the icon and preview state the base tool
  *    derives from it would otherwise be blank. `normalizeAttachmentFile`
@@ -14,7 +18,9 @@
  */
 
 import AttachesTool from '@editorjs/attaches'
-import type { BlockToolConstructorOptions } from '@editorjs/editorjs'
+import type { API, BlockAPI, BlockToolConstructorOptions } from '@editorjs/editorjs'
+
+import { isPDFFile } from './embedBlock'
 
 export interface FlowAttachmentFile {
   url: string
@@ -88,9 +94,14 @@ export function normalizeAttachmentData(data: Partial<FlowAttachmentData> | unde
 }
 
 export class FlowAttachment extends AttachesTool {
+  private readonly flowApi: API
+  private readonly flowBlock?: BlockAPI
+  private pendingPdf: { url: string; name: string } | null = null
+
   constructor(options: BlockToolConstructorOptions) {
     const config = (options.config ?? {}) as FlowAttachmentConfig
     const upload = config.upload
+    let tool: FlowAttachment | null = null
     super({
       ...options,
       config: {
@@ -101,6 +112,12 @@ export class FlowAttachment extends AttachesTool {
               uploader: {
                 async uploadByFile(file: File) {
                   const url = await upload(file)
+                  // A PDF is a document to read, not a card to store: remember
+                  // it so `onUpload` can replace this block with a `pdf` block
+                  // once the upload has finished.
+                  if (isPDFFile(file) && tool !== null) {
+                    tool.pendingPdf = { url, name: file.name }
+                  }
                   // `title` is the card's visible label (the tool shows the
                   // title, not the file name), so seed it with the file name.
                   return {
@@ -111,7 +128,84 @@ export class FlowAttachment extends AttachesTool {
               },
             }),
       },
-      data: normalizeAttachmentData(options.data as Partial<FlowAttachmentData> | undefined) as never,
+      data: attachmentToolData(options.data as Partial<FlowAttachmentData> | undefined) as never,
     })
+    tool = this
+    this.flowApi = options.api
+    this.flowBlock = options.block
   }
+
+  render(): HTMLElement {
+    this.pendingPdf = null
+    const holder = super.render()
+    holder.dataset.flowAttachmentUrl = this.data.file.url ?? ''
+    this.decorateDownload()
+    return holder
+  }
+
+  onUpload(response: { success?: number; file?: Record<string, unknown> }): void {
+    const pdf = this.pendingPdf
+    this.pendingPdf = null
+    if (pdf !== null && this.replaceWithPdfBlock(pdf.url, pdf.name)) return
+    super.onUpload(response)
+    this.decorateDownload()
+  }
+
+  /** Make the card's arrow an explicit download for the file it belongs to. */
+  private decorateDownload(): void {
+    const wrapper = this.nodes?.wrapper
+    if (wrapper === null || wrapper === undefined) return
+    const holder = wrapper.closest<HTMLElement>('[data-flow-attachment-url]') ?? wrapper
+    holder.dataset.flowAttachmentUrl = this.data.file.url ?? ''
+    const anchor = wrapper.querySelector<HTMLAnchorElement>('.cdx-attaches__download-button')
+    if (anchor === null) return
+    const title = this.nodes.title?.textContent?.trim() ?? ''
+    const name = title !== '' ? title : this.data.file.name?.trim() || this.data.file.url || 'file'
+    anchor.setAttribute('download', name)
+    anchor.setAttribute('aria-label', `Download ${name}`)
+    anchor.title = `Download ${name}`
+    anchor.rel = 'noopener'
+    // The base tool opens the URL in a new tab; `download` keeps the file on
+    // disk in the browser, and this title gives the icon its accessible name.
+    if (anchor.textContent?.trim() === '') {
+      anchor.dataset.flowDownload = 'true'
+    }
+  }
+
+  /** Swap this attachment block for a reader block at the same position. */
+  private replaceWithPdfBlock(url: string, name: string): boolean {
+    const block = this.flowBlock
+    if (block === undefined) return false
+    const index = this.flowApi.blocks.getBlockIndex(block.id)
+    if (index < 0) return false
+    try {
+      const inserted = this.flowApi.blocks.insert(
+        'pdf',
+        { url, name },
+        undefined,
+        index,
+        true,
+        true,
+      )
+      inserted.dispatchChange()
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * The data to hand the attaches tool.
+ *
+ * The tool draws its "Select file to upload" button only when `pluginHasData()`
+ * is false, and that test looks for *defined* file values. Normalising an empty
+ * block fills in `url: ''` and `name: ''`, which makes it look like a block with
+ * a file: a new attachment card then had no upload control at all. Keep the
+ * empty shape empty so the button renders.
+ */
+export function attachmentToolData(data: Partial<FlowAttachmentData> | undefined): FlowAttachmentData {
+  const normalized = normalizeAttachmentData(data)
+  if (normalized.file.url === '') return { title: '', file: {} } as FlowAttachmentData
+  return normalized
 }

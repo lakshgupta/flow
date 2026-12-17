@@ -8,7 +8,7 @@ import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 
 import type { SidebarNavigationActions } from "../hooks/useSidebarNavigationActions";
-import type { GraphTreeResponse, SurfaceState, WorkspaceResponse } from "../types";
+import type { GraphTreeAttachmentData, GraphTreeResponse, SurfaceState, WorkspaceResponse } from "../types";
 
 type WorkspaceSelectorPanelProps = {
   workspace: WorkspaceResponse | null;
@@ -59,6 +59,7 @@ type GraphTreePanelProps = {
   tocItems?: TOCItem[];
   onBackToContent?: () => void;
   onNavigateTOC?: (headingSlug: string) => void;
+  onOpenDocumentAttachment?: (documentId: string, graphPath: string, attachment: GraphTreeAttachmentData) => void;
   onShowTOC?: () => void;
   /** Total unfiled notes, shown as a badge on the Inbox row. */
   inboxCount?: number;
@@ -119,6 +120,7 @@ function GraphTreePanelComponent({
   tocItems = [],
   onBackToContent = () => {},
   onNavigateTOC = () => {},
+  onOpenDocumentAttachment = () => {},
   onShowTOC = () => {},
   inboxCount = 0,
   pinnedCount = 0,
@@ -165,6 +167,7 @@ function GraphTreePanelComponent({
       onSelectGraph={actions.selectGraph}
       onOpenGraphViolations={actions.openGraphViolations}
       onOpenDocument={handleOpenDocument}
+      onOpenDocumentAttachment={onOpenDocumentAttachment}
       onCreateGraph={actions.createGraph}
       onCreateNode={actions.createNode}
       onRenameGraph={actions.renameGraph}

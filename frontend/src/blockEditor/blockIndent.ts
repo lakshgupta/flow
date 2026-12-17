@@ -20,8 +20,15 @@ export const MAX_BLOCK_INDENT = 6
 /** Tune channel the level is stored in (see `BlockIndentTune`). */
 export const BLOCK_INDENT_TUNE = 'flowIndent'
 
-/** One step, at the same rhythm as the list marker column. */
-export const BLOCK_INDENT_STEP_REM = 1.5
+/**
+ * One nesting step, in the same rhythm as a list item's own depth (`20px`).
+ * The list's marker column (`1.2rem` slot + `0.45rem` gap) is added on top, so
+ * a block nested under an item starts where that item's text starts.
+ */
+export const NESTING_INDENT_PX = 20
+
+/** The list marker column: a fixed `1.2rem` slot and its `0.45rem` gap. */
+export const NESTING_MARKER_REM = 1.65
 
 const INDENT_MARKER = /^<!--\s*flow-indent:\s*(\d+)\s*-->$/
 

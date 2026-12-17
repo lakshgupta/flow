@@ -31,9 +31,16 @@ import {
   currentBlockScrollTarget,
   subscribeBlockScrollTarget,
 } from '../../lib/blockScrollTarget'
+import {
+  clearAttachmentFocusTarget,
+  currentAttachmentFocusTarget,
+  subscribeAttachmentFocusTarget,
+} from '../../lib/attachmentFocusTarget'
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
-import { decorateListItems } from './blocktools/ListItem'
-import { applyBlockIndent, resolveBlockIndentKey, stampBlockIndents } from './blocktools/BlockIndentTune'
+import { BlockCaretNavigation } from './blocktools/blockCaretNavigation'
+import { decorateListItems, insertListItemImage } from './blocktools/ListItem'
+import { installInlineImageResize } from './blocktools/inlineImageResize'
+import { applyBlockIndent, nextBlockIndent, resolveBlockIndentKey, stampBlockIndents } from './blocktools/BlockIndentTune'
 import { blockStyleShortcutFor, blockStyleTarget, type BlockStyleShortcut } from './blocktools/blockStyleShortcuts'
 import { markdownShortcutData, markdownShortcutFor } from './blocktools/markdownShortcuts'
 import { formatClock, SlashMenu, writeDatedEntry } from './blocktools/SlashMenu'
@@ -620,6 +627,40 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
 
   useEffect(() => subscribeBlockScrollTarget(() => tryScrollToPendingBlock()), [tryScrollToPendingBlock])
 
+  /** Reveal an attachment block requested from the content tree or index. */
+  const tryFocusPendingAttachment = useCallback((): void => {
+    const target = currentAttachmentFocusTarget()
+    const holder = editorHolderRef.current
+    if (target === null || holder === null) return
+    if (pinDocumentIdRef.current !== target.documentId) return
+    const matches = Array.from(
+      holder.querySelectorAll<HTMLElement>('[data-flow-pdf-url], [data-flow-attachment-url]'),
+    ).filter((element) => (element.dataset.flowPdfUrl ?? element.dataset.flowAttachmentUrl) === target.url)
+    const match = matches[target.index] ?? matches[0]
+    if (match === undefined) return
+    const block = match.closest<HTMLElement>('.ce-block') ?? match
+    block.scrollIntoView({ block: 'center' })
+    block.classList.add('flow-block-scroll-flash')
+    window.setTimeout(() => block.classList.remove('flow-block-scroll-flash'), 1600)
+    if (target.highlightId !== undefined && match.dataset.flowPdfUrl !== undefined) {
+      match.dispatchEvent(
+        new CustomEvent('flow:pdf-focus-highlight', { detail: { highlightId: target.highlightId } }),
+      )
+    } else {
+      const blocks = Array.from(holder.querySelectorAll<HTMLElement>('.ce-block'))
+      const index = blocks.indexOf(block)
+      if (index >= 0) blockCaretNavigationRef.current?.focusBlock(index)
+    }
+    clearAttachmentFocusTarget(target.documentId, target.url)
+  }, [])
+
+  useEffect(() => subscribeAttachmentFocusTarget(() => tryFocusPendingAttachment()), [tryFocusPendingAttachment])
+
+  useEffect(() => {
+    if (!editorReady) return
+    tryFocusPendingAttachment()
+  }, [editorReady, tryFocusPendingAttachment])
+
   const renderIntoEditor = useCallback((editorInstance: EditorJS, nextBlocks: FlowBlock[]): Promise<void> => {
     const run = async (): Promise<void> => {
       // A queued render outlives its editor when the host remounts or tears
@@ -663,12 +704,13 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         syncPinnedBlockDecorations(holder, pinnedBlockIdsRef.current)
         decorateListItems(holder)
         tryScrollToPendingBlock()
+        tryFocusPendingAttachment()
       }
     }
     const next = renderChainRef.current.then(run, run)
     renderChainRef.current = next.catch(() => {})
     return next
-  }, [placeCaretForCurrentDocument, tryScrollToPendingBlock])
+  }, [placeCaretForCurrentDocument, tryScrollToPendingBlock, tryFocusPendingAttachment])
 
 /**
  * Markdown files in this workspace conventionally end with a newline; the
@@ -837,6 +879,9 @@ function withTrailingNewline(markdown: string): string {
   // ---------------------------------------------------------------------------
 
   const editorRef = useRef<EditorJS | null>(null)
+  // The arrow-key navigation owns the selection of the blocks that hold no
+  // text, so an inserted image can be focused (and indented) from elsewhere.
+  const blockCaretNavigationRef = useRef<BlockCaretNavigation | null>(null)
   useEffect(() => {
     const holder = editorHolderRef.current
     if (!holder) return
@@ -1031,6 +1076,65 @@ function withTrailingNewline(markdown: string): string {
 
     editorRef.current = instance
 
+    // Arrow keys reach the blocks that hold no text (images, diagrams, PDFs,
+    // dividers): the caret enters an image at its start, leaves it at its end,
+    // and Backspace removes the block that was reached this way.
+    const blockCaretNavigation = new BlockCaretNavigation(holder, {
+      caretTo: (index, position) => {
+        const editorInstance = editorRef.current
+        if (editorInstance === null) return
+        try {
+          editorInstance.caret.setToBlock(index, position)
+        } catch {
+          return
+        }
+        focusCaretEditable()
+      },
+      deleteBlock: (index) => {
+        editorRef.current?.blocks.delete(index)
+      },
+      // Typing on a selected image opens a text line above it and puts the
+      // first character there, so the caret in front of a media block is a
+      // real place to write. The block insert focuses the new line; the caret
+      // then goes to its end so typing continues after the character.
+      insertTextBlock: (index, position, text) => {
+        const editorInstance = editorRef.current
+        if (editorInstance === null) return
+        const target = position === 'before' ? index : index + 1
+        const safeText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        editorInstance.blocks.insert('paragraph', { text: safeText } as never, undefined, target, true)
+        // Editor.js finishes the insert on its own queue: place the caret on
+        // the next tick, once the new block is in the DOM.
+        window.setTimeout(() => {
+          try {
+            editorInstance.caret.setToBlock(target, 'end')
+          } catch {
+            // A caret needs a text block; this one may already be gone.
+          }
+        }, 0)
+      },
+      // Tab / Shift+Tab on a selected image or diagram: the same level the
+      // `flowIndent` tune writes, so a nested image stays an item of the list.
+      indentBlock: (index, delta) => {
+        const editorInstance = editorRef.current
+        const element = Array.from(holder.querySelectorAll<HTMLElement>('.ce-block'))[index]
+        if (editorInstance === null || element === undefined) return
+        // The same outliner rule as Tab in a block's own text: the level under
+        // the block above, so a picture clicked and indented lands under the
+        // list item it follows instead of moving one step past it.
+        const next = nextBlockIndent(holder, element, delta)
+        if (next === null) return
+        applyBlockIndent(next.content, next.to)
+        editorInstance.blocks.getBlockByIndex(index)?.dispatchChange()
+        decorateListItems(holder)
+      },
+    })
+    blockCaretNavigationRef.current = blockCaretNavigation
+
+    // A picture inside a list item's text has no block of its own, so it takes
+    // its width from a grip on the picture itself (`inlineImageResize`).
+    const inlineImageResize = installInlineImageResize(holder)
+
     void instance.isReady.then(() => {
       // Initial render straight from the stored blocks when available; `value`
       // (markdown) is only parsed as a fallback for documents without blocks.
@@ -1059,6 +1163,9 @@ function withTrailingNewline(markdown: string): string {
       cancelPendingEmit()
       referenceAutocomplete.destroy()
       slashMenu.destroy()
+      blockCaretNavigation.destroy()
+      blockCaretNavigationRef.current = null
+      inlineImageResize.destroy()
       holder.removeEventListener('keydown', handleIndentKey, true)
       holder.removeEventListener('keydown', handleBlockStyleShortcut)
       holder.removeEventListener('keydown', handleMarkdownShortcut)
@@ -1669,9 +1776,48 @@ function withTrailingNewline(markdown: string): string {
    * tool" path (conversion needs per-tool configs), so the block is inserted at
    * the empty block's index and the empty block is removed from underneath it.
    *
-   * A list command picked inside a list item keeps that item's depth: the writer
-   * asked for a sibling checkbox, not an item yanked back to the top level.
+   * A list command keeps the item's depth. Any other block picked inside a list
+   * item becomes a child of that item: its `flowIndent` level is one more than
+   * the item's depth, so an image sits under the item, one step right of the
+   * item's text. The inserted block is then part of the list — Tab / Shift+Tab
+   * indent it, a collapsed toggle hides it, and it ends no list run. An image
+   * with no caret of its own is selected, so those keys work before the first
+   * click.
    */
+  /**
+   * Put a freshly inserted block at a list item's nesting level.
+   *
+   * `blocks.insert` renders the new tool on its own queue, so the level cannot
+   * be written while the insert call is still running: the `flowIndent` tune
+   * wraps the content column afterwards and resets it to its own (flush) value,
+   * which is why an image used to fall back to a line of its own. Wait for the
+   * tune's stamp on the column, then write the level once. The tune saves the
+   * level it reads off the column, so this is also what persists it.
+   */
+  function nestInsertedBlock(
+    block: { holder: HTMLElement; dispatchChange: () => void } | undefined,
+    depth: number,
+  ): void {
+    if (block === undefined || depth <= 0) return
+    let attempts = 0
+    const apply = (): void => {
+      const content = block.holder.querySelector<HTMLElement>(':scope > .ce-block__content')
+      // `data-flow-indent` exists once the tune has wrapped the column. Wait for
+      // it, but never wait forever: a tool without the tune still gets nested.
+      if (content === null || (content.dataset.flowIndent === undefined && attempts < 30)) {
+        attempts += 1
+        window.setTimeout(apply, 16)
+        return
+      }
+      if (content === null) return
+      applyBlockIndent(content, depth)
+      block.dispatchChange()
+      const holder = editorHolderRef.current
+      if (holder !== null) decorateListItems(holder)
+    }
+    window.setTimeout(apply, 0)
+  }
+
   function replaceEmptyBlockWith(
     target: HTMLElement,
     type: string,
@@ -1682,20 +1828,37 @@ function withTrailingNewline(markdown: string): string {
     const index = blockIndexForElement(target)
     if (index < 0) return
     const item = target.closest<HTMLElement>('.flow-list-item')
+    const depth = item === null ? 0 : Math.max(0, Number(item.dataset.depth ?? 0) || 0)
     const insertData = item !== null && type === 'list-item'
-      ? { ...data, depth: Number(item.dataset.depth ?? 0) || 0 }
+      ? { ...data, depth }
       : data
     suppressEmitRef.current = true
+    let inserted: { holder: HTMLElement; dispatchChange: () => void } | undefined
     try {
-      editorInstance.blocks.insert(type, insertData as never, undefined, index, false)
+      inserted = editorInstance.blocks.insert(type, insertData as never, undefined, index, false)
       editorInstance.blocks.delete(index + 1)
     } finally {
       suppressEmitRef.current = false
     }
-    try {
-      editorInstance.caret.setToBlock(index, 'start')
-    } catch {
-      // Blocks without an editable root (images, tables) have no caret target.
+    if (item !== null && type !== 'list-item') {
+      // One level deeper than the item the block was chosen in: the image
+      // becomes a child of that item and sits under it, one step right of the
+      // item's text, instead of taking the place of a list row.
+      nestInsertedBlock(inserted, depth + 1)
+    }
+    // An image, divider or diagram has no caret: focus the block itself so Tab,
+    // the arrows and Backspace act on it straight away.
+    const editable = Array.from(
+      inserted?.holder.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea, input') ?? [],
+    ).find((element) => element.getClientRects().length > 0)
+    if (editable === undefined) {
+      blockCaretNavigationRef.current?.focusBlock(index)
+    } else {
+      try {
+        editorInstance.caret.setToBlock(index, 'start')
+      } catch {
+        // Blocks without an editable root (tables) have no caret target.
+      }
     }
     emitLiveEditor()
   }
@@ -1719,6 +1882,22 @@ function withTrailingNewline(markdown: string): string {
     try {
       const upload = createFlowImageUploader(getDocumentPath)
       const url = await upload({ file, onProgress: () => {} })
+      // Inside a list item the picture stays in that item's own block, under
+      // its text, so the item and its marker remain and no new block appears.
+      const itemText = target.closest<HTMLElement>('.flow-list-item-text')
+      if (itemText !== null) {
+        const holder = editorHolderRef.current
+        const block = itemText.closest<HTMLElement>('.ce-block')
+        const index = holder === null || block === null
+          ? -1
+          : Array.from(holder.querySelectorAll<HTMLElement>('.ce-block')).indexOf(block)
+        insertListItemImage(itemText, url, file.name)
+        if (index >= 0) {
+          editorRef.current?.blocks.getBlockByIndex(index)?.dispatchChange()
+          emitLiveEditor()
+        }
+        return
+      }
       replaceEmptyBlockWith(target, 'image', { file: { url }, caption: '' })
     } catch (error) {
       // eslint-disable-next-line no-console

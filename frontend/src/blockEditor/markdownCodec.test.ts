@@ -462,6 +462,68 @@ describe('embed blocks (attachment, PDF, command)', () => {
   })
 })
 
+describe('pictures inside list items', () => {
+  it('keeps an inline image in the item that holds it', () => {
+    const markdown = '- Text ![pic](/a.png)'
+    const blocks = markdownToBlocks(markdown)
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].type).toBe('list-item')
+    expect(blocks[0].data.content).toBe('Text <img src="/a.png" alt="pic">')
+    expect(blocksToMarkdown(blocks).trimEnd()).toBe(markdown)
+  })
+
+  it('serializes an image held by an item and parses it back', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'list-item',
+      data: { marker: 'bullet', depth: 0, content: '<img src="/b.png" alt="b">' },
+    }]
+
+    expect(blocksToMarkdown(blocks).trimEnd()).toBe('- ![b](/b.png)')
+    expect(markdownToBlocks(blocksToMarkdown(blocks))[0]).toEqual(blocks[0])
+  })
+
+  it('keeps the width of a picture that was resized inside the item', () => {
+    const blocks: FlowBlock[] = [{
+      type: 'list-item',
+      data: {
+        marker: 'bullet',
+        depth: 0,
+        content: 'Text <img src="/b.png" alt="b" style="width: 40%">',
+      },
+    }]
+
+    // Markdown's image form has no width, so a resized inline picture travels
+    // as raw inline HTML.
+    const markdown = '- Text <img src="/b.png" alt="b" style="width: 40%">'
+    expect(blocksToMarkdown(blocks).trimEnd()).toBe(markdown)
+    expect(markdownToBlocks(markdown)[0]).toEqual(blocks[0])
+  })
+
+  it('keeps the reader state of a PDF block on its own marker line', () => {
+    const markdown = [
+      '<!-- flow-pdf: {"height":640,"highlights":[{"color":"green","id":"a1","note":"why","page":2,' +
+        '"rects":[{"h":0.02,"w":0.3,"x":0.1,"y":0.2}],"text":"hello"}],"zoom":125} -->',
+      '[report.pdf](/api/files?path=report.pdf)',
+    ].join('\n')
+
+    const blocks = markdownToBlocks(markdown)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].type).toBe('pdf')
+    expect(blocks[0].data).toMatchObject({ zoom: 125, height: 640 })
+    expect(blocks[0].data.highlights).toEqual([
+      expect.objectContaining({ id: 'a1', page: 2, color: 'green', note: 'why' }),
+    ])
+    expect(blocksToMarkdown(blocks).trimEnd()).toBe(markdown)
+  })
+
+  it('leaves an inline image with a foreign style as literal text', () => {
+    const blocks = markdownToBlocks('- Text <img src="/b.png" alt="b" style="border: 1px solid red">')
+
+    expect(blocks[0].data.content).toContain('&lt;img')
+  })
+})
+
 describe('per-item list markers', () => {
   it('keeps a merged Markdown list mixed: bullets, tasks, toggles', () => {
     const blocks = markdownToBlocks('- alpha\n- beta\n\n- [ ] task\n- [x] done\n\n- ▾ toggle\n  - child')

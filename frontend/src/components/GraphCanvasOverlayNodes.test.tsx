@@ -215,6 +215,32 @@ describe("GraphCanvasOverlayNodes task status dropdown", () => {
   });
 });
 
+describe("GraphCanvasOverlayNodes card categories and shapes", () => {
+  it("renders cross-graph reference nodes as circle cards without split content", () => {
+    const controller = makeController(
+      makeNode("note-ref", "note", { shape: "circle", width: 176, height: 176, isExpanded: true }),
+      vi.fn(),
+    );
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    const card = document.querySelector('[data-nodeid="note-ref"] .graph-canvas-node') as HTMLElement;
+    expect(card.classList.contains("graph-canvas-node-circle")).toBe(true);
+    expect(card.classList.contains("graph-canvas-node-split")).toBe(false);
+    expect(screen.queryByLabelText("Description for note-ref")).toBeNull();
+    expect(screen.queryByLabelText("Edit content of note-ref")).toBeNull();
+  });
+
+  it("shows the graph path in the expanded split top line", () => {
+    const controller = makeController(
+      makeNode("task-a", "task", { isExpanded: true, graph: "design/demo" }),
+      vi.fn(),
+    );
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    expect(screen.getByText("design/demo")).toBeInTheDocument();
+  });
+});
+
 describe("GraphCanvasOverlayNodes world layer", () => {
   it("moves one world container and leaves card transforms in world space", () => {
     const controller = makeController(makeNode("note-a", "note"), vi.fn());

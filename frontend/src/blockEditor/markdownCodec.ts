@@ -68,6 +68,12 @@ import {
   withImageWidth,
   type ImageAlign,
 } from './imageWidth'
+import {
+  parsePdfAnnotationsMarker,
+  pdfAnnotationsMarker,
+  withPdfAnnotations,
+  type PdfAnnotations,
+} from './pdfAnnotations'
 
 /** A generic mdast node — we only need the fields we actually read. */
 type MdastNode = {
@@ -149,6 +155,7 @@ export function markdownToBlocks(markdown: string): FlowBlock[] {
   let pendingIndent = 0
   let pendingImageWidth = 0
   let pendingImageAlign: ImageAlign | null = null
+  let pendingPdf: PdfAnnotations | null = null
   for (const child of (tree.children ?? []) as unknown as MdastNode[]) {
     if (child.type === 'html') {
       const level = parseBlockIndentMarker(nodeText(child))
@@ -166,6 +173,11 @@ export function markdownToBlocks(markdown: string): FlowBlock[] {
         pendingImageAlign = align
         continue
       }
+      const pdf = parsePdfAnnotationsMarker(nodeText(child))
+      if (pdf !== null) {
+        pendingPdf = pdf
+        continue
+      }
     }
     const start = blocks.length
     appendBlockForNode(child, markdown, blocks)
@@ -181,6 +193,10 @@ export function markdownToBlocks(markdown: string): FlowBlock[] {
       if (pendingImageAlign !== null && blocks[start].type === 'image') {
         blocks[start] = withImageAlign(blocks[start], pendingImageAlign)
         pendingImageAlign = null
+      }
+      if (pendingPdf !== null && blocks[start].type === 'pdf') {
+        blocks[start] = withPdfAnnotations(blocks[start], pendingPdf)
+        pendingPdf = null
       }
     }
   }
@@ -530,6 +546,8 @@ export function blocksToMarkdown(blocks: FlowBlock[]): string {
     if (width > 0) markers.push(imageWidthMarker(width))
     const align = imageAlignLevel(block)
     if (align !== 'left') markers.push(imageAlignMarker(align))
+    const pdf = pdfAnnotationsMarker(block.data)
+    if (pdf !== null) markers.push(pdf)
     parts.push(markers.length > 0 ? `${markers.join('\n')}\n${md}` : md)
   }
   flushList()

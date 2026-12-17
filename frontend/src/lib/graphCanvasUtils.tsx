@@ -18,10 +18,8 @@ import type {
   GraphCanvasResponse,
 } from "../types";
 import {
-  CANVAS_NODE_H,
-  CANVAS_NODE_PREVIEW_H,
-  CANVAS_NODE_W,
   graphCanvasEdgeViolationSeverity,
+  graphCanvasNodeBaseDimensions,
   graphCanvasEdgeVisualState,
   graphCanvasOverlayPosition,
   isEditableGraphCanvasEdge,
@@ -35,6 +33,7 @@ export {
   applyEdgeTypeFixTagsAll,
   applyElkHorizontalLayout,
   buildGraphCanvasFlowNodes,
+  CANVAS_CIRCLE_NODE_SIZE,
   CANVAS_NODE_H,
   CANVAS_NODE_W,
   countConnectedGraphCanvasEdges,
@@ -42,6 +41,7 @@ export {
   graphCanvasEdgeViolations,
   graphCanvasEdgeViolationSeverity,
   graphCanvasEdgeVisualState,
+  graphCanvasNodeBaseDimensions,
   graphCanvasOverlayPosition,
   graphCanvasPositionMap,
   graphCanvasTypeClassName,
@@ -90,15 +90,8 @@ export function ContextEdge({
 
 type PortSpec = { x: number; y: number; position: Position };
 
-function graphCanvasNodeDimensionsForPorts(shape?: string, previewKind?: string): { width: number; height: number } {
-  if (previewKind === "image" || previewKind === "pdf" || previewKind === "file") {
-    return { width: CANVAS_NODE_W, height: CANVAS_NODE_PREVIEW_H };
-  }
-  return { width: CANVAS_NODE_W, height: CANVAS_NODE_H };
-}
-
 function getNodePortsForShape(pos: GraphCanvasPosition, shape?: string, previewKind?: string): PortSpec[] {
-  const dimensions = graphCanvasNodeDimensionsForPorts(shape, previewKind);
+  const dimensions = graphCanvasNodeBaseDimensions(shape, previewKind);
   return [
     { x: pos.x + dimensions.width / 2, y: pos.y, position: Position.Top },
     { x: pos.x + dimensions.width, y: pos.y + dimensions.height / 2, position: Position.Right },

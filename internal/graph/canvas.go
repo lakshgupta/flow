@@ -123,6 +123,7 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 
 	nodesByID := map[string]GraphCanvasNode{}
 	allNodesByID := map[string]GraphCanvasNode{}
+	crossGraphTargets := map[string]struct{}{}
 	orderedIDs := []string{}
 	visibleDocuments := make([]markdown.WorkspaceDocument, 0)
 
@@ -170,7 +171,7 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 			}
 
 			if targetNode.Graph != sourceGraph {
-				targetNode.Shape = "circle"
+				crossGraphTargets[targetNode.ID] = struct{}{}
 			}
 
 			if _, exists := nodesByID[targetNode.ID]; !exists {
@@ -180,12 +181,17 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 			} else {
 				nodesByID[targetNode.ID] = targetNode
 			}
-			allNodesByID[targetNode.ID] = targetNode
 
 			sourceNode.references = appendGraphCanvasReference(sourceNode.references, targetNode.ID, reference.Target.Breadcrumb)
 		}
 
 		nodesByID[sourceID] = sourceNode
+	}
+
+	for id := range crossGraphTargets {
+		node := nodesByID[id]
+		node.Shape = "circle"
+		nodesByID[id] = node
 	}
 
 	seedPlan := seedGraphCanvasPositions(nodesByID, orderedIDs)

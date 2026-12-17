@@ -447,10 +447,12 @@ test.describe('Graph editor navigation with real backend', () => {
       await expect(pdfBlock).toBeVisible()
       await expect(pdfBlock.locator('.flow-pdf-block-name')).toHaveText('Design spec')
 
-      // The reader is lazy: the embed only exists while expanded.
-      await expect(pdfBlock.locator('embed')).toHaveCount(0)
+      // The reader is lazy: it only exists while expanded, and it never hands
+      // the file to the browser's PDF plugin.
+      await expect(pdfBlock.locator('.flow-pdf-reader')).toHaveCount(0)
       await pdfBlock.getByRole('button', { name: 'Read here' }).click()
-      await expect(pdfBlock.locator('embed')).toHaveCount(1)
+      await expect(pdfBlock.locator('.flow-pdf-reader')).toHaveCount(1)
+      await expect(pdfBlock.locator('embed')).toHaveCount(0)
 
       // Any other asset link becomes an attachment card.
       const attachment = page.locator(`${documentBodySelector} .cdx-attaches`).first()

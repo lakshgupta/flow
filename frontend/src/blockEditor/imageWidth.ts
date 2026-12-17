@@ -110,3 +110,73 @@ export function withImageAlign<T extends { tunes?: Record<string, unknown> }>(bl
   if (normalized === 'left') return block
   return withImageTune(block, { align: normalized })
 }
+
+// ---------------------------------------------------------------------------
+// A picture inside a block's own text (an image in a list item's content)
+// ---------------------------------------------------------------------------
+//
+// Such a picture has no block and no tune: the width lives on the `<img>`
+// itself, as a percentage of the item's text column. Markdown's `![alt](url)`
+// has no width either, so a resized inline picture travels as raw inline HTML
+// with a `style` that holds nothing but the width:
+//
+//     <img src="/a.png" alt="pic" style="width: 40%">
+//
+// An unchanged picture keeps the markdown form.
+
+/** The width a picture's inline `style` declares (0 when it declares none). */
+export function parseInlineImageWidth(style: string | null | undefined): number {
+  const match = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)\s*%/.exec(style ?? '')
+  return match === null ? 0 : normalizeImageWidth(match[1])
+}
+
+/** Escape an attribute value for the inline HTML the codec writes. */
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** Read back an attribute value escaped by {@link escapeAttribute}. */
+function decodeAttribute(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+}
+
+/** The inline HTML form of a picture, with its width when it has one. */
+export function inlineImageHTML(src: string, alt: string, width: number): string {
+  const level = normalizeImageWidth(width)
+  const attributes = `src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}"`
+  return level === 0 ? `<img ${attributes}>` : `<img ${attributes} style="width: ${level}%">`
+}
+
+/**
+ * Canonical inline HTML for a raw `<img …>` tag, or null when the tag is not
+ * the codec's own resized picture (an unknown attribute, another style, no
+ * width). Null keeps the tag literal text, as before.
+ */
+export function parseInlineImageTag(attributes: string): string | null {
+  const pattern = /([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+  const matches = [...attributes.matchAll(pattern)]
+  if (matches.length === 0) return null
+  if (attributes.replace(pattern, '').trim() !== '') return null
+
+  const values: Record<string, string> = {}
+  for (const match of matches) {
+    const name = match[1].toLowerCase()
+    if (name !== 'src' && name !== 'alt' && name !== 'style') return null
+    values[name] = decodeAttribute(match[2] ?? match[3] ?? '')
+  }
+
+  const src = values.src
+  if (src === undefined || src === '') return null
+  const width = parseInlineImageWidth(values.style)
+  if (width === 0) return null
+  return inlineImageHTML(src, values.alt ?? '', width)
+}

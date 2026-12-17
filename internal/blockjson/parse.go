@@ -33,6 +33,7 @@ func parseMarkdown(markdown string) []Block {
 	pendingIndent := 0
 	pendingImageWidth := 0
 	pendingImageAlign := ""
+	var pendingPdf map[string]any
 	for child := document.FirstChild(); child != nil; child = child.NextSibling() {
 		// Marker comments belong to the block after them, not to a block.
 		if level, ok := indentMarkerForNode(child, source); ok {
@@ -47,8 +48,16 @@ func parseMarkdown(markdown string) []Block {
 			pendingImageAlign = align
 			continue
 		}
+		if annotations, ok := pdfAnnotationsMarkerForNode(child, source); ok {
+			pendingPdf = annotations
+			continue
+		}
 		produced := blocksForNode(child, source)
 		if len(produced) > 0 {
+			if pendingPdf != nil {
+				applyPdfAnnotations(&produced[0], pendingPdf)
+				pendingPdf = nil
+			}
 			if pendingIndent > 0 {
 				applyIndentTune(&produced[0], pendingIndent)
 				pendingIndent = 0
@@ -567,8 +576,10 @@ func (r *inlineRenderer) node(node ast.Node) string {
 		autoLink := node.(*ast.AutoLink)
 		return `<a href="` + escapeHref(string(autoLink.URL(r.source))) + `">` + escapeHTML(string(autoLink.Label(r.source))) + `</a>`
 	case ast.KindImage:
-		// Inline images (not a paragraph on their own) keep their alt text.
-		return escapeHTML(plainText(node, r.source))
+		// An image inside a list item's text is inline content of that item: it
+		// stays a picture, so the store keeps it in the item's own block.
+		image := node.(*ast.Image)
+		return `<img src="` + escapeHref(string(image.Destination)) + `" alt="` + escapeHTML(plainText(node, r.source)) + `">`
 	case ast.KindRawHTML:
 		return r.rawHTML(rawHTMLValue(node.(*ast.RawHTML), r.source))
 	default:
@@ -605,6 +616,15 @@ func (r *inlineRenderer) rawHTML(raw string) string {
 		// vocabulary, so they are dropped rather than making the tag literal text.
 		r.openRaw = append(r.openRaw, name)
 		return "<mark>"
+	}
+	if name == "img" {
+		// A picture resized inside a block's text: a void tag, so it never opens
+		// a raw run and there is no closing tag to match.
+		inline, ok := inlineImageFromAttributes(attributes)
+		if !ok {
+			return escapeHTML(raw)
+		}
+		return inline
 	}
 	if name == "span" {
 		color, ok := inkColorFromAttributes(attributes)

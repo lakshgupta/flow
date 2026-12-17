@@ -27,6 +27,8 @@ import { RightRailCalendarPanel, RightRailSearchPanel } from "./components/Right
 import { ThreadPanelStack } from "./components/ThreadPanels";
 import { LocalSearchBar } from "./components/LocalSearchBar";
 import { requestBlockScroll } from "./lib/blockScrollTarget";
+import { requestAttachmentFocus } from "./lib/attachmentFocusTarget";
+import { documentAttachmentsFromBlocks } from "./lib/documentAttachments";
 import { loadPinnedPage } from "./lib/api";
 import { Badge } from "./components/ui/badge";
 import {
@@ -59,7 +61,6 @@ import {
   emptyHomeFormState,
   fileNameFromPath,
   formatDocumentType,
-  generateTOC,
   normalizeHomeBodyForSave,
   parseEnv,
   splitList,
@@ -94,6 +95,7 @@ import {
 import { useTheme } from "./lib/theme";
 import { todayString } from "./lib/dateEntries";
 import { printNodesAsPdf } from "./lib/exportPdf";
+import { generateDocumentTOC } from "./lib/tocIndex";
 import { toErrorMessage } from "./lib/utils";
 import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasLeaf";
 
@@ -115,6 +117,7 @@ import type {
   GraphLayoutPositionPayload,
   GraphLayoutResponse,
   GraphTreeFileData,
+  GraphTreeAttachmentData,
   GraphTreeResponse,
   HomeFormState,
   HomeResponse,
@@ -223,7 +226,10 @@ function remapGraphPath(path: string, currentPath: string, nextPath: string): st
   return path;
 }
 
-function buildGraphTreeFile(document: DocumentResponse): GraphTreeFileData {
+function buildGraphTreeFile(document: DocumentResponse, previous?: GraphTreeFileData): GraphTreeFileData {
+  const attachments = document.blocks !== undefined
+    ? documentAttachmentsFromBlocks(document.blocks)
+    : (previous?.attachments ?? []);
   return {
     id: document.id,
     type: document.type,
@@ -232,6 +238,7 @@ function buildGraphTreeFile(document: DocumentResponse): GraphTreeFileData {
     fileName: fileNameFromPath(document.path),
     color: document.color,
     status: document.status,
+    ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
 
@@ -256,7 +263,7 @@ function updateGraphTreeDocumentEntry(graphTree: GraphTreeResponse | null, previ
       }
 
       changed = true;
-      return buildGraphTreeFile(nextDocument);
+      return buildGraphTreeFile(nextDocument, file);
     });
 
     return changed ? { ...graphNode, files: nextFiles } : graphNode;
@@ -1213,20 +1220,53 @@ function FlowApp() {
     const normalizedHomeBody = homeFormState.body.trim();
     return normalizedHomeBody === "" || normalizedHomeBody === "# Home";
   }, [activeSurface.kind, graphTree?.graphs.length, homeFormState.body]);
+  const tocSourceDocumentId = useMemo(() => {
+    if (activeSurface.kind === "home") {
+      return HOME_THREAD_DOCUMENT_ID;
+    }
+    if (selectedDocumentId !== "") {
+      return selectedDocument !== null && selectedDocument.id === selectedDocumentId ? selectedDocumentId : "";
+    }
+    // A PDF opened in a side panel clears the center document selection. Keep
+    // the index on the document that opened it.
+    if (activeThreadTailId === "" || threadAssetsById[activeThreadTailId]?.kind !== "pdf") {
+      return "";
+    }
+    for (let index = documentThread.length - 1; index >= 0; index -= 1) {
+      const entry = documentThread[index];
+      if (entry === undefined || entry.documentId === activeThreadTailId) continue;
+      if (threadAssetsById[entry.documentId] !== undefined) continue;
+      return entry.documentId;
+    }
+    return "";
+  }, [activeSurface.kind, activeThreadTailId, documentThread, selectedDocument, selectedDocumentId, threadAssetsById]);
   const tocItems = useMemo(() => {
     if (activeSurface.kind === "home") {
-      return generateTOC(homeFormState.body);
+      return generateDocumentTOC(homeFormState.blocks, homeFormState.body);
     }
 
     // Do not show the previous document's headings while the newly selected
     // document is loading. The sidebar should always describe its current
     // document context, not whichever response happened to arrive first.
-    if (selectedDocument === null || selectedDocument.id !== selectedDocumentId) {
+    if (tocSourceDocumentId === "") {
       return [];
     }
-
-    return generateTOC(formState.body);
-  }, [activeSurface.kind, formState.body, homeFormState.body, selectedDocument, selectedDocumentId]);
+    if (tocSourceDocumentId === HOME_THREAD_DOCUMENT_ID) {
+      return generateDocumentTOC(homeFormState.blocks, homeFormState.body);
+    }
+    if (selectedDocument !== null && selectedDocument.id === selectedDocumentId && tocSourceDocumentId === selectedDocumentId) {
+      return generateDocumentTOC(formState.blocks, formState.body);
+    }
+    const sourceFormState = threadFormStates[tocSourceDocumentId];
+    if (sourceFormState !== undefined) {
+      return generateDocumentTOC(sourceFormState.blocks, sourceFormState.body);
+    }
+    const sourceDocument = threadDocumentsById[tocSourceDocumentId];
+    if (sourceDocument !== undefined) {
+      return generateDocumentTOC(sourceDocument.blocks, sourceDocument.body);
+    }
+    return [];
+  }, [activeSurface.kind, formState.blocks, formState.body, homeFormState.blocks, homeFormState.body, selectedDocument, selectedDocumentId, threadDocumentsById, threadFormStates, tocSourceDocumentId]);
   useEffect(() => {
     documentThreadRef.current = documentThread;
   }, [documentThread]);
@@ -3877,6 +3917,31 @@ function FlowApp() {
   }, []);
 
   const handleTOCNavigate = useCallback((itemId: string): void => {
+    const item = tocItems.find((entry) => entry.id === itemId);
+    if ((item?.kind === "attachment" || item?.kind === "highlight") && item.url !== undefined) {
+      const activeAsset = selectedDocumentId === "" ? threadAssetsById[activeThreadDocumentId] : undefined;
+      if (activeAsset?.kind === "pdf" && activeAsset.href === item.url) {
+        requestAttachmentFocus({
+          documentId: activeAsset.id,
+          url: item.url,
+          index: item.attachmentIndex ?? 0,
+          ...(item.kind === "highlight" && item.highlightId !== undefined ? { highlightId: item.highlightId } : {}),
+        });
+        return;
+      }
+      const documentId = activeSurface.kind === "home"
+        ? HOME_THREAD_DOCUMENT_ID
+        : selectedDocumentId !== ""
+          ? selectedDocumentId
+          : tocSourceDocumentId;
+      requestAttachmentFocus({
+        documentId,
+        url: item.url,
+        index: item.attachmentIndex ?? 0,
+        ...(item.kind === "highlight" && item.highlightId !== undefined ? { highlightId: item.highlightId } : {}),
+      });
+      return;
+    }
     if (activeSurface.kind === "home" || selectedDocument !== null) {
       setEditorScrollTarget(itemId);
       return;
@@ -3886,7 +3951,19 @@ function FlowApp() {
     if (element) {
       element.scrollIntoView({ behavior: "smooth" });
     }
-  }, [activeSurface, selectedDocument]);
+  }, [activeSurface, activeThreadDocumentId, selectedDocument, selectedDocumentId, threadAssetsById, tocItems, tocSourceDocumentId]);
+
+  const handleOpenDocumentAttachment = useCallback((documentId: string, graphPath: string, attachment: GraphTreeAttachmentData): void => {
+    requestAttachmentFocus({
+      documentId,
+      url: attachment.url,
+      index: attachment.index ?? 0,
+    });
+    if (selectedDocumentId === documentId) {
+      return;
+    }
+    void openDocumentInCenter(documentId, graphPath);
+  }, [selectedDocumentId]);
 
   async function updateWorkspaceSettings(payload: {
     appearance?: "light" | "dark" | "system";
@@ -6407,6 +6484,7 @@ function FlowApp() {
             tocItems={tocItems}
             onBackToContent={handleBackToContentTree}
             onNavigateTOC={handleTOCNavigate}
+            onOpenDocumentAttachment={handleOpenDocumentAttachment}
             onShowTOC={handleShowSidebarTOC}
             revealGraphPath={treeRevealGraphPath}
             onGraphRevealed={handleGraphRevealed}

@@ -19,14 +19,15 @@ import type { API, BlockAPI, ToolConfig } from '@editorjs/editorjs'
 
 import type { FlowBlock } from '../../../blockEditor/markdownCodec'
 import {
-  BLOCK_INDENT_STEP_REM,
   MAX_BLOCK_INDENT,
+  NESTING_INDENT_PX,
+  NESTING_MARKER_REM,
   normalizeBlockIndent,
 } from '../../../blockEditor/blockIndent'
 import { isTabKey } from './keyboard'
 
 // Re-exported so the tune stays the one place callers reach for its rules.
-export { BLOCK_INDENT_STEP_REM, MAX_BLOCK_INDENT, normalizeBlockIndent }
+export { MAX_BLOCK_INDENT, NESTING_INDENT_PX, NESTING_MARKER_REM, normalizeBlockIndent }
 
 const INDENT_VARIABLE = '--flow-block-indent'
 
@@ -42,7 +43,13 @@ export function applyBlockIndent(content: HTMLElement, indent: number): void {
   if (level === 0) {
     content.style.removeProperty(INDENT_VARIABLE)
   } else {
-    content.style.setProperty(INDENT_VARIABLE, `${level * BLOCK_INDENT_STEP_REM}rem`)
+    // The list's nesting rhythm plus its marker column: a nested block then
+    // starts on the same column as the text of an item at that depth, so it
+    // reads as part of the list instead of a line of its own.
+    content.style.setProperty(
+      INDENT_VARIABLE,
+      `calc(${level * NESTING_INDENT_PX}px + ${NESTING_MARKER_REM}rem)`,
+    )
   }
   content.dataset.flowIndent = String(level)
 }
@@ -66,6 +73,50 @@ const CODE_EDITOR = 'textarea.flow-code-input'
  * restructure the block behind a dismissed suggestion list.
  */
 const OPEN_REFERENCE_PICKER = '.flow-reference-autocomplete:not([hidden])'
+
+/** A block's rendered level: a list item's `depth`, or its `flowIndent`. */
+function renderedLevel(block: HTMLElement): number {
+  const item = block.querySelector<HTMLElement>(':scope > .ce-block__content .flow-list-item')
+  if (item !== null) return normalizeBlockIndent(item.dataset.depth)
+  return normalizeBlockIndent(block.querySelector<HTMLElement>(':scope > .ce-block__content')?.dataset.flowIndent)
+}
+
+/**
+ * The level Tab (`delta > 0`) or Shift+Tab gives a block, the way an outliner
+ * does it: Tab puts the block under the block above it, so its new level is the
+ * level above plus one — not simply one step past where it already was. An
+ * image after a top-level item therefore lands at level 1, and the same image
+ * after a level-1 block lands at level 2.
+ *
+ * A block that already sits at the level under the block above (its first
+ * child) has nowhere to go, so Tab leaves it alone; Shift+Tab always takes one
+ * level off. Null means "no change or not ours".
+ */
+export function nextBlockIndent(
+  holder: HTMLElement,
+  block: HTMLElement,
+  delta: number,
+): { block: HTMLElement; content: HTMLElement; from: number; to: number } | null {
+  const content = block.querySelector<HTMLElement>(':scope > .ce-block__content')
+  if (content === null) return null
+  const from = normalizeBlockIndent(content.dataset.flowIndent)
+
+  if (delta < 0) {
+    const to = from - 1
+    if (to < 0) return null
+    return { block, content, from, to }
+  }
+
+  const blocks = Array.from(holder.querySelectorAll<HTMLElement>('.ce-block'))
+  const index = blocks.indexOf(block)
+  // Nothing above it: there is no block to become a child of.
+  if (index <= 0) return null
+  const to = normalizeBlockIndent(renderedLevel(blocks[index - 1]) + 1)
+  // Tab only ever nest deeper. A first child (already at that level) and a
+  // block above a shallower one both keep their place.
+  if (to <= from) return null
+  return { block, content, from, to }
+}
 
 /**
  * What a Tab / Shift+Tab press should do to the block under the caret.
@@ -96,10 +147,7 @@ export function resolveBlockIndentKey(
   if (target.closest(STRUCTURAL_NESTING) !== null) return null
   if (target.closest(CODE_EDITOR) !== null) return null
 
-  const from = normalizeBlockIndent(content.dataset.flowIndent)
-  const to = normalizeBlockIndent(from + (event.shiftKey ? -1 : 1))
-  if (to === from) return null
-  return { block, content, from, to }
+  return nextBlockIndent(holder, block, event.shiftKey ? -1 : 1)
 }
 
 /**

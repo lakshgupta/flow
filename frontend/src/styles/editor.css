@@ -1151,6 +1151,19 @@
   overflow: hidden;
 }
 
+/* The PDF panel uses the same reader as the editor block, so the pages fill
+   the panel and text stays selectable and highlightable. */
+.thread-panel-asset-body-pdf {
+  display: flex;
+  flex-direction: column;
+  min-height: 28rem;
+}
+
+.thread-panel-asset-body-pdf > .flow-pdf-reader {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .thread-panel-asset-frame {
   width: 100%;
   height: 100%;
@@ -2271,7 +2284,78 @@
    `--flow-block-indent` on the block's content column, so the block shifts
    right inside the reading measure instead of changing its width. */
 .flow-editor-content .ce-block__content {
+  position: relative;
   padding-inline-start: var(--flow-block-indent, 0);
+}
+
+/* The image tool pins its caption to the column with `position: absolute;
+   left: 0`, so the caption ignored the padding above: an indented picture
+   moved right and its caption stayed on the old column. Give the caption the
+   same offset, and let it end at the column's right edge. */
+.flow-editor-content .image-tool__caption {
+  inset-inline-start: var(--flow-block-indent, 0);
+  inset-inline-end: 0;
+  width: auto;
+}
+
+/* A block with no text (image, diagram, PDF, divider) reached with the arrow
+   keys or the mouse. The outline reads as a selection, not as editor focus; the
+   blinking caret in front of the block is where a typed character goes, so the
+   writer sees that text is possible there. */
+.flow-editor-content .ce-block.flow-block-selected > .ce-block__content {
+  position: relative;
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.flow-editor-content .ce-block.flow-block-selected > .ce-block__content::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--foreground);
+  animation: flow-block-caret-blink 1s steps(1) infinite;
+  pointer-events: none;
+}
+
+@keyframes flow-block-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The selected block deletes from the keyboard (Backspace, Delete) and from
+   this button, which is the mouse path to the same removal. */
+.flow-editor-content .flow-block-delete {
+  position: absolute;
+  top: -0.7rem;
+  inset-inline-end: -0.7rem;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  color: var(--muted-foreground);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 12%, transparent);
+  cursor: pointer;
+}
+
+.flow-editor-content .flow-block-delete:hover {
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+
+.flow-editor-content .flow-block-delete:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* Image resize grip: a corner handle inside the image container, visible on
@@ -2315,6 +2399,44 @@
 }
 
 .flow-editor-content .flow-image-resize:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* A picture inside a block's text (an image in a list item) resizes through a
+   grip of its own: that picture has no block and no tune, so the grip sits in
+   the block's content column, over the picture's bottom-right corner. It shows
+   while the pointer is on the picture, and never enters the editable text. */
+.flow-editor-content .flow-inline-image-resize {
+  position: absolute;
+  z-index: 4;
+  display: none;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.flow-editor-content .flow-inline-image-resize[data-visible="true"] {
+  display: block;
+}
+
+.flow-editor-content .flow-inline-image-resize::after {
+  content: "";
+  position: absolute;
+  right: 0.2rem;
+  bottom: 0.2rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-right: 2px solid color-mix(in srgb, var(--foreground) 65%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--foreground) 65%, transparent);
+  border-bottom-right-radius: 2px;
+}
+
+.flow-editor-content .flow-inline-image-resize:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -2818,59 +2940,216 @@
 
 .flow-editor-content .cdx-attaches__download-button {
   color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.flow-editor-content .cdx-attaches__download-button:hover,
+.flow-editor-content .cdx-attaches__download-button:focus-visible {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* The attaches tool renders this button only for a block with no file: it is
+   the way to choose one, so it must look like a control, not like text. */
+.flow-editor-content .cdx-attaches__button {
+  padding: 0.5rem 0.75rem;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.flow-editor-content .cdx-attaches__button:hover {
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
 }
 
 .flow-pdf-block {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.flow-pdf-block:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
 }
 
 .flow-pdf-block-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
+.flow-pdf-block-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.flow-pdf-block-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  flex: 0 0 auto;
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.flow-pdf-block-kind svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
 .flow-pdf-block-name {
+  overflow: hidden;
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .flow-pdf-block-actions {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.15rem;
 }
 
-.flow-pdf-block-toggle,
-.flow-pdf-block-open {
-  padding: 0.24rem 0.58rem;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--foreground);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+/* Shared ghost icon button for the PDF header, reader toolbar and overlays. */
+.flow-pdf-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--muted-foreground);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--popover) 90%, transparent);
+  background: transparent;
   cursor: pointer;
+  text-decoration: none;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
-.flow-pdf-block-toggle:hover,
-.flow-pdf-block-open:hover {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+.flow-pdf-icon-button svg {
+  width: 1rem;
+  height: 1rem;
+  pointer-events: none;
 }
 
-.flow-pdf-block-download,
+.flow-pdf-icon-button:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.flow-pdf-icon-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.flow-pdf-icon-button-accent {
+  color: var(--accent-foreground);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.flow-pdf-icon-button-accent:hover {
+  color: var(--accent-foreground);
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+}
+
+.flow-pdf-icon-button-danger {
+  color: var(--destructive);
+}
+
+.flow-pdf-icon-button-danger:hover {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.flow-pdf-icon-button-xs {
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: var(--radius-sm);
+}
+
+.flow-pdf-icon-button-xs svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.flow-pdf-block-choose {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.flow-pdf-block-choose:hover {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+/* The real input stays out of sight: the empty state's button opens it, so the
+   block shows a control a reader recognises instead of the browser's raw
+   "Choose File / No file chosen" text. */
 .flow-pdf-block-picker {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+.flow-pdf-block-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed color-mix(in srgb, var(--border) 95%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
   font-size: var(--text-xs);
   color: var(--muted-foreground);
+}
+
+.flow-pdf-block-status {
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+.flow-pdf-block-upload-error {
+  font-size: var(--text-xs);
+  color: var(--destructive);
+}
+
+.flow-pdf-block.is-dragging {
+  outline: 2px dashed color-mix(in srgb, var(--primary) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
 }
 
 /* The lazy reader renders nothing until the block is expanded. */
@@ -2878,12 +3157,365 @@
   display: none;
 }
 
-.flow-pdf-block-embed {
+/* The reader: pdf.js draws each page, so its pages, text layer and highlights
+   need the layout a page viewer expects. The scroll box owns the stored height
+   (`PDF_DEFAULT_HEIGHT` until the grip moves it). */
+.flow-pdf-reader {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+/* Panel mode: the reader fills its host instead of storing a pixel height. */
+.flow-pdf-reader-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.flow-pdf-reader-fill .flow-pdf-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.flow-pdf-reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  min-height: 1.95rem;
+  padding: 0.18rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+.flow-pdf-zoom-button {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: var(--radius-pill);
+}
+
+.flow-pdf-zoom-label {
+  min-width: 2.8rem;
+  padding: 0 0.15rem;
+  text-align: center;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.flow-pdf-scroll {
+  overflow: auto;
+  padding: 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.flow-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+
+.flow-pdf-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 0 0 auto;
+  background: #fff;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--foreground) 14%, transparent);
+}
+
+/* The painted page is the bottom layer. Keep it out of hit testing so the text
+   layer above always receives the pointer, even on engines that composite the
+   canvas separately. */
+.flow-pdf-page-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
   width: 100%;
-  height: 32rem;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  height: 100%;
+  pointer-events: none;
+  /* Keep the accelerated canvas in its own layer below the text and highlight
+     layers on WebKit, where an unpromoted overlay can otherwise be covered. */
+  transform: translateZ(0);
+}
+
+/* The text layer is invisible text over the canvas: selecting it is what makes
+   a highlight possible. These rules follow pdf.js's own text-layer stylesheet,
+   including marked-content wrappers, so spans line up with the painted glyphs. */
+.flow-pdf-text-layer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  user-select: text;
+  -webkit-user-select: text;
+  transform: translateZ(0);
+}
+
+.flow-pdf-text-layer span,
+.flow-pdf-text-layer br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.flow-pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.flow-pdf-text-layer > :not(.markedContent),
+.flow-pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.flow-pdf-text-layer span[role="img"] {
+  user-select: none;
+  cursor: default;
+}
+
+.flow-pdf-reader .flow-pdf-text-layer ::selection {
+  background: rgba(96, 165, 250, 0.35);
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+  color: transparent;
+}
+
+/* Above the text layer: a highlight is a thing you click (to open its note),
+   while the text layer keeps the rest of the page selectable. */
+.flow-pdf-highlight-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  transform: translateZ(0);
+}
+
+.flow-pdf-highlight {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 2px;
+  background: rgba(242, 201, 76, 0.55);
+  background: color-mix(in srgb, #f2c94c 55%, transparent);
+}
+
+.flow-pdf-highlight[data-color="green"] {
+  background: rgba(111, 207, 151, 0.55);
+  background: color-mix(in srgb, #6fcf97 55%, transparent);
+}
+
+.flow-pdf-highlight[data-color="blue"] {
+  background: rgba(127, 179, 232, 0.55);
+  background: color-mix(in srgb, #7fb3e8 55%, transparent);
+}
+
+.flow-pdf-note-input {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.45rem 0.55rem;
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--input) 85%, transparent);
   border-radius: var(--radius-md);
   background: var(--background);
+  resize: vertical;
+}
+
+.flow-pdf-note-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.flow-pdf-note-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.flow-pdf-highlight-flash {
+  animation: flow-pdf-flash 0.9s ease-in-out;
+}
+
+@keyframes flow-pdf-flash {
+  0%,
+  100% {
+    box-shadow: none;
+  }
+  50% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 70%, transparent);
+  }
+}
+
+.flow-pdf-selection-bar {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
+}
+
+.flow-pdf-selection-bar[hidden] {
+  display: none;
+}
+
+.flow-pdf-highlight-color {
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: outline-color var(--dur-fast) var(--ease-out);
+}
+
+.flow-pdf-highlight-color:hover,
+.flow-pdf-highlight-color:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+  outline-offset: 2px;
+}
+
+.flow-pdf-comment-button {
+  width: 1.55rem;
+  height: 1.55rem;
+  margin-inline-start: 0.1rem;
+  border-radius: var(--radius-pill);
+}
+
+.flow-pdf-highlight-color[data-color="amber"] {
+  background: #f2c94c;
+}
+
+.flow-pdf-highlight-color[data-color="green"] {
+  background: #6fcf97;
+}
+
+.flow-pdf-highlight-color[data-color="blue"] {
+  background: #7fb3e8;
+}
+
+.flow-pdf-highlight-popover {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: min(17rem, 75%);
+  max-width: 17rem;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow-float);
+}
+
+.flow-pdf-highlight-quote {
+  margin: 0;
+  padding-inline-start: 0.5rem;
+  border-left: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.flow-pdf-highlight-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.flow-pdf-highlight-save,
+.flow-pdf-highlight-delete {
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: var(--radius-pill);
+}
+
+.flow-pdf-height-grip {
+  align-self: center;
+  width: 3rem;
+  height: 0.85rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.flow-pdf-height-grip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 2.35rem;
+  height: 0.22rem;
+  margin-left: -1.18rem;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.flow-pdf-height-grip:hover::after,
+.flow-pdf-height-grip:focus-visible::after {
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+
+.flow-pdf-height-grip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.flow-pdf-error {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
+
+.flow-pdf-error p {
+  margin: 0;
 }
 
 .flow-command-block {

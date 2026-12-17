@@ -67,7 +67,6 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
   const graphColor = graphDirectoryColorHex(node.data.graphColor);
   const nodeWidth = node.data.width ?? 288;
   const nodeHeight = node.data.height ?? 130;
-  const splitExpandedNode = node.data.isExpanded;
   const [contentEditor, setContentEditor] = useState<
     | { status: "loading" }
     | { status: "editing"; body: string; originalBody: string; baseUpdatedAt?: string }
@@ -75,6 +74,8 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
     | null
   >(null);
   const isEditingContent = contentEditor !== null;
+  const isCircle = node.data.shape === "circle";
+  const splitExpandedNode = node.data.isExpanded && !isCircle;
   const nodeStyle = {
     ...(graphColor ? ({ "--graph-node-color": graphColor } as CSSProperties) : {}),
     width: `${nodeWidth}px`,
@@ -104,7 +105,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
     setContentEditor(null);
   }, [contentEditor, handlers, node.id]);
 
-  const contentEditButton = node.data.type === "command" ? null : (
+  const contentEditButton = node.data.type === "command" || isCircle ? null : (
     <button
       type="button"
       className="graph-canvas-node-edit-content"
@@ -120,6 +121,25 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
       <Pencil size={12} />
     </button>
   );
+  const statusSelect = node.data.type === "task" ? (
+    <select
+      className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
+      value={node.data.status ?? ""}
+      onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      aria-label={`Status for ${node.data.title}`}
+    >
+      <option value="">No status</option>
+      {TASK_STATUS_OPTIONS.map((status) => (
+        <option key={status} value={status}>{status}</option>
+      ))}
+      {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
+        <option value={node.data.status}>{node.data.status}</option>
+      ) : null}
+    </select>
+  ) : null;
   return (
     <>
       <div
@@ -131,7 +151,8 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
             "graph-canvas-node",
             `graph-canvas-node-${graphCanvasTypeClassName(node.data.type)}`,
             graphColor ? "graph-canvas-node-tinted" : "",
-            node.data.isExpanded ? "graph-canvas-node-expanded" : "",
+            isCircle ? "graph-canvas-node-circle" : "",
+            node.data.isExpanded && !isCircle ? "graph-canvas-node-expanded" : "",
             splitExpandedNode ? "graph-canvas-node-split" : "",
             node.data.isCanvasSelected ? "graph-canvas-node-selected" : "",
             node.data.isPanelDocument ? "graph-canvas-node-panel" : "",
@@ -159,25 +180,8 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                     onDoubleClick={(event) => event.stopPropagation()}
                     aria-label={`Title for ${node.data.title}`}
                   />
-                  {node.data.type === "task" ? (
-                    <select
-                      className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
-                      value={node.data.status ?? ""}
-                      onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                      aria-label={`Status for ${node.data.title}`}
-                    >
-                      <option value="">No status</option>
-                      {TASK_STATUS_OPTIONS.map((status) => (
-                        <option key={status} value={status}>{status}</option>
-                      ))}
-                      {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
-                        <option value={node.data.status}>{node.data.status}</option>
-                      ) : null}
-                    </select>
-                  ) : null}
+                  {statusSelect}
+                  <span className="graph-canvas-node-graph">{node.data.graph}</span>
                   {contentEditButton}
                 </div>
                 <input
@@ -245,29 +249,20 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
               </section>
               <section className="graph-canvas-node-expansion" aria-hidden="true" />
             </>
+          ) : isCircle ? (
+            <>
+              <div className="graph-canvas-node-topline">
+                <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
+                {statusSelect}
+              </div>
+              <strong className="graph-canvas-node-title">{node.data.title}</strong>
+              <span className="graph-canvas-node-graph">{node.data.graph}</span>
+            </>
           ) : (
             <>
               <div className="graph-canvas-node-topline">
                 <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
-                {node.data.type === "task" ? (
-                  <select
-                    className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
-                    value={node.data.status ?? ""}
-                    onChange={(event) => onNodeStatusChange(node.id, event.target.value)}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => event.stopPropagation()}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                    aria-label={`Status for ${node.data.title}`}
-                  >
-                    <option value="">No status</option>
-                    {TASK_STATUS_OPTIONS.map((status) => (
-                      <option key={status} value={status}>{status}</option>
-                    ))}
-                    {(node.data.status ?? "").trim() !== "" && !TASK_STATUS_OPTIONS.includes(node.data.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
-                      <option value={node.data.status}>{node.data.status}</option>
-                    ) : null}
-                  </select>
-                ) : null}
+                {statusSelect}
                 <span className="graph-canvas-node-graph">{node.data.graph}</span>
                 {contentEditButton}
               </div>

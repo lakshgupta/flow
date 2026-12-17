@@ -3530,6 +3530,20 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
   outline: none;
 }
 
+/* A picture nested in an item's own text: it sits under the text inside the
+   same block, so the item keeps its marker and stays one list row. It stays
+   inline-block on purpose: a block-level picture inside the editable text has
+   no caret position in front of it, so text typed before it jumped after it.
+   The `<br>` the insert writes before the picture still puts it on its own
+   line. */
+.flow-list-item-text img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.35rem 0 0.15rem;
+  border-radius: var(--radius-sm);
+}
+
 .flow-list-item--checked .flow-list-item-text {
   color: var(--muted-foreground);
   text-decoration: line-through;
@@ -4664,7 +4678,41 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 }
 
 .graph-canvas-node-command:not(.graph-canvas-node-tinted) {
-  background: var(--card);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+}
+
+.graph-canvas-node-circle {
+  border-radius: 50%;
+  padding: 0.85rem;
+  align-content: center;
+  justify-items: center;
+  gap: 0.3rem;
+  text-align: center;
+}
+
+.graph-canvas-node-circle .graph-canvas-node-topline {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.graph-canvas-node-circle .graph-canvas-node-badge {
+  min-width: 0;
+}
+
+.graph-canvas-node-circle .graph-canvas-node-title {
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  -webkit-line-clamp: 3;
+}
+
+.graph-canvas-node-circle .graph-canvas-node-graph {
+  max-width: 100%;
+}
+
+.graph-canvas-node-circle select.graph-canvas-node-status {
+  max-width: 6rem;
 }
 
 .graph-canvas-node-selected {
@@ -4682,12 +4730,18 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .graph-canvas-node-badge,
 .graph-canvas-node-file,
 .graph-canvas-node-graph {
   color: var(--ink-soft);
+}
+
+.graph-canvas-node-command .graph-canvas-node-badge {
+  background: var(--badge-bg);
+  color: var(--badge-fg);
 }
 
 .graph-canvas-node-badge {
@@ -4778,9 +4832,21 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
   font-size: var(--text-xs);
 }
 
+.graph-canvas-node-graph {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .graph-canvas-node-title {
   font-size: 1rem;
   line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .graph-canvas-node-description {
@@ -5789,6 +5855,10 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
   font-size: var(--text-sm);
   line-height: 1.25;
   display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0.25rem 0;
   border-radius: var(--radius);
   transition: background-color 0.15s ease;
@@ -5796,6 +5866,85 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 
 .toc-link:hover {
   background-color: var(--accent);
+}
+
+.toc-attachment .toc-link {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.toc-highlight .toc-link {
+  position: relative;
+  padding-left: 0.75rem;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: var(--text-xs);
+}
+
+.sidebar-toc-content .toc-highlight .toc-link {
+  padding-left: 0.8rem;
+}
+
+.toc-highlight .toc-link::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.22rem;
+  bottom: 0.22rem;
+  width: 3px;
+  border-radius: var(--radius-pill, 999px);
+  background: #f2c94c;
+}
+
+.toc-highlight[data-highlight-color="green"] .toc-link::before {
+  background: #6fcf97;
+}
+
+.toc-highlight[data-highlight-color="blue"] .toc-link::before {
+  background: #7fb3e8;
+}
+
+.toc-attachment .toc-link:hover,
+.toc-highlight .toc-link:hover {
+  color: var(--foreground);
+}
+
+/* Attachment links nested under their node in the content tree. */
+.graph-attachment-row {
+  min-width: 0;
+}
+
+.graph-attachment-link {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph-attachment-link:hover,
+.graph-attachment-link:focus-visible {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.graph-attachment-link svg {
+  flex: none;
+}
+
+.graph-attachment-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toc-level-1 {

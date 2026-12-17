@@ -115,9 +115,15 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     image: {
       class: ImageTool,
       // Only the image tool carries a width, so the resize tune is attached
-      // per tool instead of globally.
-      tunes: ['flowImageSize'],
+      // per tool instead of globally. An explicit list replaces the global
+      // tune set for this tool, so the globals it needs are named again:
+      // without `flowIndent` a nested image drew its level but never saved it.
+      tunes: ['flowImageSize', 'flowIndent', 'flowBlock'],
       config: {
+        // A caption is optional, not a required field: a new image (and an
+        // image inside a list) shows no caption row at all, while an image that
+        // already carries one keeps it and can hide it from the settings menu.
+        features: { caption: 'optional' as const },
         uploader: {
           async uploadByFile(file: File) {
             return { success: 1, file: { url: await uploadFile(file) } }

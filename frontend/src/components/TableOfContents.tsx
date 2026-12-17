@@ -1,10 +1,8 @@
 import React from "react";
 
-export interface TOCItem {
-  level: number;
-  text: string;
-  id: string;
-}
+import type { TOCItem } from "../lib/tocIndex";
+
+export type { TOCItem };
 
 export interface TableOfContentsProps {
   items: TOCItem[];
@@ -35,13 +33,15 @@ export function TableOfContents({ items, onNavigate, emptyMessage = "No headings
       <ul className="toc-list">
         {items.map((item, index) => (
           <li
-            key={index}
-            className={`toc-item toc-level-${item.level}`}
+            key={item.id || index}
+            className={`toc-item toc-level-${item.level}${item.kind ? ` toc-${item.kind}` : ""}`}
+            data-highlight-color={item.kind === "highlight" ? item.highlightColor ?? "amber" : undefined}
             style={{ marginLeft: `${depths[index] * 1}rem` }}
           >
             <button
               type="button"
               className="toc-link"
+              title={item.fullText ?? item.text}
               onClick={() => onNavigate(item.id)}
             >
               {item.text}

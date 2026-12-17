@@ -54,6 +54,9 @@ func serializeBlocks(blocks []Block) string {
 			if width := imageWidthLevel(block); width > 0 {
 				rendered = imageWidthMarker(width) + "\n" + rendered
 			}
+			if annotations, ok := pdfAnnotationsMarker(block.Data); ok {
+				rendered = annotations + "\n" + rendered
+			}
 			if level := blockIndentLevel(block); level > 0 {
 				rendered = indentMarker(level) + "\n" + rendered
 			}

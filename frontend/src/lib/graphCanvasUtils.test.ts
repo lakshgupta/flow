@@ -2,6 +2,7 @@ import type { Node } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 
 import {
+  CANVAS_CIRCLE_NODE_SIZE,
   CANVAS_NODE_H,
   CANVAS_NODE_W,
   applyEdgeTypeFixTags,
@@ -12,6 +13,7 @@ import {
   graphCanvasEdgeViolationSeverity,
   graphCanvasEdgeViolations,
   graphCanvasEdgeVisualState,
+  graphCanvasTypeLabel,
   intersectingGraphCanvasNodeIds,
 } from "./graphCanvasUtils";
 import type { EdgeTypeViolation, GraphCanvasEdgePayload, GraphCanvasFlowNodeData, GraphCanvasResponse } from "../types";
@@ -417,5 +419,39 @@ describe("buildGraphCanvasFlowNodes", () => {
 
     expect(nodes).toHaveLength(1);
     expect(nodes[0].data.graphColor).toBe("amber");
+  });
+
+  it("keeps circle shapes and uses square circle dimensions", () => {
+    const nodes = buildGraphCanvasFlowNodes(
+      { ...graphCanvasData, nodes: [{ ...graphCanvasData.nodes[0], id: "note-ref", shape: "circle" }] },
+      {},
+      "",
+      "",
+      {},
+    );
+
+    expect(nodes[0].data.shape).toBe("circle");
+    expect(nodes[0].width).toBe(CANVAS_CIRCLE_NODE_SIZE);
+    expect(nodes[0].height).toBe(CANVAS_CIRCLE_NODE_SIZE);
+    expect(nodes[0].data.isExpanded).toBe(false);
+    expect(nodes[0].data.label).toBeNull();
+  });
+
+  it("treats any non-default size as expanded", () => {
+    const nodes = buildGraphCanvasFlowNodes(
+      { ...graphCanvasData, nodes: [{ ...graphCanvasData.nodes[0], width: 200, height: 100 }] },
+      {},
+      "",
+      "",
+      {},
+    );
+
+    expect(nodes[0].data.isExpanded).toBe(true);
+  });
+
+  it("labels unknown node types as notes", () => {
+    expect(graphCanvasTypeLabel("mystery")).toBe("Note");
+    expect(graphCanvasTypeLabel("command")).toBe("Cmd");
+    expect(graphCanvasTypeLabel("task")).toBe("Task");
   });
 });

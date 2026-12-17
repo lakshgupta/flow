@@ -128,6 +128,25 @@ describe('createFlowEditorTools', () => {
     expect(header.inlineToolbar).toBe(true)
   })
 
+  it('makes the image caption optional instead of a required field', () => {
+    // `/image` inside a list item must land in the list without a caption row
+    // taking the space of the item's text.
+    const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
+    const image = tools['image'] as { config?: { features?: { caption?: unknown } } }
+    expect(image.config?.features?.caption).toBe('optional')
+  })
+
+  it('keeps the global tunes on the image tool', () => {
+    // A tool that names its own `tunes` list gets only those tunes. The image
+    // must name the ones every other block gets: `flowIndent` stores the level
+    // that nests it under a list item, `flowBlock` its block identity.
+    const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
+    const image = tools['image'] as { tunes?: string[] }
+    expect(image.tunes).toContain('flowImageSize')
+    expect(image.tunes).toContain('flowIndent')
+    expect(image.tunes).toContain('flowBlock')
+  })
+
   it('registers one list-item tool and no tree-list tools', () => {
     const tools = createFlowEditorTools({ getDocumentPath: () => 'data/home.md', referenceDocuments: [] })
     expect(Object.keys(tools)).toContain('list-item')

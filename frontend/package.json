@@ -1,6 +1,6 @@
 {
   "name": "flow-frontend",
-  "version": "0.12.3",
+  "version": "0.12.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -36,6 +36,7 @@
     "markdown-it": "^15.0.0",
     "markdown-it-anchor": "^9.2.1",
     "mermaid": "^11.17.0",
+    "pdfjs-dist": "^5.7.284",
     "prismjs": "^1.30.0",
     "radix-ui": "^1.6.7",
     "react": "^19.2.8",

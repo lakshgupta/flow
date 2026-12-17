@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lex/flow/internal/blockjson"
 	"github.com/lex/flow/internal/searchquery"
 )
 
@@ -83,6 +84,16 @@ type GraphTreeFile struct {
 	ParseError string
 	// Status is the task lifecycle status for task documents and empty otherwise.
 	Status string
+	// Attachments lists the PDF and file links embedded in the document body.
+	Attachments []GraphTreeAttachment
+}
+
+// GraphTreeAttachment is one embedded asset link in a document, in body order.
+type GraphTreeAttachment struct {
+	Name  string
+	URL   string
+	Kind  string
+	Index int
 }
 
 type DocumentParseFailure struct {
@@ -177,9 +188,9 @@ func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
 	defer release()
 
 	rows, err := database.Query(
-		`SELECT id, type, graph, title, path, '' AS parse_error, task_status FROM documents WHERE graph != ''
+		`SELECT id, type, graph, title, path, '' AS parse_error, task_status, body_text FROM documents WHERE graph != ''
 		 UNION ALL
-		 SELECT id, type, graph, title, path, parse_error, '' AS task_status FROM parse_failures WHERE graph != ''
+		 SELECT id, type, graph, title, path, parse_error, '' AS task_status, '' AS body_text FROM parse_failures WHERE graph != ''
 		 ORDER BY graph, path`,
 	)
 	if err != nil {
@@ -190,10 +201,12 @@ func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
 	files := []GraphTreeFile{}
 	for rows.Next() {
 		var file GraphTreeFile
-		if err := rows.Scan(&file.ID, &file.Type, &file.Graph, &file.Title, &file.Path, &file.ParseError, &file.Status); err != nil {
+		var bodyText string
+		if err := rows.Scan(&file.ID, &file.Type, &file.Graph, &file.Title, &file.Path, &file.ParseError, &file.Status, &bodyText); err != nil {
 			return nil, fmt.Errorf("scan graph tree file: %w", err)
 		}
 		file.FileName = filepath.Base(file.Path)
+		file.Attachments = extractGraphTreeAttachments(bodyText)
 		files = append(files, file)
 	}
 	if err := rows.Err(); err != nil {
@@ -201,6 +214,78 @@ func ReadGraphTreeFiles(indexPath string) ([]GraphTreeFile, error) {
 	}
 
 	return files, nil
+}
+
+func extractGraphTreeAttachments(bodyText string) []GraphTreeAttachment {
+	if strings.TrimSpace(bodyText) == "" {
+		return nil
+	}
+	blocks := blockjson.MarkdownToBlocks(bodyText)
+	attachments := []GraphTreeAttachment{}
+	occurrences := map[string]int{}
+	for _, block := range blocks {
+		var name, url, kind string
+		switch block.Type {
+		case "pdf":
+			url = blockDataString(block.Data, "url")
+			name = blockDataString(block.Data, "name")
+			kind = "pdf"
+		case "attachment":
+			file := blockDataMap(block.Data, "file")
+			url = blockDataString(file, "url")
+			name = blockDataString(file, "name")
+			if name == "" {
+				name = blockDataString(block.Data, "title")
+			}
+			kind = "attachment"
+		default:
+			continue
+		}
+		if strings.TrimSpace(url) == "" {
+			continue
+		}
+		if strings.TrimSpace(name) == "" {
+			name = filepath.Base(url)
+		}
+		index := occurrences[url]
+		occurrences[url] = index + 1
+		attachments = append(attachments, GraphTreeAttachment{
+			Name:  strings.TrimSpace(name),
+			URL:   url,
+			Kind:  kind,
+			Index: index,
+		})
+	}
+	if len(attachments) == 0 {
+		return nil
+	}
+	return attachments
+}
+
+func blockDataString(data map[string]any, key string) string {
+	if data == nil {
+		return ""
+	}
+	value, _ := data[key].(string)
+	return value
+}
+
+func blockDataMap(data map[string]any, key string) map[string]any {
+	if data == nil {
+		return nil
+	}
+	switch value := data[key].(type) {
+	case map[string]any:
+		return value
+	case map[string]string:
+		converted := make(map[string]any, len(value))
+		for field, fieldValue := range value {
+			converted[field] = fieldValue
+		}
+		return converted
+	default:
+		return nil
+	}
 }
 
 func ReadDocumentParseFailureWorkspace(indexPath string, flowPath string, id string) (DocumentParseFailure, bool, error) {

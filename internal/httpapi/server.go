@@ -161,6 +161,13 @@ type graphTreeNodeResponse struct {
 	Files        []graphTreeFileResponse `json:"files"`
 }
 
+type graphTreeAttachmentResponse struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Kind  string `json:"kind"`
+	Index int    `json:"index,omitempty"`
+}
+
 type graphTreeFileResponse struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -169,6 +176,8 @@ type graphTreeFileResponse struct {
 	FileName string `json:"fileName"`
 	// Status is the task lifecycle status for task documents, omitted otherwise.
 	Status string `json:"status,omitempty"`
+	// Attachments are embedded PDF and file links, omitted when none exist.
+	Attachments []graphTreeAttachmentResponse `json:"attachments,omitempty"`
 }
 
 type graphTreeResponse struct {
@@ -1243,13 +1252,23 @@ func (handler *apiHandler) handleGraphTree(writer http.ResponseWriter, _ *http.R
 		if strings.TrimSpace(file.Graph) == "" {
 			continue
 		}
+		attachments := make([]graphTreeAttachmentResponse, 0, len(file.Attachments))
+		for _, attachment := range file.Attachments {
+			attachments = append(attachments, graphTreeAttachmentResponse{
+				Name:  attachment.Name,
+				URL:   attachment.URL,
+				Kind:  attachment.Kind,
+				Index: attachment.Index,
+			})
+		}
 		filesByGraph[file.Graph] = append(filesByGraph[file.Graph], graphTreeFileResponse{
-			ID:       file.ID,
-			Type:     file.Type,
-			Title:    file.Title,
-			Path:     file.Path,
-			FileName: file.FileName,
-			Status:   file.Status,
+			ID:          file.ID,
+			Type:        file.Type,
+			Title:       file.Title,
+			Path:        file.Path,
+			FileName:    file.FileName,
+			Status:      file.Status,
+			Attachments: attachments,
 		})
 	}
 

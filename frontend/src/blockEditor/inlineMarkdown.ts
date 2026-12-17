@@ -39,6 +39,7 @@
  */
 
 import { inkColorFromStyle, isInkColorValue, isInkStyle } from '../lib/editorInkPalette'
+import { inlineImageHTML, parseInlineImageTag, parseInlineImageWidth } from './imageWidth'
 
 /** Inline markdown AST node (subset of mdast phrasing content we map). */
 type MdastInlineNode = {
@@ -96,6 +97,12 @@ function allowedRawInlineHTML(value: string, state: RawInlineState): string | nu
     return `</${name}>`
   }
 
+  // A picture that was resized inside a block's text carries its width in
+  // inline HTML, because markdown's `![alt](url)` has none (see imageWidth).
+  if (name === 'img') {
+    return parseInlineImageTag(rawAttributes)
+  }
+
   if (name === 'mark') {
     // Highlight is a boolean mark: attributes are not part of the codec's
     // vocabulary, so they are dropped rather than making the tag literal text.
@@ -130,6 +137,12 @@ export function mdastInlineToHTML(node: MdastInlineNode, state: RawInlineState =
     case 'inlineCode':
       // Code spans escape their content verbatim; no nested formatting.
       return `<code>${escapeHTML(node.value ?? '')}</code>`
+    case 'image': {
+      // An image inside an item's text (a picture nested in a list item) is
+      // part of that text, so it stays inline markdown there.
+      const src = (node.url ?? '').replace(/&/g, '&amp;').replace(/"/g, '%22')
+      return `<img src="${src}" alt="${escapeHTML(node.alt ?? '')}">`
+    }
     case 'link': {
       // Escape & and " so the fragment is valid both as innerHTML and when
       // re-serialized by contenteditable (getAttribute returns the decoded
@@ -235,6 +248,15 @@ function convertInlineNode(node: Node): string {
     const href = el.getAttribute('href') ?? ''
     const label = convertChildren(el)
     return `[${label}](${href})`
+  }
+
+  // A picture nested in a list item lives in the item's own text. A resized
+  // one keeps its width as raw inline HTML; markdown's image form has none.
+  if (tagName === 'IMG') {
+    const src = el.getAttribute('src') ?? ''
+    const alt = el.getAttribute('alt') ?? ''
+    const width = parseInlineImageWidth(el.getAttribute('style'))
+    return width === 0 ? `![${alt}](${src})` : inlineImageHTML(src, alt, width)
   }
 
   // Highlight travels as raw inline HTML: markdown has no mark of its own.

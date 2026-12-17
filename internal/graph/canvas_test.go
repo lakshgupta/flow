@@ -126,6 +126,56 @@ func TestBuildGraphCanvasViewProjectsScopedNodesEdgesAndPositions(t *testing.T) 
 	})
 }
 
+func TestBuildGraphCanvasViewMarksCrossGraphTargetsIndependentOfDocumentOrder(t *testing.T) {
+	t.Parallel()
+
+	buildDocuments := func(executionFirst bool) []markdown.WorkspaceDocument {
+		executionSource := markdown.WorkspaceDocument{
+			Path: "data/content/execution/source.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "exec-source", Type: markdown.NoteType, Graph: "execution", Title: "Execution Source"},
+				},
+				Body: "References [[release > Shared]].\n",
+			},
+		}
+		releaseSource := markdown.WorkspaceDocument{
+			Path: "data/content/release/source.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "release-source", Type: markdown.NoteType, Graph: "release", Title: "Release Source"},
+				},
+				Body: "References [[release > Shared]].\n",
+			},
+		}
+		target := markdown.WorkspaceDocument{
+			Path: "data/content/release/shared.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "shared", Type: markdown.NoteType, Graph: "release", Title: "Shared"},
+				},
+			},
+		}
+
+		if executionFirst {
+			return []markdown.WorkspaceDocument{executionSource, releaseSource, target}
+		}
+		return []markdown.WorkspaceDocument{releaseSource, executionSource, target}
+	}
+
+	for _, executionFirst := range []bool{true, false} {
+		view, err := BuildGraphCanvasView(buildDocuments(executionFirst), "execution", nil)
+		if err != nil {
+			t.Fatalf("BuildGraphCanvasView(executionFirst=%v) error = %v", executionFirst, err)
+		}
+
+		shared := graphCanvasNodeByID(t, view.Nodes, "shared")
+		if shared.Shape != "circle" {
+			t.Fatalf("shared.Shape(executionFirst=%v) = %q, want circle", executionFirst, shared.Shape)
+		}
+	}
+}
+
 func TestBuildGraphCanvasViewUsesStablePseudoTopologicalOrderingForCycles(t *testing.T) {
 	t.Parallel()
 

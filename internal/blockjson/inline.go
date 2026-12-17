@@ -267,6 +267,14 @@ func convertHTMLNode(node *htmlNode) string {
 	switch node.tag {
 	case "br":
 		return "  \n"
+	case "img":
+		// A picture inside a list item's text: markdown has an inline image
+		// form, so the export parses back to the same picture. A resized one
+		// keeps its width as raw inline HTML, which has room for it.
+		if inline, ok := inlineImageFromNode(node); ok {
+			return inline
+		}
+		return "![" + node.attrs["alt"] + "](" + node.attrs["src"] + ")"
 	case "b", "strong":
 		return wrapEmphasis(convertHTMLNodes(node.children), "**")
 	case "i", "em":

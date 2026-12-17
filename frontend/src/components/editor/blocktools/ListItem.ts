@@ -4,17 +4,25 @@
  * Bullets, numbered lists, checklists and toggle lists share this tool and a
  * single stored shape: `{ marker, depth, content, checked?, collapsed? }`.
  * `depth` is the item's indentation level; a block's descendants are simply the
- * following blocks with a greater depth, which is what lets every item be an
- * ordinary block (its own settings menu, pin and metadata) while still
+ * following blocks with a greater nesting level, which is what lets every item
+ * be an ordinary block (its own settings menu, pin and metadata) while still
  * round-tripping a normal Markdown list.
  *
+ * Nesting is not list-only: an indented image, table, diagram or PDF carries
+ * its level in the `flowIndent` tune, and {@link blockNestingDepth} reads both.
+ * That makes a nested image a descendant of the item above it — it moves with
+ * the subtree, hides under a collapsed toggle, and ends no list run.
+ *
  * Keyboard model (outliner):
- *   Enter      → split at the caret, insert a sibling after the item's subtree;
- *                on an empty item without descendants, leave the list
+ *   Enter      → split at the caret; the rest of the line carries the item's
+ *                nested children with it. On an empty item the list continues
+ *                with a new item at the same depth
  *   Tab        → indent under the previous item, carrying the subtree
- *   Shift+Tab  → outdent, carrying the subtree
+ *   Shift+Tab  → outdent, carrying the subtree; on a top-level item the line
+ *                itself leaves the list and becomes a paragraph
  *   Backspace  → at the start: outdent, merge into the previous item, or leave
  *                the list when there is no previous list item
+ *
  */
 
 import type { API, BlockAPI, BlockTool, BlockToolData } from '@editorjs/editorjs'
@@ -24,6 +32,8 @@ import {
   TOGGLE_OPEN_GLYPH,
   type ListMarker,
 } from '../../../blockEditor/markdownCodec'
+import { NESTING_INDENT_PX } from '../../../blockEditor/blockIndent'
+import { applyBlockIndent, normalizeBlockIndent } from './BlockIndentTune'
 import { isTabKey } from './keyboard'
 
 export interface ListItemData extends BlockToolData {
@@ -35,7 +45,11 @@ export interface ListItemData extends BlockToolData {
 }
 
 const MAX_DEPTH = 8
-const INDENT_WIDTH = 20
+/** One nesting step, shared with the `flowIndent` tune so both columns line up. */
+const INDENT_WIDTH = NESTING_INDENT_PX
+
+/** Elements that can hold a caret, i.e. blocks that arrows can enter. */
+const EDITABLE = '[contenteditable="true"], textarea, input'
 
 function normalizeMarker(value: unknown): ListMarker {
   switch (value) {
@@ -73,23 +87,87 @@ function itemElement(block: BlockAPI): HTMLElement | null {
   return block.holder.querySelector<HTMLElement>('.flow-list-item')
 }
 
+/** The content column: the element the `flowIndent` tune writes its level on. */
+function contentColumn(block: BlockAPI): HTMLElement | null {
+  return block.holder.querySelector<HTMLElement>(':scope > .ce-block__content')
+    ?? block.holder.querySelector<HTMLElement>('.ce-block__content')
+}
+
+/**
+ * Nesting level of any block: a list item's `depth`, or the `flowIndent` level
+ * of an image, table, diagram, PDF … So one helper answers "how deep is this
+ * block" for the whole document, and a nested image takes part in the list
+ * hierarchy instead of ending it.
+ */
+export function blockNestingDepth(block: BlockAPI | undefined): number {
+  if (block === undefined) return -1
+  const item = itemElement(block)
+  if (item !== null) return normalizeDepth(item.dataset.depth)
+  return normalizeBlockIndent(contentColumn(block)?.dataset.flowIndent)
+}
+
+/** Put DOM focus on whatever editable now holds the caret. */
+function focusCaretEditable(): void {
+  const selection = window.getSelection()
+  const node = selection?.anchorNode ?? null
+  const element = node === null
+    ? null
+    : node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement
+  const editable = element?.closest<HTMLElement>(EDITABLE) ?? null
+  editable?.focus({ preventScroll: true })
+}
+
+/**
+ * Put an image inside a list item's own content: the item and its marker stay,
+ * and the picture renders under the item's text in the same block.
+ *
+ * `/` opens on an empty block, so the item may still hold the typed `/image`
+ * query; a bare query is cleared first. A trailing `<br>` keeps a caret place
+ * under the picture, so typing can continue in the same item.
+ */
+export function insertListItemImage(text: HTMLElement, url: string, alt = ''): void {
+  if (/^\s*\/\S*\s*$/.test(text.textContent ?? '')) text.textContent = ''
+  if ((text.innerHTML ?? '').trim() !== '') text.appendChild(document.createElement('br'))
+  const image = document.createElement('img')
+  image.setAttribute('src', url)
+  image.setAttribute('alt', alt)
+  text.appendChild(image)
+  text.appendChild(document.createElement('br'))
+  focusListItemEnd(text)
+}
+
+/** Put the caret at the end of an item's text, after its last child. */
+export function focusListItemEnd(text: HTMLElement): void {
+  text.focus({ preventScroll: true })
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  range.collapse(false)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
+
 /** Numbering, indentation and collapsed-descendant visibility for all items. */
 export function decorateListItems(holder: HTMLElement): void {
   const counts: number[] = []
   const collapsed: number[] = []
   holder.querySelectorAll<HTMLElement>('.ce-block').forEach((block) => {
     const item = block.querySelector<HTMLElement>('.flow-list-item')
-    if (item === null) {
-      collapsed.length = 0
-      // A non-list block ends the current list, so a later ordered run starts at 1.
-      counts.length = 0
-      block.style.removeProperty('display')
-      return
-    }
+    const depth = item === null
+      ? normalizeBlockIndent(block.querySelector<HTMLElement>(':scope > .ce-block__content')?.dataset.flowIndent)
+      : normalizeDepth(item.dataset.depth)
 
-    const depth = normalizeDepth(item.dataset.depth)
     while (collapsed.length > 0 && collapsed[collapsed.length - 1] >= depth) collapsed.pop()
     block.style.display = collapsed.length > 0 ? 'none' : ''
+
+    if (item === null) {
+      // An indented block is part of the list's nesting; only a flush block
+      // ends the current list, so a later ordered run starts at 1.
+      if (depth === 0) counts.length = 0
+      return
+    }
 
     counts.length = depth + 1
     const marker = normalizeMarker(item.dataset.marker)
@@ -139,9 +217,10 @@ export class ListItem implements BlockTool {
   // Without an explicit sanitizer Editor.js applies its base inline whitelist
   // to `content`, which drops `<br>` — a Shift+Enter line break inside an item
   // rendered fine but vanished on save. The paragraph tool declares the same
-  // allowance for its `text` field.
+  // allowance for its `text` field. `style` on a picture carries the width a
+  // resize set (`inlineImageResize.ts`), so it has to survive too.
   static get sanitize() {
-    return { content: { br: true } }
+    return { content: { br: true, img: { src: true, alt: true, style: true } } }
   }
 
   // Lets Editor.js's style control and "Convert to" carry the item's text when
@@ -266,12 +345,17 @@ export class ListItem implements BlockTool {
     return item === null ? -1 : normalizeDepth(item.dataset.depth)
   }
 
+  /** Nesting level of the block at `index`, list item or not. */
+  private blockDepthAt(index: number): number {
+    return blockNestingDepth(this.api.blocks.getBlockByIndex(index))
+  }
+
   /** Index of the last descendant of the item at `index`. */
   private subtreeEnd(index: number): number {
-    const depth = this.itemDepthAt(index)
+    const depth = this.blockDepthAt(index)
     let end = index
     for (let cursor = index + 1; cursor < this.api.blocks.getBlocksCount(); cursor += 1) {
-      const childDepth = this.itemDepthAt(cursor)
+      const childDepth = this.blockDepthAt(cursor)
       if (childDepth <= depth) break
       end = cursor
     }
@@ -330,22 +414,17 @@ export class ListItem implements BlockTool {
   private async split(text: HTMLElement): Promise<void> {
     const index = this.ownIndex()
     if (index < 0) return
-    const content = text.textContent ?? ''
-    const empty = content.trim() === ''
     const end = this.subtreeEnd(index)
-
-    if (empty && end === index) {
-      await this.exitToListParagraph(index)
-      return
-    }
 
     const selection = window.getSelection()
     const range = selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
     let afterHTML = ''
+    let afterText = ''
     if (range !== null && text.contains(range.startContainer)) {
       const after = range.cloneRange()
       after.setEnd(text, text.childNodes.length)
       const fragment = after.extractContents()
+      afterText = fragment.textContent ?? ''
       const container = document.createElement('div')
       container.appendChild(fragment)
       afterHTML = container.innerHTML
@@ -367,17 +446,33 @@ export class ListItem implements BlockTool {
       end + 1,
       false,
     )
-    this.api.caret.setToBlock(end + 1, 'start')
+    // The text that moved to the next line takes the nested children with it:
+    // after the split they are the new item's descendants, not this one's.
+    // Enter at the very end of a line moves no text, so the children stay put
+    // and the new item lands after them, as a sibling.
+    if (end > index && afterText.trim() !== '') this.api.blocks.move(index + 1, end + 1)
+    this.api.caret.setToBlock(index + 1, 'start')
     this.focusTextAtStart(itemElement(inserted))
     this.currentBlock()?.dispatchChange()
     this.announceDecoration()
+    decorateListItems(this.holder())
   }
 
-  private async exitToListParagraph(index: number): Promise<void> {
-    await this.api.blocks.insert('paragraph', { text: '' }, undefined, index, false)
-    this.api.blocks.delete(index + 1)
+  /**
+   * Shift+Tab on a top-level item: there is no parent to leave, so the line
+   * itself leaves the list. It stays where it is and becomes a paragraph — an
+   * empty line stays an empty paragraph — so the caret ends up on the next line
+   * of the list section, outside the list, never up in the text above it.
+   */
+  private async leaveList(index: number): Promise<void> {
+    const block = this.currentBlock()
+    if (block === undefined) return
+    const content = this.text?.innerHTML ?? ''
+    await this.api.blocks.convert(block.id, 'paragraph', { text: content })
     this.api.caret.setToBlock(index, 'start')
+    focusCaretEditable()
     this.announceDecoration()
+    decorateListItems(this.holder())
   }
 
   private async changeDepth(delta: number): Promise<void> {
@@ -387,23 +482,32 @@ export class ListItem implements BlockTool {
     if (index < 0) return
     const current = normalizeDepth(root.dataset.depth)
     if (delta > 0) {
-      const previous = this.itemDepthAt(index - 1)
-      // Indent under the previous sibling only; a deeper previous item would
+      const previous = this.blockDepthAt(index - 1)
+      // Indent under the previous block only; a deeper previous block would
       // mean moving the item out, not in.
       if (previous < current) return
+      if (current >= MAX_DEPTH) return
     }
-    if (delta < 0 && current === 0) return
-    const next = Math.min(MAX_DEPTH, Math.max(0, current + delta))
-    if (next === current) return
+    if (delta < 0 && current === 0) {
+      await this.leaveList(index)
+      return
+    }
 
+    // The item and its whole subtree move one level, images and tables too.
     const end = this.subtreeEnd(index)
     for (let cursor = index; cursor <= end; cursor += 1) {
-      const item = this.itemAt(cursor)
       const block = this.api.blocks.getBlockByIndex(cursor)
-      if (item === null || block === undefined) continue
-      const depth = Math.max(0, normalizeDepth(item.dataset.depth) + delta)
-      item.dataset.depth = String(depth)
-      item.style.paddingLeft = `${depth * INDENT_WIDTH}px`
+      if (block === undefined) continue
+      const item = itemElement(block)
+      if (item !== null) {
+        const depth = Math.max(0, normalizeDepth(item.dataset.depth) + delta)
+        item.dataset.depth = String(depth)
+        item.style.paddingLeft = `${depth * INDENT_WIDTH}px`
+      } else {
+        const content = contentColumn(block)
+        if (content === null) continue
+        applyBlockIndent(content, normalizeBlockIndent(normalizeBlockIndent(content.dataset.flowIndent) + delta))
+      }
       block.dispatchChange()
     }
     this.focusTextAtEnd(root)
@@ -423,6 +527,9 @@ export class ListItem implements BlockTool {
     const previous = this.api.blocks.getBlockByIndex(index - 1)
     const previousItem = previous === undefined ? null : itemElement(previous)
     if (previousItem !== null) {
+      // Never merge upward into a nested item: that would swallow this line
+      // into another item's children. Wait for Shift+Tab instead.
+      if (this.itemDepthAt(index - 1) > depth) return
       const previousText = previousItem.querySelector<HTMLElement>('.flow-list-item-text')
       if (previousText !== null) {
         previousText.innerHTML += text.innerHTML
@@ -435,7 +542,27 @@ export class ListItem implements BlockTool {
       return
     }
 
-    await this.exitToListParagraph(index)
+    // No list item above: this line leaves the list.
+    const content = text.innerHTML
+    const empty = (text.textContent ?? '').trim() === ''
+    if (empty || index === 0) {
+      await this.exitToListParagraph(index)
+      return
+    }
+    const block = this.currentBlock()
+    if (block === undefined) return
+    await this.api.blocks.convert(block.id, 'paragraph', { text: content })
+    this.api.caret.setToBlock(index, 'start')
+    focusCaretEditable()
+    this.announceDecoration()
+    decorateListItems(this.holder())
+  }
+
+  private async exitToListParagraph(index: number): Promise<void> {
+    await this.api.blocks.insert('paragraph', { text: '' }, undefined, index, false)
+    this.api.blocks.delete(index + 1)
+    this.api.caret.setToBlock(index, 'start')
+    this.announceDecoration()
   }
 }
 

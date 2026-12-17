@@ -6,7 +6,6 @@
  * loaded only with the lazy GraphCanvasSurface chunk (see
  * development/20261004-006-REFACTOR-lazy-graph-canvas).
  */
-import type { CSSProperties } from "react";
 import type { Node } from "@xyflow/react";
 import type ELK from "elkjs/lib/elk.bundled.js";
 
@@ -18,7 +17,6 @@ import type {
   EdgeTypeViolation,
   GraphCanvasEdgePayload,
   GraphCanvasFlowNodeData,
-  GraphCanvasFlowNodeInput,
   GraphCanvasNodePayload,
   GraphCanvasPosition,
   GraphCanvasResponse,
@@ -33,11 +31,13 @@ export type GraphCanvasFlowEdgeData = {
 };
 
 export function graphCanvasTypeLabel(value: string): string {
-  return value === "command" ? "Cmd" : value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function graphCanvasStatusLabel(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
+  if (value === "command") {
+    return "Cmd";
+  }
+  if (value === "task") {
+    return "Task";
+  }
+  return "Note";
 }
 
 /** Canonical task lifecycle statuses, shared by the editor toolbar selects,
@@ -51,16 +51,18 @@ export function graphCanvasTypeClassName(value: string): string {
   return "note";
 }
 
-function graphCanvasNodeShape(_value?: string): string {
-  return "card";
+export function graphCanvasNodeShape(value?: string): string {
+  return value === "circle" ? "circle" : "card";
 }
 
 export const CANVAS_NODE_W = 288;
 export const CANVAS_NODE_H = 130;
 export const CANVAS_NODE_PREVIEW_H = 232;
+export const CANVAS_CIRCLE_NODE_SIZE = 176;
 
 const MIN_CANVAS_NODE_WIDTH = 132;
 const MIN_CANVAS_NODE_HEIGHT = 96;
+const MIN_CANVAS_CIRCLE_NODE_SIZE = 96;
 
 function normalizeCanvasNodeDimension(value: number | undefined, fallback: number, minimum: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -70,49 +72,26 @@ function normalizeCanvasNodeDimension(value: number | undefined, fallback: numbe
   return Math.max(minimum, Math.round(value));
 }
 
-function graphCanvasNodeDimensions(shape?: string, previewKind?: string, width?: number, height?: number): { width: number; height: number } {
-  let fallback: { width: number; height: number };
-
-  if (previewKind === "image" || previewKind === "pdf" || previewKind === "file") {
-    fallback = { width: CANVAS_NODE_W, height: CANVAS_NODE_PREVIEW_H };
-  } else {
-    fallback = { width: CANVAS_NODE_W, height: CANVAS_NODE_H };
+export function graphCanvasNodeBaseDimensions(shape?: string, previewKind?: string): { width: number; height: number } {
+  if (shape === "circle") {
+    return { width: CANVAS_CIRCLE_NODE_SIZE, height: CANVAS_CIRCLE_NODE_SIZE };
   }
 
-  return {
-    width: normalizeCanvasNodeDimension(width, fallback.width, MIN_CANVAS_NODE_WIDTH),
-    height: normalizeCanvasNodeDimension(height, fallback.height, MIN_CANVAS_NODE_HEIGHT),
-  };
+  if (previewKind === "image" || previewKind === "pdf" || previewKind === "file") {
+    return { width: CANVAS_NODE_W, height: CANVAS_NODE_PREVIEW_H };
+  }
+
+  return { width: CANVAS_NODE_W, height: CANVAS_NODE_H };
 }
 
-function renderGraphCanvasNodeLabel(data: GraphCanvasFlowNodeInput): React.ReactNode {
-  const graphColor = graphDirectoryColorHex(data.graphColor);
-  return (
-    <article
-      className={[
-        "graph-canvas-node",
-        `graph-canvas-node-${graphCanvasTypeClassName(data.type)}`,
-        graphColor ? "graph-canvas-node-tinted" : "",
-        data.isCanvasSelected ? "graph-canvas-node-selected" : "",
-        data.isPanelDocument ? "graph-canvas-node-panel" : "",
-      ]
-        .filter((value) => value !== "")
-        .join(" ")}
-      style={graphColor ? { "--graph-node-color": graphColor } as CSSProperties : undefined}
-    >
-      <div className="graph-canvas-node-topline">
-        <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(data.type)}</span>
-        {data.type === "task" && data.status ? (
-          <span className={`graph-canvas-node-status graph-canvas-node-status-${data.status.toLowerCase()}`}>
-            {graphCanvasStatusLabel(data.status)}
-          </span>
-        ) : null}
-        <span className="graph-canvas-node-graph">{data.graph}</span>
-      </div>
-      <strong className="graph-canvas-node-title">{data.title}</strong>
-      {data.description !== "" ? <p className="graph-canvas-node-description">{data.description}</p> : null}
-    </article>
-  );
+function graphCanvasNodeDimensions(shape?: string, previewKind?: string, width?: number, height?: number): { width: number; height: number } {
+  const fallback = graphCanvasNodeBaseDimensions(shape, previewKind);
+  const isCircle = shape === "circle";
+
+  return {
+    width: normalizeCanvasNodeDimension(width, fallback.width, isCircle ? MIN_CANVAS_CIRCLE_NODE_SIZE : MIN_CANVAS_NODE_WIDTH),
+    height: normalizeCanvasNodeDimension(height, fallback.height, isCircle ? MIN_CANVAS_CIRCLE_NODE_SIZE : MIN_CANVAS_NODE_HEIGHT),
+  };
 }
 
 /**
@@ -142,35 +121,12 @@ function buildGraphCanvasFlowNode(
   const shape = graphCanvasNodeShape(item.shape);
   const baseDimensions = graphCanvasNodeDimensions(shape, item.previewKind);
   const dimensions = graphCanvasNodeDimensions(shape, item.previewKind, item.width, item.height);
-  const isExpanded = dimensions.width > baseDimensions.width || dimensions.height > baseDimensions.height;
+  const isExpanded = dimensions.width !== baseDimensions.width || dimensions.height !== baseDimensions.height;
   // Per-node color overrides the inherited graph directory color when set.
   const inheritedColor = resolveParentGraphDirectoryColor(item.graph, graphDirectoryColorsByPath);
   const graphColor = item.nodeColor || inheritedColor;
   const data: GraphCanvasFlowNodeData = {
-      label: renderGraphCanvasNodeLabel({
-        id: item.id,
-        type: item.type,
-        shape,
-        title: item.title,
-        description: item.description,
-        graph: item.graph,
-        graphColor,
-        previewKind: item.previewKind,
-        previewURL: item.previewURL,
-        previewName: item.previewName,
-        previewAssetCount: item.previewAssetCount,
-        featureSlug: item.featureSlug,
-        fileName: fileNameFromPath(item.path),
-        status: item.status,
-        positionPersisted: item.positionPersisted,
-        isCanvasSelected: item.id === selectedCanvasNodeId,
-        isExpanded,
-        isPanelDocument: item.id === selectedDocumentId,
-        width: dimensions.width,
-        height: dimensions.height,
-        baseHeight: baseDimensions.height,
-        zIndex: 0,
-      }),
+      label: null,
       id: item.id,
       type: item.type,
       shape,
