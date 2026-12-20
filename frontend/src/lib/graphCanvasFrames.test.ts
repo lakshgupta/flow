@@ -60,6 +60,14 @@ describe("buildGraphCanvasFrames", () => {
     expect(api!.count).toBe(2);
   });
 
+  it("resolves a directory color id to a hex color", () => {
+    const frames = buildGraphCanvasFrames([
+      makeNode("api-a", "architecture/api", 320, 80, { data: { graph: "architecture/api", graphColor: "sky" } }),
+    ], "architecture");
+
+    expect(frames[0].color).toBe("#7baed1");
+  });
+
   it("ignores nodes in the selected graph and in unrelated graphs", () => {
     const frames = buildGraphCanvasFrames([
       makeNode("root-a", "architecture", 0, 0),

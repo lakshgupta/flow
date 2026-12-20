@@ -9,6 +9,8 @@
  * extra grouping state.
  */
 
+import { graphDirectoryColorHex } from "./graphColors";
+
 export type GraphCanvasFrameNode = {
   id: string;
   position: { x: number; y: number };
@@ -140,8 +142,13 @@ export function buildGraphCanvasFrames(
 
       existing.bounds = addRect(existing.bounds, node.position.x, node.position.y, width, height);
       existing.count += 1;
-      if (existing.color === undefined && (node.data.graphColor ?? "") !== "") {
-        existing.color = node.data.graphColor;
+      // graphColor is normally a directory color id (for example "sky"), not a
+      // CSS color. Frames pass it straight into --graph-frame-color, so resolve
+      // the id to a hex value first; otherwise color-mix() rejects the color
+      // and the frame border and fill disappear.
+      const rawColor = node.data.graphColor ?? "";
+      if (existing.color === undefined && rawColor !== "") {
+        existing.color = graphDirectoryColorHex(rawColor) ?? rawColor;
       }
       drafts.set(id, existing);
     }

@@ -181,7 +181,7 @@ function GraphCanvasSurfaceComponent({
   presentationEnter,
   shiftSelectedNodes,
 }: GraphCanvasSurfaceProps & { onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void }) {
-  const [showComponentFrames, setShowComponentFrames] = useState(true);
+  const [showComponentFrames, setShowComponentFrames] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const trimmedSelectedGraphPath = selectedGraphPath.trim();
   const hasComponentFrames = trimmedSelectedGraphPath !== "" && graphCanvasNodes.some(

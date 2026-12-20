@@ -4039,6 +4039,12 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
   box-shadow: var(--shadow-card);
 }
 
+.graph-canvas-layout-reset[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 16%, var(--card) 84%);
+  color: var(--primary);
+}
+
 .graph-canvas-layout-reset:disabled {
   cursor: progress;
   opacity: 0.72;
@@ -4193,10 +4199,13 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 
 
 /* Component frames: one nested container per subgraph of the selected graph. */
+/* Frames and sections sit on z-index 0, not -1: a negative child inside the
+   overlay puts the whole layer behind the shell in WebKitGTK, which hides the
+   frames on Linux. Later overlay siblings (edges, nodes) still paint on top. */
 .graph-canvas-frame-layer {
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   pointer-events: none;
 }
 
@@ -4250,7 +4259,7 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 .graph-canvas-section-layer {
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   pointer-events: none;
 }
 
