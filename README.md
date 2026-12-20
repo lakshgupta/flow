@@ -179,21 +179,21 @@ If a local workspace was moved or deleted, deregister it from **Settings → Wor
 
 ## Agent Skills
 
-Flow ships a record-keeping protocol for coding agents:
+Flow ships a record-keeping and workflow skill for agents in any domain — software development, management, research paper understanding, and general note taking:
 
 ```bash
 flow skill list                          # embedded skills and workspace modes
 flow skill content [--skill <name>]      # print a skill (default: flow)
-flow skill init [--mode dev|note|pm] [--local]
+flow skill init [--mode dev|note|pm] [--local]   # aliases: flow skills ...
 ```
 
-`flow skill init` writes to `~/.agents/skills/` by default; `--local` (alias `--project`) writes `.agents/skills/` in the current workspace and maintains the managed Flow section of `AGENTS.md`. `--mode` composes the skill for a workspace style: `dev` (default) for the full stage workflow, `note` for free-form notebooks, `pm` for read-only mirrored tracker tickets.
+`flow skill init` (or `flow skills init`) writes to `~/.agents/skills/` by default; `--local` (alias `--project`) writes `.agents/skills/` in the current workspace and maintains the managed Flow section of `AGENTS.md` with generic workflow, domain playbook, and concept graph note/explanation/learning guidance. `--mode` composes the skill for a workspace style: `dev` (default) for the full stage workflow with domain playbooks and concept graph notes/explanation/learning, `note` for free-form notebooks and concept maps, `pm` for read-only mirrored tracker tickets.
 
 Recommended pattern:
 
-1. Run `flow skill content` when starting a new feature branch.
-2. Follow the protocol for the design, plan, implementation, test, review, and commit stages.
-3. When tasks are implemented and committed, record commit IDs on those task nodes.
+1. Run `flow skill content` when starting new work.
+2. Follow the protocol for the design, plan, implementation, test, review, and commit stages — or use the domain playbook for your work.
+3. When tasks are completed and finalized, record commit IDs or version identifiers on those task nodes.
 
 ## GUI
 

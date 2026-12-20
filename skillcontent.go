@@ -109,8 +109,8 @@ func SkillModes() []string {
 // skillModeDescriptionLines maps mode names to the one-line purpose shown in
 // `flow skill init --help`.
 var skillModeDescriptionLines = map[string]string{
-	"dev":  "dev   Full development workflow (design, plan, implement, fix, refactor, test, review, commit) plus roadmap batching",
-	"note": "note  General note taking: free-form notebooks for ad-hoc notes, books, manuals; no development stages",
+	"dev":  "dev   Full workflow (design, plan, implement, fix, refactor, test, review, commit), roadmap batching, and concept graph notes/explanation/learning, for software development, management, research paper understanding, and general note taking",
+	"note": "note  General note taking: free-form notebooks for ad-hoc notes, books, manuals, research paper notes, concept maps, explanation and learning paths; no development stages",
 	"pm":   "pm    Notes plus read-only discipline for externally synced tickets (Jira/Aha mirrors)",
 }
 

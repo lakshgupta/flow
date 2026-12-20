@@ -43,7 +43,7 @@ func TestWriteLinuxDesktopIntegrationWritesDesktopEntryAndIcon(t *testing.T) {
 	desktopPath := filepath.Join(homePath, ".local", "share", "applications", "flow.desktop")
 
 	// All standard hicolor sizes must be present.
-	iconSizes := []string{"32x32", "48x48", "64x64", "128x128", "256x256", "512x512"}
+	iconSizes := []string{"16x16", "22x22", "24x24", "32x32", "36x36", "48x48", "64x64", "72x72", "96x96", "128x128", "192x192", "256x256", "512x512"}
 	for _, sz := range iconSizes {
 		iconPath := filepath.Join(homePath, ".local", "share", "icons", "hicolor", sz, "apps", "flow.png")
 		data, err := os.ReadFile(iconPath)
@@ -89,10 +89,17 @@ func TestWriteLinuxDesktopIntegrationResizesIconPerSize(t *testing.T) {
 		dir  string
 		side int
 	}{
+		{"16x16", 16},
+		{"22x22", 22},
+		{"24x24", 24},
 		{"32x32", 32},
+		{"36x36", 36},
 		{"48x48", 48},
 		{"64x64", 64},
+		{"72x72", 72},
+		{"96x96", 96},
 		{"128x128", 128},
+		{"192x192", 192},
 		{"256x256", 256},
 		{"512x512", 512},
 	}

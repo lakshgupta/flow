@@ -200,7 +200,7 @@ const KEYBOARD_SHORTCUTS: ShortcutGroup[] = [
       { keys: "Ctrl/Cmd + Alt + C", action: "Code block (also Ctrl/Cmd + Shift + K)" },
       { keys: "Shift + Enter", action: "Line break inside a block" },
       { keys: "Tab / Shift + Tab in a code block", action: "Indent / outdent the code line or the selected lines" },
-      { keys: "Ctrl/Cmd + Z", action: "Undo" },
+      { keys: "Ctrl/Cmd + Z", action: "Undo (up to 10 changes in the editor)" },
       { keys: "Ctrl/Cmd + Shift + Z (or Ctrl/Cmd + Y)", action: "Redo" },
       { keys: "Ctrl/Cmd + click on link", action: "Open the link in the browser" },
     ],
@@ -498,14 +498,14 @@ function WorkspacesSettingsPanel({
               {hasSelection ? `${selected.size} selected` : "Choose rows to de-register"}
             </span>
           </div>
-          <div className="max-h-80 overflow-y-auto" aria-label="Registered local workspaces">
+          <div className="min-w-0 max-h-80 w-full overflow-x-hidden overflow-y-auto" aria-label="Registered local workspaces">
             {trackedLocalWorkspaces.map((entry) => {
               const isActive = workspace.scope === "local" && workspace.workspacePath === entry.workspacePath;
               const checked = selected.has(entry.workspacePath);
               return (
                 <label
                   key={`local-workspace-${entry.workspacePath}`}
-                  className={`flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 transition-colors last:border-b-0 ${
+                  className={`flex w-full min-w-0 cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 transition-colors last:border-b-0 ${
                     checked ? "bg-accent/40" : "hover:bg-muted/60"
                   }`}
                 >
@@ -518,7 +518,10 @@ function WorkspacesSettingsPanel({
                     className="size-3.5 shrink-0 rounded border-input accent-[var(--primary)]"
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate font-mono text-xs text-foreground" title={entry.workspacePath}>
+                    <span
+                      className="min-w-0 break-all font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
+                      title={entry.workspacePath}
+                    >
                       {entry.workspacePath}
                     </span>
                     <span className="text-xs uppercase tracking-[var(--tracking-label)] text-muted-foreground">

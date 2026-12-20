@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import EditorJS from '@editorjs/editorjs'
 import Undo from 'editorjs-undo'
+import { Redo2, Undo2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
@@ -879,6 +880,7 @@ function withTrailingNewline(markdown: string): string {
   // ---------------------------------------------------------------------------
 
   const editorRef = useRef<EditorJS | null>(null)
+  const undoManagerRef = useRef<Undo | null>(null)
   // The arrow-key navigation owns the selection of the blocks that hold no
   // text, so an inserted image can be focused (and indented) from elsewhere.
   const blockCaretNavigationRef = useRef<BlockCaretNavigation | null>(null)
@@ -1149,8 +1151,9 @@ function withTrailingNewline(markdown: string): string {
         // Undo/redo (editorjs-undo) must attach AFTER the editor is fully
         // initialized and the initial document is rendered: the plugin reads
         // editor.configuration (absent during the constructor) and its
-        // baseline stack should start from the initial content.
-        new Undo({ editor: instance })
+        // baseline stack should start from the initial content. Keep the last
+        // 10 changes so Ctrl/Cmd+Z and the Undo button walk back that far.
+        undoManagerRef.current = new Undo({ editor: instance, maxLength: 10 })
         // The `blocks` API exists from here on, so anything a drop queued while
         // this instance was initializing can finally be inserted.
         flushPendingBlockInserts(instance)
@@ -1171,6 +1174,7 @@ function withTrailingNewline(markdown: string): string {
       holder.removeEventListener('keydown', handleMarkdownShortcut)
       holder.removeEventListener('keydown', handleStrikeShortcut)
       editorRef.current = null
+      undoManagerRef.current = null
       // The next mount creates a fresh instance whose holder is empty; keep the
       // render chain from carrying this instance's state across the remount.
       renderChainRef.current = Promise.resolve()
@@ -1993,6 +1997,30 @@ function withTrailingNewline(markdown: string): string {
         onClose={(id) => setDropDiags((prev) => prev.filter((d) => d.id !== id))}
         onCloseAll={() => setDropDiags([])}
       />
+      <div className="flex shrink-0 items-center justify-end gap-0.5 border-b border-border/60 bg-background px-2 py-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Undo"
+          title="Undo (Ctrl/Cmd+Z, up to 10 changes)"
+          disabled={!editorReady || undoManagerRef.current === null}
+          onClick={() => { void undoManagerRef.current?.undo() }}
+        >
+          <Undo2 size={14} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Redo"
+          title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
+          disabled={!editorReady || undoManagerRef.current === null}
+          onClick={() => { void undoManagerRef.current?.redo() }}
+        >
+          <Redo2 size={14} />
+        </Button>
+      </div>
       <div
         ref={editorContainerRef}
         className="relative w-full flex-1 box-border overflow-y-auto codex-editor-wrapper"

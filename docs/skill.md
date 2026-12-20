@@ -1,6 +1,6 @@
 # Skills
 
-This document explains the agent skill Flow ships for guiding AI agents through project work, and how you use it day to day. The skill set — the complete workspace workflow covering design, planning, implementation, fixing, refactoring, testing, review, commit, roadmap batching, graph engineering, and record keeping — is distributed as a **single merged skill** through the `flow` binary and can be initialized into any workspace or agent home. This document covers what the skill contains, how to install it, how agents load it automatically, and the research that shaped the graph-engineering section.
+This document explains the agent skill Flow ships for guiding AI agents through project work, and how you use it day to day. The skill set — the complete workspace workflow covering design, planning, implementation, fixing, refactoring, testing, review, commit, roadmap batching, graph engineering, and record keeping — is distributed as a **single merged skill** through the `flow` binary and can be initialized into any workspace or agent home. The skill is domain-neutral: the same stages and record-keeping protocol work for software development, management, research paper understanding, and general note taking. In every domain, agents can use graph nodes and edges to capture notes, explain concepts, and build learning paths. This document covers what the skill contains, how to install it, how agents load it automatically, and the research that shaped the graph-engineering section.
 
 ## Index
 
@@ -26,7 +26,7 @@ All Flow skill content lives in a single canonical directory, `packaging/skills/
 
 | Skill | File | Role |
 |---|---|---|
-| Flow | `packaging/skills/flow/SKILL.md` | The complete Flow agent protocol: the mandatory record-keeping contract (Section 1), the stage workflows design/plan/implement/fix/refactor/test/review/commit plus roadmap batching (Section 2), and graph engineering (Section 3). Composed per workspace mode at init time. Also addressable by its alias `record-keeping`. |
+| Flow | `packaging/skills/flow/SKILL.md` | The complete Flow agent protocol: the mandatory record-keeping contract (Section 1), the stage workflows design/plan/implement/fix/refactor/test/review/commit plus roadmap batching and domain playbooks for software development, management, and research paper understanding (Section 2), and graph engineering (Section 3). Composed per workspace mode at init time. Also addressable by its alias `record-keeping`. |
 
 The skill file is a self-contained Markdown document with YAML frontmatter (`name`, `description`, `user-invocable`, `allowed-tools`, `argument-hint`) followed by a stage-routing table and the full workflow instructions as internal sections.
 
@@ -37,7 +37,7 @@ The single skill is organized into three parts:
 | Section | Contents |
 |---|---|
 | 1. Record Keeping Protocol | The mandatory contract for **what** to record and **where** (naming, statuses, edges, commit ids). |
-| 2. Stage Workflows | One subsection per stage: 2.1 Design, 2.2 Plan, 2.3 Implement, 2.4 Fix, 2.5 Refactor, 2.6 Test, 2.7 Review, 2.8 Commit, plus 2.9 Roadmap (batch planning and parallel batch development with session claims via `flow roadmap`). |
+| 2. Stage Workflows | One subsection per stage: 2.1 Design, 2.2 Plan, 2.3 Implement, 2.4 Fix, 2.5 Refactor, 2.6 Test, 2.7 Review, 2.8 Commit, 2.9 Roadmap (batch planning and parallel batch execution with session claims via `flow roadmap`), 2.10 Work Domains (playbooks for software development, management, and research paper understanding), and 2.11 Notes, Learning, And Explanation (using concept graphs for note taking, explanation, and learning). |
 | 3. Graph Engineering | The discipline for **how** to think about and mutate the graph: graph model, CLI toolkit, relationship vocabulary, a seven-phase workflow, edge hygiene rules, and failure modes. |
 
 ### Workspace modes
@@ -46,8 +46,8 @@ The single skill is organized into three parts:
 
 | Mode | Purpose |
 |---|---|
-| `dev` (default) | Full development workflow: record keeping, all stage workflows including roadmap/batch development, graph engineering. |
-| `note` | Lightened notes-only variant for general note taking (ad-hoc notes, books, design manuals, architecture docs); relaxes the `YYYYMMDD-NNN-*` naming convention in favor of free-form notebooks; drops development stages and commit gates. |
+| `dev` (default) | Full workflow for any domain: record keeping, all stage workflows including roadmap/batch execution, domain playbooks (software development, management, research paper understanding), concept graph notes/explanation/learning, and graph engineering. |
+| `note` | Lightened notes-only variant for general note taking (ad-hoc notes, books, design manuals, architecture docs, research paper notes, concept maps, explanation and learning paths); relaxes the `YYYYMMDD-NNN-*` naming convention in favor of free-form notebooks; drops development stages and commit gates. |
 | `pm` | Notes baseline plus read-only discipline for externally synced ticket nodes (`external/jira/...`): never edit mirrors, link them into plans instead. |
 
 Mode files live under `packaging/skills/flow/modes/`; composition replaces only the marked stage-routing and stage-workflow regions of the canonical skill, keeping shared sections (record keeping, graph engineering) verbatim.
@@ -79,15 +79,17 @@ The protocol defines three mandatory sub-protocols, each with a concrete CLI wor
 
 Each stage subsection in the skill is self-contained: it opens by describing what to review, lists the stage workflow steps, restates the record-keeping requirements specific to that stage, and prescribes a chat response structure the agent should follow while working. The nine stages:
 
-1. **Design (2.1)** — produce a feature proposal in chat, get user approval, then record the approved design as a design note node in `design/YYYYMMDD-NNN-<type>-<title>` (the graph is the design record; the Home document is the evolving workspace manual).
-2. **Plan (2.2)** — build a practical implementation plan from the approved architecture and record it as Flow task nodes with dependency edges. Every task body carries an acceptance-criteria section and an evidence-strategy line.
-3. **Implement (2.3)** — implement exactly one `Ready` task node per run, validate it, record an evidence section (tests run, outputs, commit ids), and advance its status to `Done`. Batch mode (see Roadmap) extends this across features.
+1. **Design (2.1)** — produce a proposal in chat, get user approval, then record the approved design as a design note node in `design/YYYYMMDD-NNN-<type>-<title>` (the graph is the design record; the Home document is the evolving workspace manual). The work item can be a software feature, a management initiative or decision, or a research paper study.
+2. **Plan (2.2)** — build a practical execution plan from the approved design and record it as Flow task nodes with dependency edges. Every task body carries an acceptance-criteria section and an evidence-strategy line.
+3. **Implement (2.3)** — execute exactly one `Ready` task node per run, validate it, record an evidence section (checks run, outputs, source references, commit or version ids), and advance its status to `Done`. Batch mode (see Roadmap) extends this across work items.
 4. **Fix (2.4)** — identify root cause, apply the smallest credible fix, and validate before closing.
-5. **Refactor (2.5)** — behavior-preserving structural cleanup with explicit validation.
-6. **Test (2.6)** — run targeted validation, record pass/fail outcomes, and create follow-up tasks for failures.
-7. **Review (2.7)** — review for correctness, security, architecture, duplication, and simplification; report findings by severity.
-8. **Commit (2.8)** — commit only work that fully maps to `Done` task nodes, write a strong message, and sync commit ids into Flow records.
-9. **Roadmap (2.9)** — plan several features up front as approved designs plus full task graphs linked by a roadmap note, then develop them together — including parallel execution by multiple agent sessions using session claims.
+5. **Refactor (2.5)** — meaning-preserving structural cleanup with explicit validation.
+6. **Test (2.6)** — run targeted validation (tests, checks, source verification, calculations), record pass/fail outcomes, and create follow-up tasks for failures.
+7. **Review (2.7)** — review for correctness, evidence, security, feasibility, architecture, duplication, and simplification; report findings by severity.
+8. **Commit (2.8)** — finalize only work that fully maps to `Done` task nodes; in git create the commit, otherwise record the approved deliverable version, then sync commit or version ids into Flow records.
+9. **Roadmap (2.9)** — plan several work items up front as approved designs plus full task graphs linked by a roadmap note, then execute them together — including parallel execution by multiple agent sessions using session claims.
+10. **Work Domains (2.10)** — playbooks that map the stages to software development, management, and research paper understanding, with domain-specific artifacts, validation, and finalization.
+11. **Notes, Learning, And Explanation (2.11)** — how to capture concept notes, explain ideas from the graph, and build learning paths with concept, example, question, source, map, misconception, and summary notes linked by context-rich edges.
 
 ## Graph Engineering (Section 3)
 
@@ -145,6 +147,8 @@ With the skill installed, every supported coding agent discovers it via `.agents
 | "implement <task>", "continue X" | §2.3 Implement — one task per run, validated |
 | "fix <issue>" / "refactor" / "test this" | §2.4–2.6 |
 | "review this" / "commit" | §2.7–2.8 |
+| "analyze this paper" / "summarize this research paper" | §2.10 Research Paper Understanding Playbook |
+| "draft a plan" / "decision brief" / "project review" | §2.10 Management Playbook |
 
 ### 3. Plan ahead, develop together
 

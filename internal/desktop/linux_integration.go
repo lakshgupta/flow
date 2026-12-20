@@ -74,10 +74,17 @@ func writeLinuxDesktopIntegration(homePath string, executablePath string, iconPN
 		name string // hicolor directory name, e.g. "48x48"
 		px   int    // pixel dimension of the square output
 	}{
+		{"16x16", 16},
+		{"22x22", 22},
+		{"24x24", 24},
 		{"32x32", 32},
+		{"36x36", 36},
 		{"48x48", 48},
 		{"64x64", 64},
+		{"72x72", 72},
+		{"96x96", 96},
 		{"128x128", 128},
+		{"192x192", 192},
 		{"256x256", 256},
 		{"512x512", 512},
 	}

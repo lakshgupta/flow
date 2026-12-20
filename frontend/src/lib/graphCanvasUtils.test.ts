@@ -15,6 +15,7 @@ import {
   graphCanvasEdgeVisualState,
   graphCanvasTypeLabel,
   intersectingGraphCanvasNodeIds,
+  pickBestEdgePorts,
 } from "./graphCanvasUtils";
 import type { EdgeTypeViolation, GraphCanvasEdgePayload, GraphCanvasFlowNodeData, GraphCanvasResponse } from "../types";
 
@@ -341,6 +342,26 @@ describe("graphCanvasEdgeVisualState / buildGraphCanvasFlowEdges", () => {
       [violation("error")],
     );
     expect(built[0].style?.stroke).toBe("var(--destructive)");
+  });
+});
+
+describe("pickBestEdgePorts", () => {
+  it("uses the node's actual size after a resize", () => {
+    const source = makeNode("a", 0, 600);
+    const baseTarget = makeNode("b", 500, 0);
+    const resizedTarget: Node<GraphCanvasFlowNodeData> = {
+      ...baseTarget,
+      width: 288,
+      height: 400,
+      data: { ...baseTarget.data, width: 288, height: 400 },
+    };
+
+    const basePorts = pickBestEdgePorts(source, baseTarget);
+    const resizedPorts = pickBestEdgePorts(source, resizedTarget);
+
+    expect(basePorts.targetPosition).toBe("left");
+    expect(resizedPorts.targetPosition).toBe("bottom");
+    expect(resizedPorts.targetY).toBe(400);
   });
 });
 

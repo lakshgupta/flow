@@ -189,6 +189,35 @@ describe("GraphCanvasOverlayEdges viewport culling", () => {
 
     expect(container.querySelector("path[stroke='transparent']")).not.toBeNull();
   });
+
+  it("redraws the edge path after a node moves", () => {
+    const controller = makeController();
+    const { container, rerender } = render(
+      <GraphCanvasOverlayEdges controller={controller} graphCanvasShellRef={makeShellRef(800, 600)} />,
+    );
+    const before = container.querySelector("path[stroke='transparent']")?.getAttribute("d");
+
+    rerender(
+      <GraphCanvasOverlayEdges
+        controller={{
+          ...controller,
+          state: {
+            ...controller.state,
+            graphCanvasNodes: [
+              makeNode("task-a", 0, 0),
+              makeNode("note-a", 400, 260),
+            ],
+          },
+        }}
+        graphCanvasShellRef={makeShellRef(800, 600)}
+      />,
+    );
+    const after = container.querySelector("path[stroke='transparent']")?.getAttribute("d");
+
+    expect(before).toBeTruthy();
+    expect(after).toBeTruthy();
+    expect(after).not.toBe(before);
+  });
 });
 
 describe("GraphCanvasOverlayEdges quick-fix pill", () => {

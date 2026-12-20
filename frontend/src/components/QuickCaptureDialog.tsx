@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { RichTextEditor, type RichTextEditorHandle } from "./editor/RichTextEditor";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -28,6 +29,7 @@ export function QuickCaptureDialog({
 }: QuickCaptureDialogProps) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const editorRef = useRef<RichTextEditorHandle | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -38,10 +40,24 @@ export function QuickCaptureDialog({
 
   const hasContent = title.trim() !== "" || body.trim() !== "";
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!hasContent || pending) return;
-    onSubmit(title, body);
+    // The editor emits changes on a short timer; flush the live content so a
+    // fast type-then-save never drops the last words.
+    let latestBody = body;
+    const editor = editorRef.current;
+    if (editor !== null) {
+      try {
+        latestBody = typeof editor.flush === "function"
+          ? (await editor.flush()).markdown
+          : editor.getMarkdown();
+      } catch {
+        latestBody = editor.getMarkdown();
+      }
+    }
+    if (title.trim() === "" && latestBody.trim() === "") return;
+    onSubmit(title, latestBody);
   }
 
   return (
@@ -54,7 +70,17 @@ export function QuickCaptureDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form className="quick-capture-form" onSubmit={handleSubmit}>
+        <form
+          className="quick-capture-form"
+          onSubmit={handleSubmit}
+          onKeyDownCapture={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.requestSubmit();
+            }
+          }}
+        >
           <div className="quick-capture-field">
             <Label htmlFor="quick-capture-title">Title</Label>
             <Input
@@ -68,22 +94,19 @@ export function QuickCaptureDialog({
           </div>
 
           <div className="quick-capture-field">
-            <Label htmlFor="quick-capture-body">Note</Label>
-            <textarea
-              id="quick-capture-body"
-              className="quick-capture-body"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              placeholder="Write the thought…"
-              rows={5}
-              disabled={pending}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
+            <Label>Note</Label>
+            <div
+              className={`quick-capture-editor${pending ? " quick-capture-editor-pending" : ""}`}
+              aria-busy={pending}
+            >
+              <RichTextEditor
+                ref={editorRef}
+                ariaLabel="Quick capture note"
+                className="quick-capture-editor-shell"
+                value={body}
+                onChange={(markdown) => setBody(markdown)}
+              />
+            </div>
           </div>
 
           {error !== "" ? (

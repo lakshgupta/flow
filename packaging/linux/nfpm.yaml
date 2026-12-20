@@ -22,6 +22,31 @@ contents:
   - src: packaging/linux/flow.desktop
     dst: /usr/share/applications/flow.desktop
 
-  # Application icon (256×256 PNG)
-  - src: frontend/src/assets/flow_logo_linux.png
+  # Application icons: one PNG per freedesktop hicolor size so the desktop
+  # chooses a correctly sized image instead of scaling a 1024px source.
+  - src: packaging/linux/icons/flow-16x16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/flow.png
+  - src: packaging/linux/icons/flow-22x22.png
+    dst: /usr/share/icons/hicolor/22x22/apps/flow.png
+  - src: packaging/linux/icons/flow-24x24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/flow.png
+  - src: packaging/linux/icons/flow-32x32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/flow.png
+  - src: packaging/linux/icons/flow-36x36.png
+    dst: /usr/share/icons/hicolor/36x36/apps/flow.png
+  - src: packaging/linux/icons/flow-48x48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/flow.png
+  - src: packaging/linux/icons/flow-64x64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/flow.png
+  - src: packaging/linux/icons/flow-72x72.png
+    dst: /usr/share/icons/hicolor/72x72/apps/flow.png
+  - src: packaging/linux/icons/flow-96x96.png
+    dst: /usr/share/icons/hicolor/96x96/apps/flow.png
+  - src: packaging/linux/icons/flow-128x128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/flow.png
+  - src: packaging/linux/icons/flow-192x192.png
+    dst: /usr/share/icons/hicolor/192x192/apps/flow.png
+  - src: packaging/linux/icons/flow-256x256.png
     dst: /usr/share/icons/hicolor/256x256/apps/flow.png
+  - src: packaging/linux/icons/flow-512x512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/flow.png

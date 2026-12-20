@@ -80,6 +80,23 @@ describe("graph canvas edge geometry cache", () => {
     expect(second[0].path).not.toBe(first[0].path);
   });
 
+  it("rebuilds the edge path when an endpoint node is resized", () => {
+    const input = makeInput([makeNode("a", 0, 600), makeNode("b", 500, 500)], [makeEdge("a", "b")]);
+    const first = resolveGraphCanvasEdgeGeometry(input);
+    const target = makeNode("b", 500, 500);
+
+    input.nodeById.set("b", {
+      ...target,
+      height: 400,
+      data: { ...target.data, height: 400 },
+    });
+    const second = resolveGraphCanvasEdgeGeometry(input);
+
+    expect(second[0]).not.toBe(first[0]);
+    expect(second[0].path).not.toBe(first[0].path);
+    expect(second[0].bounds.bottom).toBe(900);
+  });
+
   it("rebuilds visual state when the selection changes", () => {
     const input = makeInput([makeNode("a", 0, 0), makeNode("b", 400, 0)], [makeEdge("a", "b")]);
     const first = resolveGraphCanvasEdgeGeometry(input);

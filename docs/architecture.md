@@ -211,7 +211,7 @@ All three share `internal/core`.
 
 **Workspace switching:** opens the selected workspace's store and projects its derived index before returning workspace/graph data, so both service and desktop reflect the canonical DB immediately. A `Loading workspace...` indicator covers the switch.
 
-**Branding:** Linux uses `internal/desktop/assets/flow_logo_linux.png` → `~/.local/share/applications/flow.desktop`; macOS Dock icon via `applyMacOSDockIcon()` for raw-binary runs. Program split stays clean: `internal/core` (logic), `internal/httpapi`/`cmd/flow`/`internal/desktop` (adapters).
+**Branding:** Linux uses `internal/desktop/assets/flow_logo_linux.png` → `~/.local/share/applications/flow.desktop` plus hicolor icons at every standard freedesktop size; macOS Dock icon via `applyMacOSDockIcon()` for raw-binary runs and an `.icns` bundle; Windows embeds `packaging/windows/flow.ico` through `cmd/flow/rsrc_windows_<arch>.syso`. Program split stays clean: `internal/core` (logic), `internal/httpapi`/`cmd/flow`/`internal/desktop` (adapters).
 
 ---
 

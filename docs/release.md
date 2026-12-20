@@ -107,8 +107,9 @@ bash ./scripts/build-package-macos.sh arm64
 
 Packaging assets used by these scripts:
 
-- Linux icon: `frontend/src/assets/flow_logo_linux.png`
-- macOS icon: `frontend/src/assets/flow_logo_macos.png`
+- Linux source icon: `frontend/src/assets/flow_logo_linux.png` (1024×1024); packaged as hicolor sizes 16–512 from `packaging/linux/icons/`
+- macOS source icon: `frontend/src/assets/flow_logo_macos.png` (1024×1024); bundled as `.icns` with 16/32/128/256/512 @1x and @2x
+- Windows icon: `packaging/windows/flow.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256), embedded into the exe via `cmd/flow/rsrc_windows_<arch>.syso`
 
 Optional local install from the archive built for the current machine:
 

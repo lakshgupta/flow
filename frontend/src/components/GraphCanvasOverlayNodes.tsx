@@ -26,7 +26,7 @@ type OverlayNodeRowHandlers = {
   commitDescription: (nodeId: string, fallbackDescription: string) => void;
   commitContent: (nodeId: string, body: string, baseUpdatedAt?: string) => void;
   handleTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string) => void;
-  handleDescriptionKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string) => void;
+  handleDescriptionKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, fallbackDescription: string) => void;
   beginResize: (event: ReactPointerEvent<HTMLDivElement>, nodeId: string, width: number, height: number, axis: "horizontal" | "vertical" | "both", zoom?: number) => void;
   openNodeContextMenu: (event: ReactMouseEvent<HTMLDivElement>, nodeId: string) => void;
 };
@@ -121,6 +121,60 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
       <Pencil size={12} />
     </button>
   );
+  const contentEditorNode = contentEditor === null ? null : (
+    <div
+      className="graph-canvas-node-content-editor"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      {contentEditor.status === "loading" ? (
+        <p className="graph-canvas-node-content-status">Loading content…</p>
+      ) : null}
+      {contentEditor.status === "error" ? (
+        <div className="graph-canvas-node-content-status graph-canvas-node-content-status-error" role="alert">
+          <span>{contentEditor.message}</span>
+          <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
+            Close
+          </button>
+        </div>
+      ) : null}
+      {contentEditor.status === "editing" ? (
+        <>
+          <textarea
+            className="graph-canvas-node-content-input"
+            value={contentEditor.body}
+            onChange={(event) => setContentEditor({ ...contentEditor, body: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setContentEditor(null);
+                return;
+              }
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                event.stopPropagation();
+                saveContent();
+              }
+            }}
+            aria-label={`Content for ${node.data.title}`}
+            placeholder="Write the node content…"
+            autoFocus
+          />
+          <div className="graph-canvas-node-content-actions">
+            <button type="button" className="graph-canvas-node-content-btn graph-canvas-node-content-btn-primary" onClick={saveContent}>
+              <Check size={13} /> Save
+            </button>
+            <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
+              <X size={13} /> Cancel
+            </button>
+            <span className="graph-canvas-node-content-hint">Ctrl/Cmd + Enter</span>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
   const statusSelect = node.data.type === "task" ? (
     <select
       className={`graph-canvas-node-status graph-canvas-node-status-${(node.data.status || "").toLowerCase()}`}
@@ -184,8 +238,8 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   <span className="graph-canvas-node-graph">{node.data.graph}</span>
                   {contentEditButton}
                 </div>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   className="graph-canvas-node-description-input"
                   value={draftDescriptionValue}
                   placeholder="Add a short description"
@@ -247,7 +301,12 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   </div>
                 ) : null}
               </section>
-              <section className="graph-canvas-node-expansion" aria-hidden="true" />
+              <section
+                className={["graph-canvas-node-expansion", contentEditorNode !== null ? "graph-canvas-node-expansion-editing" : ""].filter(Boolean).join(" ")}
+                aria-hidden={contentEditorNode === null ? "true" : undefined}
+              >
+                {contentEditorNode}
+              </section>
             </>
           ) : isCircle ? (
             <>
@@ -288,8 +347,8 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   <span className="graph-canvas-node-preview-file-name">{node.data.previewName ?? "Attached file"}</span>
                 </div>
               ) : null}
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 className="graph-canvas-node-description-input"
                 value={draftDescriptionValue}
                 placeholder="Add a short description"
@@ -331,60 +390,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
               ) : null}
             </>
           )}
-          {contentEditor !== null && (
-            <div
-              className="graph-canvas-node-content-editor"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-            >
-              {contentEditor.status === "loading" ? (
-                <p className="graph-canvas-node-content-status">Loading content…</p>
-              ) : null}
-              {contentEditor.status === "error" ? (
-                <div className="graph-canvas-node-content-status graph-canvas-node-content-status-error" role="alert">
-                  <span>{contentEditor.message}</span>
-                  <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
-                    Close
-                  </button>
-                </div>
-              ) : null}
-              {contentEditor.status === "editing" ? (
-                <>
-                  <textarea
-                    className="graph-canvas-node-content-input"
-                    value={contentEditor.body}
-                    onChange={(event) => setContentEditor({ ...contentEditor, body: event.target.value })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setContentEditor(null);
-                        return;
-                      }
-                      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        saveContent();
-                      }
-                    }}
-                    aria-label={`Content for ${node.data.title}`}
-                    placeholder="Write the node content…"
-                    autoFocus
-                  />
-                  <div className="graph-canvas-node-content-actions">
-                    <button type="button" className="graph-canvas-node-content-btn graph-canvas-node-content-btn-primary" onClick={saveContent}>
-                      <Check size={12} /> Save
-                    </button>
-                    <button type="button" className="graph-canvas-node-content-btn" onClick={() => setContentEditor(null)}>
-                      <X size={12} /> Cancel
-                    </button>
-                    <span className="graph-canvas-node-content-hint">Ctrl/Cmd + Enter</span>
-                  </div>
-                </>
-              ) : null}
-            </div>
-          )}
+          {splitExpandedNode ? null : contentEditorNode}
           {node.data.isCanvasSelected ? (
             <>
               <div
@@ -619,11 +625,11 @@ export function GraphCanvasOverlayNodes({
     onNodeTitleSave(nodeId, nextTitle);
   }, [onNodeTitleSave]);
 
-  const handleDescriptionKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackDescription: string) => {
+  const handleDescriptionKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, fallbackDescription: string) => {
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      (event.currentTarget as HTMLInputElement).blur();
+      event.currentTarget.blur();
       return;
     }
 
@@ -635,7 +641,7 @@ export function GraphCanvasOverlayNodes({
         delete next[nodeId];
         return next;
       });
-      (event.currentTarget as HTMLInputElement).blur();
+      event.currentTarget.blur();
     }
   }, []);
 

@@ -68,6 +68,7 @@ var subcommandRunners = map[string]subcommandRunner{
 	"workspace": runWorkspace,
 	"configure": runConfigure,
 	"skill":     runSkill,
+	"skills":    runSkill,
 	"run":       runRun,
 	"search":    runSearch,
 	"service":   runService,

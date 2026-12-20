@@ -7,13 +7,14 @@
 | Organize notebooks and books | [Notes Mode: Organize](#notes-mode-organize) |
 | Link notes together | [Notes Mode: Link](#notes-mode-link) |
 | Find notes again | [Notes Mode: Search And Retrieval](#notes-mode-search-and-retrieval) |
+| Explain concepts and learn with the graph | [Notes Mode: Explain And Learn](#notes-mode-explain-and-learn) |
 | Graph structure and canvas | [3. Graph Engineering](#3-graph-engineering) |
 
 <!-- flow:modes:split -->
 
 ## Notes Mode
 
-This mode adapts Flow for general note-taking: ad-hoc notes, books, design manuals, software architecture documentation, journals, and research notebooks. The development stage workflows (design/plan/implement/fix/refactor/test/review/commit) do not apply in this mode. The record-keeping protocol applies in a lightened form: notes are the primary node type; statuses, acceptance criteria, commit ids, and commit gates are not required.
+This mode adapts Flow for general note-taking: ad-hoc notes, books, design manuals, software architecture documentation, journals, research notebooks, and research paper notes. The development stage workflows (design/plan/implement/fix/refactor/test/review/commit) do not apply in this mode. The record-keeping protocol applies in a lightened form: notes are the primary node type; statuses, acceptance criteria, commit ids, and commit gates are not required.
 
 The `flow` CLI remains the record-keeping interface (`flow create note`, `flow node update`, `flow node connect`). Graph engineering principles still help (explicit structure, context on edges), but nothing in this mode gates or blocks writes.
 
@@ -46,5 +47,18 @@ The `YYYYMMDD-NNN-<type>-<title>` sub-graph convention is **not required** in th
 
 - Prefer `flow search --title/--description/--tag` filters before reading bodies.
 - `flow node neighbors` and `flow graph path` answer "how is this connected?" questions across notebooks.
+
+### Notes Mode: Explain And Learn
+
+Use the graph to explain and learn concepts, not only to store notes.
+
+- Keep one main idea per note. Use tags or file names to mark roles such as `concept`, `example`, `question`, `source`, `map`, `misconception`, and `summary`.
+- Explain from the graph: find the note and its neighbors (`flow node neighbors`, `flow graph path`), then explain from the simple idea to the mechanism, an example, and the limits. Name the nodes used, and separate what the graph states from what you infer.
+- Build a learning path: create one `note` per concept, example, question, and source, then create `task` nodes for read, explain, recall, and practice steps. Link prerequisites with `depends-on` and a context such as "prerequisite for".
+- Write context on every edge to show how concepts connect: "example of", "part of", "causes", "contrasts with", "evidence for".
+- Keep a map note as the table of contents for a topic, and link each concept note to it.
+- After each learning step, add a short summary note in your own words and a few recall questions.
+- Record misconceptions as notes linked to the concept they correct.
+- Search for an existing note before creating a new one, and link new notes to at least one existing node.
 
 A capture/organization session is complete when new notes exist in the right graphs, links carry context, and search finds what was written. There is no commit gate and no approval protocol in this mode.

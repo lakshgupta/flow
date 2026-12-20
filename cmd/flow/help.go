@@ -22,7 +22,7 @@ func writeRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  delete         Delete a document by path")
 	fmt.Fprintln(w, "  search         Search indexed content")
 	fmt.Fprintln(w, "  run            Execute a command document")
-	fmt.Fprintln(w, "  skill          Print, list, or initialize Flow skills")
+	fmt.Fprintln(w, "  skill, skills  Print, list, or initialize Flow skills")
 	fmt.Fprintln(w, "  node           Node-oriented read/update/connect operations")
 	fmt.Fprintln(w, "  graph          Graph traversal operations (e.g. shortest path)")
 	fmt.Fprintln(w, "  sync           Sync external trackers (jira, aha) — see `flow sync --help`")
@@ -66,6 +66,7 @@ func writeConfigureHelp(w io.Writer) {
 
 func writeSkillHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow skill <subcommand> [options]")
+	fmt.Fprintln(w, "       flow skills <subcommand> [options]")
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  list           List embedded Flow skills")
 	fmt.Fprintln(w, "  content        Print embedded Flow skill content")
@@ -84,7 +85,9 @@ func writeSkillContentHelp(w io.Writer) {
 
 func writeSkillInitHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow skill init [options]")
-	fmt.Fprintln(w, "Initialize the embedded Flow skills so an agent can use them.")
+	fmt.Fprintln(w, "       flow skills init [options]")
+	fmt.Fprintln(w, "Initialize the embedded Flow skill for any agent and any domain: software development, management, research paper understanding, and general note taking.")
+	fmt.Fprintln(w, "With --project or --local, also add or update the Flow guide in AGENTS.md.")
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --mode <name>     Workspace mode(s) composing the skill content (repeatable; default: dev). Modes can be combined, for example --mode note --mode pm:")
 	for _, line := range flow.SkillModeDescriptions() {

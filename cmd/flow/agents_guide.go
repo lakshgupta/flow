@@ -188,22 +188,28 @@ func agentsGuideForMode(mode string) string {
 
 - Never modify the contents of any other workspace than this one — not the global workspace, not other local workspaces, and not their .flow/ directories. All writes stay inside this workspace.
 - This workspace uses Flow (.flow/) as its system of record. Use the flow CLI for all record keeping; the full protocol lives in .agents/skills/flow/SKILL.md.
-- Route each request to the matching stage: design (2.1), plan (2.2), implement (2.3), fix (2.4), refactor (2.5), test (2.6), review (2.7), commit (2.8), roadmap (2.9).
-- Plan several features up front as design notes plus task graphs, then develop them together with flow roadmap --next / --claim (one claimed task per session).
-- Record acceptance criteria and evidence per task; mark tasks Done only after validation, and keep commit ids on task nodes.
+- The workflow works for any domain: software development, management, research paper understanding, and general note taking.
+- Route each request to the matching stage: design (2.1), plan (2.2), implement (2.3), fix (2.4), refactor (2.5), test (2.6), review (2.7), commit (2.8), roadmap (2.9), work domains (2.10).
+- Use the graph to take notes, explain concepts, and build learning paths (2.11). Keep one main idea per node, and link concepts with context-rich edges such as "prerequisite for", "example of", "part of", "causes", or "contrasts with".
+- Use concept, example, question, source, map, misconception, and summary notes. Search for an existing note before creating a new one, and link each new note to the graph.
+- Plan several work items up front as design notes plus task graphs, then execute them together with flow roadmap --next / --claim (one claimed task per session).
+- Record acceptance criteria and evidence per task; mark tasks Done only after validation, and keep commit ids or version identifiers on task nodes.
 - External tickets under external/ are read-only mirrors; link them into plans, never edit them.`
 	case "note":
 		return `## Flow Notes Workspace
 
 - Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
-- This workspace uses Flow (.flow/) for note taking. Use the flow CLI for all capture and organization; guidance lives in .agents/skills/flow/SKILL.md.
+- This workspace uses Flow (.flow/) for note taking, concept explanation, and learning. Use the flow CLI for all capture and organization; guidance lives in .agents/skills/flow/SKILL.md.
 - Notebooks are free-form graph directories (books/, manuals/, notebooks/...); date-prefix naming is not required.
-- Connect related notes with context-rich edges; search before reading bodies.`
+- Connect related notes with context-rich edges; search before reading bodies.
+- Keep one main idea per note. Use concept, example, question, source, map, misconception, and summary notes, and add edges with context such as "prerequisite for", "example of", or "contrasts with".
+- To explain a concept, read its graph neighbors first (flow node neighbors, flow graph path) and name the nodes used. To learn, build a path of concept notes and tasks linked with depends-on prerequisites.`
 	case "pm":
 		return `## Flow Tracked-Work Workspace
 
 - Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for notes plus externally tracked work. Guidance lives in .agents/skills/flow/SKILL.md.
+- Use the graph to take notes, explain concepts, and build learning paths with context-rich edges.
 - Nodes under external/ are read-only mirrors of tracker tickets; refresh them with flow sync --service jira, never by hand.
 - Link mirrored tickets into plans with context-rich edges instead of copying their content.`
 	default:

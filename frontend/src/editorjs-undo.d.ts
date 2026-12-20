@@ -5,6 +5,14 @@
  */
 declare module 'editorjs-undo' {
   export default class Undo {
-    constructor(options: { editor: unknown })
+    constructor(options: {
+      editor: unknown
+      maxLength?: number
+      debounceTimer?: number
+      shortcuts?: { undo?: string | string[]; redo?: string | string[] }
+    })
+    undo(): Promise<void>
+    redo(): Promise<void>
+    clear(): void
   }
 }

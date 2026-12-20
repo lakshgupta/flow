@@ -142,7 +142,8 @@ Linux package metadata and launcher:
 
 - manifest: `packaging/linux/nfpm.yaml`
 - desktop entry: `packaging/linux/flow.desktop`
-- icon source: `frontend/src/assets/flow_logo_linux.png`
+- icon source: `frontend/src/assets/flow_logo_linux.png` (1024×1024)
+- packaged icons: `packaging/linux/icons/flow-<size>x<size>.png` for the freedesktop hicolor sizes 16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256, 512 (regenerate with `python3 scripts/generate-icons.py`)
 
 Install/uninstall example on Ubuntu:
 
@@ -173,13 +174,19 @@ Outputs:
 macOS package metadata and icon source:
 
 - app bundle template: `packaging/macos/Info.plist`
-- icon source: `frontend/src/assets/flow_logo_macos.png`
+- icon source: `frontend/src/assets/flow_logo_macos.png` (1024×1024; `.icns` built at 16/32/128/256/512 @1x and @2x with `sips` + `iconutil`)
+
+Windows release icon:
+
+- source: `frontend/src/assets/flow_logo_linux.png` (1024×1024)
+- multi-size icon: `packaging/windows/flow.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256)
+- embedded resources: `cmd/flow/rsrc_windows_amd64.syso` and `cmd/flow/rsrc_windows_arm64.syso` (group icon id 3; regenerate with `go run ./scripts/winicon`)
 
 Linux desktop runtime icon:
 
 - Wails Linux window icon is embedded from `internal/desktop/assets/flow_logo_linux.png`
 - source image tracked in frontend: `frontend/src/assets/flow_logo_linux.png`
-- Desktop startup also writes user-local launcher metadata at `~/.local/share/applications/flow.desktop` and `~/.local/share/icons/hicolor/1024x1024/apps/flow.png` so GNOME/Wayland can resolve the taskbar icon via desktop entry matching.
+- Desktop startup writes user-local launcher metadata at `~/.local/share/applications/flow.desktop` and resizes the embedded icon into every freedesktop hicolor size (16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256, 512) under `~/.local/share/icons/hicolor/<size>/apps/flow.png` so GNOME/Wayland resolves the taskbar icon via desktop entry matching.
 
 Install/uninstall behavior on macOS:
 

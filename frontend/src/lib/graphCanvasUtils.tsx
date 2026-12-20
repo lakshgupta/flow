@@ -90,13 +90,22 @@ export function ContextEdge({
 
 type PortSpec = { x: number; y: number; position: Position };
 
-function getNodePortsForShape(pos: GraphCanvasPosition, shape?: string, previewKind?: string): PortSpec[] {
-  const dimensions = graphCanvasNodeBaseDimensions(shape, previewKind);
+function getNodePorts(node: Node<GraphCanvasFlowNodeData>): PortSpec[] {
+  const pos = graphCanvasOverlayPosition(node);
+  const fallback = graphCanvasNodeBaseDimensions(node.data.shape, node.data.previewKind);
+  // Use the node's real size (resized or expanded cards) so edge ports stay on
+  // the card border instead of the default node rectangle.
+  const width = typeof node.data.width === "number" && node.data.width > 0
+    ? node.data.width
+    : (typeof node.width === "number" && node.width > 0 ? node.width : fallback.width);
+  const height = typeof node.data.height === "number" && node.data.height > 0
+    ? node.data.height
+    : (typeof node.height === "number" && node.height > 0 ? node.height : fallback.height);
   return [
-    { x: pos.x + dimensions.width / 2, y: pos.y, position: Position.Top },
-    { x: pos.x + dimensions.width, y: pos.y + dimensions.height / 2, position: Position.Right },
-    { x: pos.x + dimensions.width / 2, y: pos.y + dimensions.height, position: Position.Bottom },
-    { x: pos.x, y: pos.y + dimensions.height / 2, position: Position.Left },
+    { x: pos.x + width / 2, y: pos.y, position: Position.Top },
+    { x: pos.x + width, y: pos.y + height / 2, position: Position.Right },
+    { x: pos.x + width / 2, y: pos.y + height, position: Position.Bottom },
+    { x: pos.x, y: pos.y + height / 2, position: Position.Left },
   ];
 }
 
@@ -109,8 +118,8 @@ export function pickBestEdgePorts(
   sourceNode: Node<GraphCanvasFlowNodeData>,
   targetNode: Node<GraphCanvasFlowNodeData>,
 ): { sourceX: number; sourceY: number; sourcePosition: Position; targetX: number; targetY: number; targetPosition: Position } {
-  const sourcePorts = getNodePortsForShape(graphCanvasOverlayPosition(sourceNode), sourceNode.data.shape, sourceNode.data.previewKind);
-  const targetPorts = getNodePortsForShape(graphCanvasOverlayPosition(targetNode), targetNode.data.shape, targetNode.data.previewKind);
+  const sourcePorts = getNodePorts(sourceNode);
+  const targetPorts = getNodePorts(targetNode);
 
   let bestDistSq = Infinity;
   let bestSrc = sourcePorts[2]; // default: bottom
