@@ -14,6 +14,8 @@ export const emptyDocumentFormState: DocumentFormState = {
   description: "",
   body: "",
   status: "",
+  start: "",
+  due: "",
   links: "",
   name: "",
   env: "",
@@ -396,6 +398,8 @@ export function createDocumentFormState(document: DocumentResponse | null): Docu
     // the markdown path for them.
     blocks: document.type === "command" ? undefined : document.blocks,
     status: document.status ?? "",
+    start: document.start ?? "",
+    due: document.due ?? "",
     links: joinList((document.links ?? []).map((link) => link.node)),
     name: document.name ?? "",
     env: serializeEnv(document.env),

@@ -111,8 +111,12 @@ type TaskMetadata struct {
 	// Running. Empty for unclaimed tasks.
 	Session string `yaml:"session,omitempty"`
 	// SessionAt is the RFC3339 UTC timestamp of when the claim was taken.
-	SessionAt string     `yaml:"session-at,omitempty"`
-	Links     []NodeLink `yaml:"links,omitempty"`
+	SessionAt string `yaml:"session-at,omitempty"`
+	// Start and Due are optional date-only scheduling values (YYYY-MM-DD).
+	// Due may be set without Start; both dates span a range when present.
+	Start string     `yaml:"start,omitempty"`
+	Due   string     `yaml:"due,omitempty"`
+	Links []NodeLink `yaml:"links,omitempty"`
 }
 
 // CommandMetadata describes command frontmatter fields.

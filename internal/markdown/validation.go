@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -59,6 +60,31 @@ func ValidateCommandDocument(document CommandDocument) error {
 	return nil
 }
 
+// ValidateTaskDates checks optional task scheduling dates. Both values are
+// date-only YYYY-MM-DD strings; when both are set, due must not precede start.
+func ValidateTaskDates(start, due string) error {
+	start = strings.TrimSpace(start)
+	due = strings.TrimSpace(due)
+	var parsedStart time.Time
+	if start != "" {
+		parsed, err := time.Parse("2006-01-02", start)
+		if err != nil {
+			return fmt.Errorf("task start date %q must use YYYY-MM-DD", start)
+		}
+		parsedStart = parsed
+	}
+	if due != "" {
+		parsed, err := time.Parse("2006-01-02", due)
+		if err != nil {
+			return fmt.Errorf("task due date %q must use YYYY-MM-DD", due)
+		}
+		if start != "" && parsed.Before(parsedStart) {
+			return fmt.Errorf("task due date %q must not be before start date %q", due, start)
+		}
+	}
+	return nil
+}
+
 // ValidateWorkspaceDocuments applies workspace-wide document validation rules.
 func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 	normalizedDocuments := make([]WorkspaceDocument, 0, len(documents))
@@ -95,6 +121,10 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 
 			if !IsAllowedTaskStatus(document.Metadata.Status) {
 				return fmt.Errorf("%s: task status %q is invalid; allowed values: %s", item.Path, document.Metadata.Status, strings.Join(AllowedTaskStatuses(), ", "))
+			}
+
+			if err := ValidateTaskDates(document.Metadata.Start, document.Metadata.Due); err != nil {
+				return fmt.Errorf("%s: %w", item.Path, err)
 			}
 
 			if previous, exists := documentsByID[document.Metadata.ID]; exists {

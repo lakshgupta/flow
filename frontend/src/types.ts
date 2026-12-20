@@ -137,6 +137,9 @@ export type DocumentResponse = {
 	/** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
 	blocks?: FlowBlock[];
 	status?: string;
+  /** Optional task scheduling dates (YYYY-MM-DD). */
+  start?: string;
+  due?: string;
   links?: NodeLink[];
   name?: string;
   env?: Record<string, string>;
@@ -169,6 +172,8 @@ export type DocumentFormState = {
    *  whose body is Taskfile YAML rather than rich text). */
   blocks?: FlowBlock[];
   status: string;
+  start: string;
+  due: string;
   links: string;
   name: string;
   env: string;
@@ -266,6 +271,9 @@ export type GraphCanvasNodePayload = {
   nodeColor?: string;
   /** Task status (e.g. "Ready", "Running", "Done", "Success", "Failed", "Interrupted"). Only set for task nodes. */
   status?: string;
+  /** Optional task scheduling dates (YYYY-MM-DD). */
+  start?: string;
+  due?: string;
   position: GraphCanvasPosition;
   positionPersisted: boolean;
   width?: number;
@@ -378,6 +386,9 @@ export type GraphCanvasFlowNodeData = {
   fileName: string;
   /** Task status (e.g. "Ready", "Running", "Done"). Only set for task nodes. */
   status?: string;
+  /** Optional task scheduling dates (YYYY-MM-DD). */
+  start?: string;
+  due?: string;
   positionPersisted: boolean;
   width: number;
   height: number;
@@ -389,6 +400,8 @@ export type GraphCanvasFlowNodeData = {
 };
 
 export type GraphCanvasFlowNodeInput = Omit<GraphCanvasFlowNodeData, "label">;
+
+export type GraphCanvasLayoutMode = "user" | "horizontal" | "timeline" | "calendar";
 
 export type EdgeTypeSeverity = "error" | "warning";
 

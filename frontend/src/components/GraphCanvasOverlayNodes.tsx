@@ -194,6 +194,12 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
       ) : null}
     </select>
   ) : null;
+  const scheduleRow = node.data.type === "task" && (node.data.start || node.data.due) ? (
+    <div className="graph-canvas-node-schedule">
+      {node.data.start ? <span>Start {node.data.start}</span> : null}
+      {node.data.due ? <span>Due {node.data.due}</span> : null}
+    </div>
+  ) : null;
   return (
     <>
       <div
@@ -238,6 +244,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   <span className="graph-canvas-node-graph">{node.data.graph}</span>
                   {contentEditButton}
                 </div>
+                {scheduleRow}
                 <textarea
                   rows={2}
                   className="graph-canvas-node-description-input"
@@ -326,6 +333,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                 {contentEditButton}
               </div>
               <strong className="graph-canvas-node-title">{node.data.title}</strong>
+              {scheduleRow}
               {node.data.previewKind === "image" && node.data.previewURL ? (
                 <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
                   <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />

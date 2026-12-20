@@ -32,6 +32,8 @@ function makeFormState(status: string): DocumentFormState {
     description: "Parse the input",
     body: "Body",
     status,
+    start: "",
+    due: "",
     links: "",
     name: "",
     env: "",

@@ -142,6 +142,8 @@ function buildGraphCanvasFlowNode(
       featureSlug: item.featureSlug,
       fileName: fileNameFromPath(item.path),
       status: item.status,
+      start: item.start,
+      due: item.due,
       positionPersisted: item.positionPersisted,
       width: dimensions.width,
       height: dimensions.height,

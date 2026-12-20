@@ -1019,6 +1019,8 @@ func runCreate(global bool, args []string, env commandEnv) error {
 	body := flagSet.String("body", "", "document body")
 	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
+	startDate := flagSet.String("start", "", "task start date (YYYY-MM-DD)")
+	dueDate := flagSet.String("due", "", "task due date (YYYY-MM-DD)")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
 
@@ -1074,6 +1076,8 @@ func runCreate(global bool, args []string, env commandEnv) error {
 		UpdatedAt:   *updatedAt,
 		Body:        bodyValue,
 		Status:      *status,
+		Start:       *startDate,
+		Due:         *dueDate,
 		Links:       stringsToNodeLinks([]string(references)),
 		Name:        *name,
 		Env:         map[string]string(envValues),
@@ -1104,6 +1108,8 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 	body := flagSet.String("body", "", "document body")
 	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
+	startDate := flagSet.String("start", "", "task start date (YYYY-MM-DD)")
+	dueDate := flagSet.String("due", "", "task due date (YYYY-MM-DD)")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
 
@@ -1162,6 +1168,8 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		body:        bodyValue,
 		tags:        []string(tags),
 		status:      *status,
+		start:       *startDate,
+		due:         *dueDate,
 		references:  []string(references),
 		name:        *name,
 		env:         map[string]string(envValues),
@@ -1848,6 +1856,8 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 	body := flagSet.String("body", "", "document body")
 	bodyFile := flagSet.String("body-file", "", "read the document body from this file, or stdin with `-`")
 	status := flagSet.String("status", "", "task status")
+	startDate := flagSet.String("start", "", "task start date (YYYY-MM-DD)")
+	dueDate := flagSet.String("due", "", "task due date (YYYY-MM-DD)")
 	session := flagSet.String("session", "", "claim owner session token (task only)")
 	sessionAt := flagSet.String("session-at", "", "claim timestamp RFC3339 (task only)")
 	name := flagSet.String("name", "", "command short name")
@@ -1906,6 +1916,8 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		body:        bodyValue,
 		tags:        []string(tags),
 		status:      *status,
+		start:       *startDate,
+		due:         *dueDate,
 		session:     *session,
 		sessionAt:   *sessionAt,
 		references:  []string(references),
@@ -2533,6 +2545,8 @@ type documentPatchValues struct {
 	body        string
 	tags        []string
 	status      string
+	start       string
+	due         string
 	session     string
 	sessionAt   string
 	references  []string
@@ -2569,6 +2583,12 @@ func documentPatchFromFlags(visited map[string]bool, values documentPatchValues)
 	}
 	if visited["status"] {
 		patch.Status = stringPointer(values.status)
+	}
+	if visited["start"] {
+		patch.Start = stringPointer(values.start)
+	}
+	if visited["due"] {
+		patch.Due = stringPointer(values.due)
 	}
 	if visited["session"] {
 		patch.Session = stringPointer(values.session)

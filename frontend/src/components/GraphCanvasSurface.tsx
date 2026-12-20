@@ -12,7 +12,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Boxes, ChevronLeft, ChevronRight, GitBranch, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
+import { Boxes, CalendarDays, ChevronLeft, ChevronRight, Clock, GitBranch, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
 import { printNodesAsPdf } from "../lib/exportPdf";
 import { memo, useEffect, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
 
@@ -20,13 +20,14 @@ import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
 import { GraphCanvasOverlayFrames } from "./GraphCanvasOverlayFrames";
 import { GraphCanvasOverlayInteraction } from "./GraphCanvasOverlayInteraction";
 import { GraphCanvasOverlayNodes } from "./GraphCanvasOverlayNodes";
+import { GraphCanvasOverlayDateColumns } from "./GraphCanvasOverlayDateColumns";
 import { GraphCanvasOverlaySections } from "./GraphCanvasOverlaySections";
 import type { GraphCanvasOverlayController } from "./graphCanvasOverlayController";
 import { Input } from "./ui/input";
 
 import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, pinchScaleToWheelDelta } from "../lib/canvasZoom";
 import { ContextEdge, EdgeEditContext, applyNodesPositions, buildGraphCanvasFlowEdges, type GraphCanvasFlowEdgeData } from "../lib/graphCanvasUtils";
-import type { GraphCanvasFlowNodeData, GraphCanvasPosition, GraphCanvasResponse } from "../types";
+import type { GraphCanvasFlowNodeData, GraphCanvasLayoutMode, GraphCanvasPosition, GraphCanvasResponse } from "../types";
 
 export type GraphCanvasSurfaceActions = {
   setDragActive: (active: boolean) => void;
@@ -65,7 +66,7 @@ export type GraphCanvasSurfaceProps = {
   graphCanvasNodeSearchMatchCount: number;
   normalizedGraphCanvasNodeSearchTerm: string;
   graphCanvasResettingLayout: boolean;
-  graphCanvasLayoutMode: "user" | "horizontal";
+  graphCanvasLayoutMode: GraphCanvasLayoutMode;
   overlayController: GraphCanvasOverlayController;
   edgeDoubleClickAction: (sourceId: string, targetId: string, context: string) => void;
   actions: GraphCanvasSurfaceActions;
@@ -183,6 +184,16 @@ function GraphCanvasSurfaceComponent({
 }: GraphCanvasSurfaceProps & { onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void }) {
   const [showComponentFrames, setShowComponentFrames] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
+  const dateLayoutMode = graphCanvasLayoutMode === "timeline" || graphCanvasLayoutMode === "calendar"
+    ? graphCanvasLayoutMode
+    : null;
+  const layoutToggleLabel = graphCanvasLayoutMode === "user"
+    ? "Switch to horizontal layout"
+    : graphCanvasLayoutMode === "horizontal"
+      ? "Switch to timeline layout"
+      : graphCanvasLayoutMode === "timeline"
+        ? "Switch to calendar layout"
+        : "Switch to user-adjusted layout";
   const trimmedSelectedGraphPath = selectedGraphPath.trim();
   const hasComponentFrames = trimmedSelectedGraphPath !== "" && graphCanvasNodes.some(
     (node) => node.data.graph.trim().startsWith(`${trimmedSelectedGraphPath}/`),
@@ -411,11 +422,14 @@ function GraphCanvasSurfaceComponent({
           type="button"
           onClick={actions.toggleLayout}
           disabled={graphCanvasResettingLayout}
-          aria-label={graphCanvasLayoutMode === "horizontal" ? "Switch to user-adjusted layout" : "Switch to horizontal layout"}
-          aria-pressed={graphCanvasLayoutMode === "horizontal"}
-          title={graphCanvasLayoutMode === "horizontal" ? "Switch to user-adjusted layout" : "Switch to horizontal layout"}
+          aria-label={layoutToggleLabel}
+          aria-pressed={graphCanvasLayoutMode !== "user"}
+          title={layoutToggleLabel}
         >
-          {graphCanvasLayoutMode === "horizontal" ? <PaintbrushVertical size={14} /> : <Rows3 size={14} />}
+          {graphCanvasLayoutMode === "user" ? <Rows3 size={14} />
+            : graphCanvasLayoutMode === "horizontal" ? <Clock size={14} />
+              : graphCanvasLayoutMode === "timeline" ? <CalendarDays size={14} />
+                : <PaintbrushVertical size={14} />}
         </button>
       </div>
       <EdgeEditContext.Provider value={edgeDoubleClickAction}>
@@ -479,6 +493,13 @@ function GraphCanvasSurfaceComponent({
           <GraphCanvasOverlayFrames
             nodes={graphCanvasNodes}
             selectedGraphPath={selectedGraphPath}
+            viewport={overlayController.state.rfViewport}
+          />
+        ) : null}
+        {dateLayoutMode !== null ? (
+          <GraphCanvasOverlayDateColumns
+            nodes={graphCanvasNodes}
+            mode={dateLayoutMode}
             viewport={overlayController.state.rfViewport}
           />
         ) : null}

@@ -7462,3 +7462,67 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
     background-color: transparent;
   }
 }
+
+/* Date canvas layouts: timeline/calendar columns and task schedule line */
+.graph-canvas-date-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.graph-canvas-date-column {
+  position: absolute;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+}
+
+.graph-canvas-date-column-unscheduled {
+  border-style: dashed;
+}
+
+.graph-canvas-date-column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-canvas-date-column-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--foreground);
+}
+
+.graph-canvas-date-column-count {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.graph-canvas-node-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 2px 0 4px;
+  font-size: 0.7rem;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.graph-canvas-node-schedule span {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.center-document-properties-dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}

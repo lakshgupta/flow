@@ -53,6 +53,8 @@ type CreateDocumentInput struct {
 	// body; Body is then derived from it for validation only.
 	Blocks string
 	Status string
+	Start  string
+	Due    string
 	Links  []markdown.NodeLink
 	Name   string
 	Env    map[string]string
@@ -81,6 +83,8 @@ type DocumentPatch struct {
 	// instead of round-tripping through markdown.
 	Blocks *string
 	Status *string
+	Start  *string
+	Due    *string
 	// Session and SessionAt manage roadmap task claims; nil leaves unchanged,
 	// non-nil pointers set (or clear, with empty strings) the claim.
 	Session   *string
@@ -1205,6 +1209,8 @@ func buildCreateDocument(input CreateDocumentInput) markdown.Document {
 			Metadata: markdown.TaskMetadata{
 				CommonFields: common,
 				Status:       markdown.NormalizeTaskStatus(input.Status),
+				Start:        strings.TrimSpace(input.Start),
+				Due:          strings.TrimSpace(input.Due),
 				Links:        cloneLinks(input.Links),
 			},
 			Body: input.Body,
@@ -1242,6 +1248,12 @@ func applyDocumentPatch(document markdown.Document, patch DocumentPatch) (markdo
 		patchCommonFields(&value.Metadata.CommonFields, patch)
 		if patch.Status != nil {
 			value.Metadata.Status = markdown.NormalizeTaskStatus(*patch.Status)
+		}
+		if patch.Start != nil {
+			value.Metadata.Start = strings.TrimSpace(*patch.Start)
+		}
+		if patch.Due != nil {
+			value.Metadata.Due = strings.TrimSpace(*patch.Due)
 		}
 		if patch.Session != nil {
 			value.Metadata.Session = *patch.Session
@@ -1294,7 +1306,7 @@ func applyDocumentPatch(document markdown.Document, patch DocumentPatch) (markdo
 }
 
 func (patch DocumentPatch) isEmpty() bool {
-	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.Body == nil && patch.Blocks == nil && patch.Status == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
+	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.Body == nil && patch.Blocks == nil && patch.Status == nil && patch.Start == nil && patch.Due == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
 }
 
 func patchCommonFields(fields *markdown.CommonFields, patch DocumentPatch) {

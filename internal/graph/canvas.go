@@ -68,6 +68,8 @@ type GraphCanvasNode struct {
 	// inheriting the graph directory color.
 	NodeColor         string              `json:"nodeColor,omitempty"`
 	Status            string              `json:"status,omitempty"`
+	Start             string              `json:"start,omitempty"`
+	Due               string              `json:"due,omitempty"`
 	Position          GraphCanvasPosition `json:"position"`
 	PositionPersisted bool                `json:"positionPersisted"`
 	Width             float64             `json:"width,omitempty"`
@@ -309,6 +311,8 @@ func buildGraphCanvasNode(item markdown.WorkspaceDocument) (GraphCanvasNode, str
 
 	if taskDoc, ok := d.(markdown.TaskDocument); ok {
 		node.Status = taskDoc.Metadata.Status
+		node.Start = taskDoc.Metadata.Start
+		node.Due = taskDoc.Metadata.Due
 	}
 
 	return node, graphPath, true, nil

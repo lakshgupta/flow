@@ -46,7 +46,7 @@ type MiddleContentProps = {
   graphCanvasNodeSearchMatchCount: number;
   normalizedGraphCanvasNodeSearchTerm: string;
   graphCanvasResettingLayout: boolean;
-  graphCanvasLayoutMode: "user" | "horizontal";
+  graphCanvasLayoutMode: import("../types").GraphCanvasLayoutMode;
   overlayController: GraphCanvasOverlayController;
   handleEdgeDoubleClickAction: (sourceId: string, targetId: string, context: string) => void;
   graphCanvasSurfaceActions: GraphCanvasSurfaceActions;

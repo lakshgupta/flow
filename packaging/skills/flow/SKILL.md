@@ -127,9 +127,10 @@ flow node list --graph development/20260501-001-FEAT-parser-retry-budget --statu
 flow create note --file brief --graph design/20260501-001-DOC-quarterly-launch-plan --title "Quarterly launch plan brief" --description "Decision brief — status: Proposed" --tag design --tag management
 flow create task --file stakeholder-review --graph development/20260501-001-DOC-quarterly-launch-plan --title "Review launch plan with stakeholders" --description "Collect owner feedback and sign-off" --status Ready --tag review
 
-# Research paper example
-flow create note --file paper-brief --graph design/20260501-001-DOC-paper-attention-is-all-you-need --title "Study brief: Attention Is All You Need" --description "Paper analysis scope — status: Proposed" --tag design --tag research
-flow create task --file method-and-results-check --graph development/20260501-001-DOC-paper-attention-is-all-you-need --title "Check method and results against the paper" --description "Verify claims, numbers, tables, and limitations" --status Ready --tag verification
+# Research paper example (one graph per paper, named <date of publish>-<paper title>)
+flow create note --file self-attention --graph 2017-06-12-attention-is-all-you-need --title "Self-attention" --description "Core mechanism: query-key-value attention without recurrence" --tag concept
+flow create note --file multi-head-attention --graph 2017-06-12-attention-is-all-you-need --title "Multi-head attention" --description "Parallel attention heads capture different representation subspaces" --tag concept --reference 2017-06-12-attention-is-all-you-need/self-attention
+flow create task --file method-and-results-check --graph 2017-06-12-attention-is-all-you-need --title "Check method and results against the paper" --description "Verify claims, numbers, tables, and limitations" --status Ready --tag verification
 ```
 
 ### Completion Criteria
@@ -852,8 +853,10 @@ The record-keeping protocol, graph engineering rules, and stage flow are the sam
 #### Research Paper Understanding Playbook
 
 - Use `DOC` for paper notes and analyses, `REVIEW` for critiques, and `TEST` for verification passes.
-- Treat understanding a paper as a work item with its own design note and task graph, for example `design/YYYYMMDD-NNN-DOC-paper-<short-title>` and `development/YYYYMMDD-NNN-DOC-paper-<short-title>`.
-- Record citation metadata first: title, authors, venue, year, version or DOI/URL, and code/data availability when stated.
+- Give each research paper its own graph named `<date of publish>-<paper title>`, using the publication date and a short lowercase title slug, for example `2017-06-12-attention-is-all-you-need`. This paper graph naming is the rule for research papers; do not add a type prefix or sequence number to the paper graph name.
+- The nodes in a paper graph are the paper's different concepts (for example method, mechanism, definitions, theorems, experiments, findings, limitations, or open questions). Create one note per concept, and connect concepts with contextual edges that explain how they relate.
+- Optional study tasks, verification passes, or critiques can live in the same paper graph with `--status` values; they do not replace the concept notes.
+- Record citation metadata first: title, authors, venue, year, date of publish, version or DOI/URL, and code/data availability when stated.
 - A complete paper-understanding note covers: citation; problem and motivation; research question or hypothesis; method and architecture; data, benchmarks, and metrics; experiments and main results (with exact tables/figures/sections); ablations and sensitivity; limitations, assumptions, and threats to validity; relation to prior work; reproducibility notes; open questions; and a short plain-language summary in your own words.
 - Design the reading or analysis scope before making notes: which sections, figures, tables, appendix, and related papers are in scope, and what questions the analysis must answer.
 - Plan tasks for each section or theme so a single run can produce one evidence-backed note or update one section.
@@ -867,7 +870,7 @@ The record-keeping protocol, graph engineering rules, and stage flow are the sam
 
 - Software: `development/20260501-001-FEAT-parser-retry-budget`
 - Management: `development/20260501-001-DOC-quarterly-launch-plan`, `development/20260501-002-REVIEW-vendor-risk-audit`
-- Research paper: `design/20260501-001-DOC-paper-attention-is-all-you-need`, `development/20260501-001-DOC-paper-attention-is-all-you-need`
+- Research paper: `2017-06-12-attention-is-all-you-need` (one graph per paper, nodes are the paper's concepts; format `<date of publish>-<paper title>`)
 
 ### 2.11 Notes, Learning, And Explanation
 
@@ -953,7 +956,7 @@ Read [Section 1](#1-record-keeping-protocol) for the mandatory record-keeping pr
 - **Edges** — stored as `links:` entries in frontmatter: `node: <id>`, optional `context`, optional `relationships:`. Two edge kinds on the canvas:
   - `link` — a hard declared edge from a `links:` entry.
   - `reference` — a soft edge derived from `[[inline refs]]` in the body. Never conflate these: hard links are dependencies; soft refs are navigation only.
-- **Graphs & sub-graphs** — directory prefixes: `design/<graph>`, `development/<graph>`, `manual/<graph>`. Sub-graph names follow `YYYYMMDD-NNN-<type>-<title>` (types: `FEAT`, `BUG`, `FIX`, `REFACTOR`, `TEST`, `REVIEW`, `DOC`). Use `DOC` for management briefs and research paper studies, `FEAT` for software features or new initiatives, and `REVIEW` for audits and critiques; a sub-graph can represent any domain's work item.
+- **Graphs & sub-graphs** — directory prefixes: `design/<graph>`, `development/<graph>`, `manual/<graph>`. Sub-graph names follow `YYYYMMDD-NNN-<type>-<title>` (types: `FEAT`, `BUG`, `FIX`, `REFACTOR`, `TEST`, `REVIEW`, `DOC`). Use `DOC` for management briefs, `FEAT` for software features or new initiatives, and `REVIEW` for audits and critiques. For research paper discussions, create one paper graph named `<date of publish>-<paper title>` (for example `2017-06-12-attention-is-all-you-need`), and use its nodes for the different concepts in the paper.
 - **Layers** — the index topologically orders tasks/commands by their `depends-on` edges. This is your executable plan: a node with unresolved dependencies sits in a later layer.
 
 ### 3.2 CLI Toolkit

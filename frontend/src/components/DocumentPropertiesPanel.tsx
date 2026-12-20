@@ -143,22 +143,44 @@ export function DocumentPropertiesPanel({
           </h5>
 
           {selectedDocument.type === "task" ? (
-            <label className="center-document-properties-field editor-field">
-              <span>Status</span>
-              <select
-                aria-label="Task status"
-                value={formState.status}
-                onChange={(event) => updateFormField("status", event.target.value)}
-              >
-                <option value="">No status</option>
-                {TASK_STATUS_OPTIONS.map((status) => (
-                  <option key={status} value={status}>{status}</option>
-                ))}
-                {formState.status.trim() !== "" && !TASK_STATUS_OPTIONS.includes(formState.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
-                  <option value={formState.status}>{formState.status}</option>
-                ) : null}
-              </select>
-            </label>
+            <>
+              <label className="center-document-properties-field editor-field">
+                <span>Status</span>
+                <select
+                  aria-label="Task status"
+                  value={formState.status}
+                  onChange={(event) => updateFormField("status", event.target.value)}
+                >
+                  <option value="">No status</option>
+                  {TASK_STATUS_OPTIONS.map((status) => (
+                    <option key={status} value={status}>{status}</option>
+                  ))}
+                  {formState.status.trim() !== "" && !TASK_STATUS_OPTIONS.includes(formState.status as (typeof TASK_STATUS_OPTIONS)[number]) ? (
+                    <option value={formState.status}>{formState.status}</option>
+                  ) : null}
+                </select>
+              </label>
+              <div className="center-document-properties-dates">
+                <label className="center-document-properties-field editor-field">
+                  <span>Start</span>
+                  <Input
+                    type="date"
+                    aria-label="Task start date"
+                    value={formState.start}
+                    onChange={(event) => updateFormField("start", event.target.value)}
+                  />
+                </label>
+                <label className="center-document-properties-field editor-field">
+                  <span>Due</span>
+                  <Input
+                    type="date"
+                    aria-label="Task due date"
+                    value={formState.due}
+                    onChange={(event) => updateFormField("due", event.target.value)}
+                  />
+                </label>
+              </div>
+            </>
           ) : null}
 
           {selectedDocument.type === "command" ? (

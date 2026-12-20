@@ -45,6 +45,8 @@ function makeFormState(body: string): DocumentFormState {
     description: "",
     body,
     status: "",
+    start: "",
+    due: "",
     links: "",
     name: "build",
     env: "",

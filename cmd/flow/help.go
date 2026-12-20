@@ -262,6 +262,7 @@ func writeNodeNeighborsHelp(w io.Writer) {
 
 func writeNodeUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow node update --id <node-id> [field options]")
+	fmt.Fprintln(w, "Task fields: [--status <status>] [--start <YYYY-MM-DD>] [--due <YYYY-MM-DD>] (empty date clears it)")
 	fmt.Fprintln(w, "Task claim fields: [--session <token>] [--session-at <RFC3339>] (empty values clear the claim)")
 	fmt.Fprintln(w, "Body fields: [--body <markdown>] [--body-file <path|->]")
 	fmt.Fprintln(w)

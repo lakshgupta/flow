@@ -36,6 +36,8 @@ type CreateDocumentRequest struct {
 	// validation only).
 	Blocks json.RawMessage     `json:"blocks"`
 	Status string              `json:"status"`
+	Start  string              `json:"start"`
+	Due    string              `json:"due"`
 	Links  []markdown.NodeLink `json:"links"`
 	Name   string              `json:"name"`
 	Env    map[string]string   `json:"env"`
@@ -66,6 +68,8 @@ type UpdateDocumentPatch struct {
 	// body instead of round-tripping through markdown.
 	Blocks json.RawMessage `json:"blocks"`
 	Status *string         `json:"status"`
+	Start  *string         `json:"start"`
+	Due    *string         `json:"due"`
 	// Session and SessionAt manage roadmap task claims; nil leaves unchanged,
 	// non-nil pointers set (or clear, with empty strings) the claim.
 	Session   *string              `json:"session"`

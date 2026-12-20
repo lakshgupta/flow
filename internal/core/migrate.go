@@ -1120,6 +1120,12 @@ func encodeFrontmatter(document markdown.Document) (string, error) {
 		fields["status"] = typed.Metadata.Status
 		fields["session"] = typed.Metadata.Session
 		fields["session-at"] = typed.Metadata.SessionAt
+		if strings.TrimSpace(typed.Metadata.Start) != "" {
+			fields["start"] = strings.TrimSpace(typed.Metadata.Start)
+		}
+		if strings.TrimSpace(typed.Metadata.Due) != "" {
+			fields["due"] = strings.TrimSpace(typed.Metadata.Due)
+		}
 		fields["links"] = typed.Metadata.Links
 	case markdown.CommandDocument:
 		fields["name"] = typed.Metadata.Name
@@ -1231,6 +1237,8 @@ func markdownDocumentFromStoreRecord(record store.Document, decodeBody bool) (ma
 				Status:       record.TaskStatus,
 				Session:      stringField(fields, "session"),
 				SessionAt:    stringField(fields, "session-at"),
+				Start:        stringField(fields, "start"),
+				Due:          stringField(fields, "due"),
 				Links:        decodeLinks(fields["links"]),
 			},
 			Body: body,

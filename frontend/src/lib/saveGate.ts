@@ -129,6 +129,8 @@ export function documentPayloadDiffers(
   if (state.description !== doc.description) return true;
   if (state.tags !== (doc.tags ?? []).join("\n")) return true;
   if (state.status !== (doc.status ?? "")) return true;
+  if (state.start !== (doc.start ?? "")) return true;
+  if (state.due !== (doc.due ?? "")) return true;
   if (state.graph !== doc.graph) return true;
   if (state.color !== (doc.color ?? "")) return true;
 

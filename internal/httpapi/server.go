@@ -256,6 +256,8 @@ type DocumentResponse struct {
 	// loads it directly instead of parsing Body.
 	Blocks json.RawMessage         `json:"blocks,omitempty"`
 	Status string                  `json:"status,omitempty"`
+	Start  string                  `json:"start,omitempty"`
+	Due    string                  `json:"due,omitempty"`
 	Links  []nodeReferenceResponse `json:"links,omitempty"`
 	Name   string                  `json:"name,omitempty"`
 	Env    map[string]string       `json:"env,omitempty"`
@@ -314,6 +316,8 @@ type createDocumentRequest struct {
 	Body        string                  `json:"body"`
 	Blocks      json.RawMessage         `json:"blocks"`
 	Status      string                  `json:"status"`
+	Start       string                  `json:"start"`
+	Due         string                  `json:"due"`
 	Links       []nodeReferenceResponse `json:"links"`
 	Name        string                  `json:"name"`
 	Env         map[string]string       `json:"env"`
@@ -336,6 +340,8 @@ type updateDocumentRequest struct {
 	Body          *string                  `json:"body"`
 	Blocks        json.RawMessage          `json:"blocks"`
 	Status        *string                  `json:"status"`
+	Start         *string                  `json:"start"`
+	Due           *string                  `json:"due"`
 	Links         *[]nodeReferenceResponse `json:"links"`
 	Name          *string                  `json:"name"`
 	Env           *map[string]string       `json:"env"`
@@ -1086,6 +1092,8 @@ func createDocumentRequestFromPayload(payload createDocumentRequest) core.Create
 		Body:        payload.Body,
 		Blocks:      payload.Blocks,
 		Status:      payload.Status,
+		Start:       payload.Start,
+		Due:         payload.Due,
 		Links:       nodeLinksFromPayload(payload.Links),
 		Name:        payload.Name,
 		Env:         payload.Env,
@@ -2114,6 +2122,8 @@ func updateDocumentPatchFromPayload(payload updateDocumentRequest) core.UpdateDo
 		Body:          payload.Body,
 		Blocks:        payload.Blocks,
 		Status:        payload.Status,
+		Start:         payload.Start,
+		Due:           payload.Due,
 		Links:         nodeLinksPatchFromPayload(payload.Links),
 		Name:          payload.Name,
 		Env:           payload.Env,
@@ -3096,6 +3106,8 @@ func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteG
 	switch v := d.(type) {
 	case markdown.TaskDocument:
 		base.Status = v.Metadata.Status
+		base.Start = v.Metadata.Start
+		base.Due = v.Metadata.Due
 	case markdown.CommandDocument:
 		base.Name = v.Metadata.Name
 		base.Env = markdown.CloneMap(v.Metadata.Env)

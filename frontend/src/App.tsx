@@ -80,6 +80,7 @@ import {
   selectedGraphCanvasNode,
 } from "./lib/graphCanvasLeaf";
 import { createGraphCanvasSection } from "./lib/graphCanvasSections";
+import { buildGraphCanvasDateLayout } from "./lib/graphCanvasDateLayout";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "./lib/graphColors";
 import {
   INBOX_GRAPH_PATH,
@@ -122,6 +123,7 @@ import type {
   HomeFormState,
   HomeResponse,
   NodeLink,
+  GraphCanvasLayoutMode,
   SearchResult,
   SurfaceState,
   WorkspaceResponse,
@@ -352,7 +354,7 @@ function FlowApp() {
   const [graphCanvasPositions, setGraphCanvasPositions] = useState<Record<string, GraphCanvasPosition>>({});
   const [graphCanvasUserPositions, setGraphCanvasUserPositions] = useState<Record<string, GraphCanvasPosition>>({});
   const [graphCanvasHorizontalPositions, setGraphCanvasHorizontalPositions] = useState<Record<string, GraphCanvasPosition>>({});
-  const [graphCanvasLayoutMode, setGraphCanvasLayoutMode] = useState<"user" | "horizontal">("user");
+  const [graphCanvasLayoutMode, setGraphCanvasLayoutMode] = useState<GraphCanvasLayoutMode>("user");
   const [graphCanvasResettingLayout, setGraphCanvasResettingLayout] = useState<boolean>(false);
   const [graphCanvasReloadToken, setGraphCanvasReloadToken] = useState<number>(0);
   const [graphCanvasNodeSearchTerm, setGraphCanvasNodeSearchTerm] = useState<string>("");
@@ -508,7 +510,7 @@ function FlowApp() {
   } | null>(null);
   const graphCanvasUserPositionsRef = useRef<Record<string, GraphCanvasPosition>>({});
   const graphCanvasHorizontalPositionsRef = useRef<Record<string, GraphCanvasPosition>>({});
-  const graphCanvasLayoutModeRef = useRef<"user" | "horizontal">("user");
+  const graphCanvasLayoutModeRef = useRef<GraphCanvasLayoutMode>("user");
   const graphCanvasPositionsRef = useRef<Record<string, GraphCanvasPosition>>({});
   const graphCanvasNodesRef = useRef<Node<GraphCanvasFlowNodeData>[]>([]);
   const selectedGraphPath = activeSurface.kind === "graph" ? activeSurface.graphPath : "";
@@ -815,18 +817,25 @@ function FlowApp() {
     }
     return next;
   }, [graphTree]);
-  const graphCanvasNodes = useMemo(() => buildGraphCanvasFlowNodes(
+  const graphCanvasNodes = useMemo(() => {
+    const baseNodes = buildGraphCanvasFlowNodes(
+      graphCanvasData,
+      graphCanvasPositions,
+      selectedCanvasNodeId,
+      selectedDocumentId,
+      graphDirectoryColorsByPath,
+    );
+    if (graphCanvasLayoutMode === "timeline" || graphCanvasLayoutMode === "calendar") {
+      return buildGraphCanvasDateLayout(baseNodes, graphCanvasLayoutMode);
+    }
+    return baseNodes;
+  }, [
     graphCanvasData,
     graphCanvasPositions,
     selectedCanvasNodeId,
     selectedDocumentId,
     graphDirectoryColorsByPath,
-  ), [
-    graphCanvasData,
-    graphCanvasPositions,
-    selectedCanvasNodeId,
-    selectedDocumentId,
-    graphDirectoryColorsByPath,
+    graphCanvasLayoutMode,
   ]);
   graphCanvasNodesRef.current = graphCanvasNodes;
   // Editable link edges that a sidebar quick fix can patch ("fromID\u0000toID").
@@ -2584,6 +2593,10 @@ function FlowApp() {
         return;
       }
 
+      if (graphCanvasLayoutModeRef.current === "timeline" || graphCanvasLayoutModeRef.current === "calendar") {
+        return;
+      }
+
       const cachedUser = graphCanvasUserPositionsRef.current;
       if (Object.keys(cachedUser).length > 0) {
         const nextPositions = preserveKnownPositions(cachedUser);
@@ -3329,7 +3342,7 @@ function FlowApp() {
     setGraphCanvasPositions((current) => ({ ...current, [documentId]: position }));
     setGraphCanvasUserPositions((current) => ({ ...current, [documentId]: position }));
 
-    if (graphCanvasLayoutMode === "horizontal") {
+    if (graphCanvasLayoutMode !== "user") {
       setGraphCanvasLayoutMode("user");
     }
   }
@@ -3672,11 +3685,22 @@ function FlowApp() {
       return;
     }
 
-    if (graphCanvasLayoutMode === "horizontal") {
+    if (graphCanvasLayoutMode !== "user") {
       const nextUserPositions = Object.keys(graphCanvasUserPositions).length > 0
         ? graphCanvasUserPositions
         : graphCanvasPositionMap(graphCanvasData);
       setGraphCanvasPositions(nextUserPositions);
+    }
+
+    if (graphCanvasLayoutMode === "horizontal") {
+      setGraphCanvasLayoutMode("timeline");
+      return;
+    }
+    if (graphCanvasLayoutMode === "timeline") {
+      setGraphCanvasLayoutMode("calendar");
+      return;
+    }
+    if (graphCanvasLayoutMode === "calendar") {
       setGraphCanvasLayoutMode("user");
       return;
     }
@@ -5064,6 +5088,8 @@ function FlowApp() {
 
         if (doc.type === "task") {
           payload.status = state.status;
+          payload.start = state.start;
+          payload.due = state.due;
         }
 
         if (doc.type === "command") {
