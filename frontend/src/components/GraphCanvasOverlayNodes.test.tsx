@@ -40,6 +40,8 @@ function makeController(
     onNodeTitleSave?: GraphCanvasOverlayActions["onNodeTitleSave"];
     onNodeDescriptionSave?: GraphCanvasOverlayActions["onNodeDescriptionSave"];
     onNodeBodySave?: GraphCanvasOverlayActions["onNodeBodySave"];
+    onNodeResizePreview?: GraphCanvasOverlayActions["onNodeResizePreview"];
+    onNodeResizeCommit?: GraphCanvasOverlayActions["onNodeResizeCommit"];
   },
 ): GraphCanvasOverlayController {
   const noop = vi.fn();
@@ -65,8 +67,8 @@ function makeController(
     openNodeInRightRail: noop,
     openNodeInFullView: noop,
     onNodeStatusChange: onStatusChange,
-    onNodeResizePreview: noop,
-    onNodeResizeCommit: noop,
+    onNodeResizePreview: overrides?.onNodeResizePreview ?? noop,
+    onNodeResizeCommit: overrides?.onNodeResizeCommit ?? noop,
     onBringNodeToFront: noop,
     onSendNodeToBack: noop,
     onMerge: noop,
@@ -238,6 +240,54 @@ describe("GraphCanvasOverlayNodes card categories and shapes", () => {
     render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
 
     expect(screen.getByText("design/demo")).toBeInTheDocument();
+  });
+
+  it("puts the graph name in the footer and always shows the edit pencil", () => {
+    const controller = makeController(makeNode("task-a", "task", { graph: "design/demo" }), vi.fn());
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    const footer = document.querySelector('[data-nodeid="task-a"] .graph-canvas-node-footer') as HTMLElement;
+    expect(footer.textContent).toContain("design/demo");
+    expect(screen.getByRole("button", { name: "Edit content of task-a" })).toBeInTheDocument();
+  });
+
+  it("starts inline content editing on card double-click instead of opening the document", async () => {
+    const onNodeDoubleClick = vi.fn();
+    const controller = makeController(makeNode("note-a", "note"), vi.fn());
+    controller.actions.onNodeDoubleClick = onNodeDoubleClick;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ body: "Body text", updatedAt: "2026-12-06T10:00:00Z" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    fireEvent.doubleClick(document.querySelector('[data-nodeid="note-a"] .graph-canvas-node') as HTMLElement);
+
+    expect(await screen.findByLabelText("Content for note-a")).toBeInTheDocument();
+    expect(onNodeDoubleClick).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("resizes a selected node from the left edge and moves its position by the size delta", () => {
+    const onResizePreview = vi.fn();
+    const onResizeCommit = vi.fn();
+    const controller = makeController(
+      makeNode("note-a", "note", { isCanvasSelected: true, width: 288, height: 150 }),
+      vi.fn(),
+      { onNodeResizePreview: onResizePreview, onNodeResizeCommit: onResizeCommit },
+    );
+    controller.state.graphCanvasNodes[0].position = { x: 100, y: 50 };
+    render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
+
+    const leftEdge = document.querySelector('[data-nodeid="note-a"] .graph-canvas-node-resize-edge-left') as HTMLElement;
+    fireEvent.pointerDown(leftEdge, { clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 100 });
+    fireEvent.pointerUp(window, { clientX: 60, clientY: 100 });
+
+    expect(onResizePreview).toHaveBeenCalledWith("note-a", 328, 150, { x: 60, y: 50 });
+    expect(onResizeCommit).toHaveBeenCalledWith("note-a", 328, 150, { x: 60, y: 50 });
   });
 });
 

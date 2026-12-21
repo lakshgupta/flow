@@ -56,7 +56,7 @@ export function graphCanvasNodeShape(value?: string): string {
 }
 
 export const CANVAS_NODE_W = 288;
-export const CANVAS_NODE_H = 130;
+export const CANVAS_NODE_H = 176;
 export const CANVAS_NODE_PREVIEW_H = 232;
 export const CANVAS_CIRCLE_NODE_SIZE = 176;
 

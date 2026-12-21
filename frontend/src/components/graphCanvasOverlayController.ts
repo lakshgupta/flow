@@ -5,6 +5,7 @@ import type {
   EdgeTypeViolation,
   GraphCanvasEdgePayload,
   GraphCanvasFlowNodeData,
+  GraphCanvasPosition,
   GraphCanvasSectionPayload,
   GraphCreateType,
 } from "../types";
@@ -94,8 +95,8 @@ export type GraphCanvasOverlayActions = {
   openNodeInFullView: (nodeId: string) => void;
   /** Persists a task node's status from the canvas dropdown. */
   onNodeStatusChange: (nodeId: string, status: string) => void;
-  onNodeResizePreview: (nodeId: string, width: number, height: number) => void;
-  onNodeResizeCommit: (nodeId: string, width: number, height: number) => void;
+  onNodeResizePreview: (nodeId: string, width: number, height: number, position?: GraphCanvasPosition) => void;
+  onNodeResizeCommit: (nodeId: string, width: number, height: number, position?: GraphCanvasPosition) => void;
   onBringNodeToFront: (nodeId: string) => void;
   onSendNodeToBack: (nodeId: string) => void;
   onMerge: () => void;

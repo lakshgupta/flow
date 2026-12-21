@@ -27,7 +27,16 @@ type OverlayNodeRowHandlers = {
   commitContent: (nodeId: string, body: string, baseUpdatedAt?: string) => void;
   handleTitleKeyDown: (event: KeyboardEvent<HTMLInputElement>, nodeId: string, fallbackTitle: string) => void;
   handleDescriptionKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, fallbackDescription: string) => void;
-  beginResize: (event: ReactPointerEvent<HTMLDivElement>, nodeId: string, width: number, height: number, axis: "horizontal" | "vertical" | "both", zoom?: number) => void;
+  beginResize: (
+    event: ReactPointerEvent<HTMLDivElement>,
+    nodeId: string,
+    width: number,
+    height: number,
+    horizontal: "left" | "right" | null,
+    vertical: "top" | "bottom" | null,
+    startPosition: { x: number; y: number },
+    zoom?: number,
+  ) => void;
   openNodeContextMenu: (event: ReactMouseEvent<HTMLDivElement>, nodeId: string) => void;
 };
 
@@ -66,7 +75,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
   } = actions;
   const graphColor = graphDirectoryColorHex(node.data.graphColor);
   const nodeWidth = node.data.width ?? 288;
-  const nodeHeight = node.data.height ?? 130;
+  const nodeHeight = node.data.height ?? 176;
   const [contentEditor, setContentEditor] = useState<
     | { status: "loading" }
     | { status: "editing"; body: string; originalBody: string; baseUpdatedAt?: string }
@@ -200,6 +209,29 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
       {node.data.due ? <span>Due {node.data.due}</span> : null}
     </div>
   ) : null;
+  const graphMeta = (
+    <span className="graph-canvas-node-graph">
+      {graphColor ? <span className="graph-canvas-node-graph-dot" aria-hidden="true" /> : null}
+      <span className="graph-canvas-node-graph-name">{node.data.graph}</span>
+    </span>
+  );
+  const handleCardDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    // Double-click edits the node itself (same as the pencil). Command and
+    // circle nodes have no inline content editor, so they keep the old
+    // double-click behavior (open the document).
+    const target = event.target as HTMLElement | null;
+    if (
+      isEditingContent ||
+      isCircle ||
+      node.data.type === "command" ||
+      target?.closest(".graph-canvas-node-resize-edge, button, input, textarea, select, a") !== null
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    event.preventDefault();
+    startContentEdit();
+  };
   return (
     <>
       <div
@@ -221,30 +253,29 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
             .filter(Boolean)
             .join(" ")}
           style={nodeStyle}
+          onDoubleClick={handleCardDoubleClick}
         >
           {splitExpandedNode ? (
             <>
               <section className="graph-canvas-node-core">
                 <div className="graph-canvas-node-topline">
                   <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
-                  <input
-                    type="text"
-                    className="graph-canvas-node-title-input"
-                    value={draftTitle ?? node.data.title}
-                    placeholder="Untitled"
-                    onChange={(event) => handlers.onDraftTitleChange(node.id, event.target.value)}
-                    onBlur={() => handlers.commitTitle(node.id, node.data.title ?? "")}
-                    onKeyDown={(event) => handlers.handleTitleKeyDown(event, node.id, node.data.title ?? "")}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => event.stopPropagation()}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                    aria-label={`Title for ${node.data.title}`}
-                  />
                   {statusSelect}
-                  <span className="graph-canvas-node-graph">{node.data.graph}</span>
                   {contentEditButton}
                 </div>
-                {scheduleRow}
+                <input
+                  type="text"
+                  className="graph-canvas-node-title-input"
+                  value={draftTitle ?? node.data.title}
+                  placeholder="Untitled"
+                  onChange={(event) => handlers.onDraftTitleChange(node.id, event.target.value)}
+                  onBlur={() => handlers.commitTitle(node.id, node.data.title ?? "")}
+                  onKeyDown={(event) => handlers.handleTitleKeyDown(event, node.id, node.data.title ?? "")}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  aria-label={`Title for ${node.data.title}`}
+                />
                 <textarea
                   rows={2}
                   className="graph-canvas-node-description-input"
@@ -307,6 +338,10 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                     ) : null}
                   </div>
                 ) : null}
+                <div className="graph-canvas-node-footer">
+                  {graphMeta}
+                  {scheduleRow}
+                </div>
               </section>
               <section
                 className={["graph-canvas-node-expansion", contentEditorNode !== null ? "graph-canvas-node-expansion-editing" : ""].filter(Boolean).join(" ")}
@@ -322,18 +357,16 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                 {statusSelect}
               </div>
               <strong className="graph-canvas-node-title">{node.data.title}</strong>
-              <span className="graph-canvas-node-graph">{node.data.graph}</span>
+              {graphMeta}
             </>
           ) : (
             <>
               <div className="graph-canvas-node-topline">
                 <span className="graph-canvas-node-badge">{graphCanvasTypeLabel(node.data.type)}</span>
                 {statusSelect}
-                <span className="graph-canvas-node-graph">{node.data.graph}</span>
                 {contentEditButton}
               </div>
               <strong className="graph-canvas-node-title">{node.data.title}</strong>
-              {scheduleRow}
               {node.data.previewKind === "image" && node.data.previewURL ? (
                 <div className="graph-canvas-node-preview graph-canvas-node-preview-image graph-canvas-node-preview-resizable">
                   <img src={node.data.previewURL} alt={node.data.previewName ?? node.data.title} loading="lazy" />
@@ -396,24 +429,53 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
                   ) : null}
                 </div>
               ) : null}
+              <div className="graph-canvas-node-footer">
+                {graphMeta}
+                {scheduleRow}
+              </div>
             </>
           )}
           {splitExpandedNode ? null : contentEditorNode}
           {node.data.isCanvasSelected ? (
             <>
               <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-left"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "left", null, node.position)}
+                role="presentation"
+              />
+              <div
                 className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-right"
-                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "horizontal")}
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "right", null, node.position)}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-top"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, null, "top", node.position)}
                 role="presentation"
               />
               <div
                 className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-bottom"
-                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "vertical")}
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, null, "bottom", node.position)}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner graph-canvas-node-resize-edge-corner-top-left"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "left", "top", node.position)}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner graph-canvas-node-resize-edge-corner-top-right"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "right", "top", node.position)}
+                role="presentation"
+              />
+              <div
+                className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner graph-canvas-node-resize-edge-corner-bottom-left"
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "left", "bottom", node.position)}
                 role="presentation"
               />
               <div
                 className="graph-canvas-node-resize-edge graph-canvas-node-resize-edge-corner"
-                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "both")}
+                onPointerDown={(event) => handlers.beginResize(event, node.id, nodeWidth, nodeHeight, "right", "bottom", node.position)}
                 role="presentation"
               />
             </>
@@ -677,7 +739,9 @@ export function GraphCanvasOverlayNodes({
     nodeId: string,
     width: number,
     height: number,
-    axis: "horizontal" | "vertical" | "both",
+    horizontal: "left" | "right" | null,
+    vertical: "top" | "bottom" | null,
+    startPosition: { x: number; y: number },
     zoomOverride?: number,
   ) => {
     event.preventDefault();
@@ -691,12 +755,15 @@ export function GraphCanvasOverlayNodes({
       startClientY: event.clientY,
       startWidth: width,
       startHeight: height,
-      axis,
+      horizontal,
+      vertical,
+      startPosition,
       zoom,
       minWidth: 132,
       minHeight: 96,
       nextWidth: width,
       nextHeight: height,
+      nextPosition: startPosition,
     } };
 
     const handlePointerMove = (moveEvent: PointerEvent): void => {
@@ -704,15 +771,26 @@ export function GraphCanvasOverlayNodes({
 
       const deltaX = (moveEvent.clientX - session.startClientX) / session.zoom;
       const deltaY = (moveEvent.clientY - session.startClientY) / session.zoom;
-      const nextWidth = session.axis === "vertical"
+      const nextWidth = session.horizontal === null
         ? session.startWidth
-        : Math.max(session.minWidth, Math.round(session.startWidth + deltaX));
-      const nextHeight = session.axis === "horizontal"
+        : Math.max(session.minWidth, Math.round(session.startWidth + (session.horizontal === "left" ? -deltaX : deltaX)));
+      const nextHeight = session.vertical === null
         ? session.startHeight
-        : Math.max(session.minHeight, Math.round(session.startHeight + deltaY));
+        : Math.max(session.minHeight, Math.round(session.startHeight + (session.vertical === "top" ? -deltaY : deltaY)));
+      // Dragging the left or top edge keeps the opposite edge fixed, so the
+      // card position moves by the size delta.
+      const nextX = session.horizontal === "left"
+        ? session.startPosition.x + (session.startWidth - nextWidth)
+        : session.startPosition.x;
+      const nextY = session.vertical === "top"
+        ? session.startPosition.y + (session.startHeight - nextHeight)
+        : session.startPosition.y;
+      const nextPosition = { x: nextX, y: nextY };
       session.nextWidth = nextWidth;
       session.nextHeight = nextHeight;
-      controller.actions.onNodeResizePreview(session.nodeId, nextWidth, nextHeight);
+      session.nextPosition = nextPosition;
+      const positionChanged = nextX !== session.startPosition.x || nextY !== session.startPosition.y;
+      controller.actions.onNodeResizePreview(session.nodeId, nextWidth, nextHeight, positionChanged ? nextPosition : undefined);
     };
 
     const finishResize = (): void => {
@@ -721,7 +799,8 @@ export function GraphCanvasOverlayNodes({
       window.removeEventListener("pointercancel", finishResize as any);
 
       const session = resizeSessionRef.current;
-      controller.actions.onNodeResizeCommit(session.nodeId, session.nextWidth, session.nextHeight);
+      const positionChanged = session.nextPosition.x !== session.startPosition.x || session.nextPosition.y !== session.startPosition.y;
+      controller.actions.onNodeResizeCommit(session.nodeId, session.nextWidth, session.nextHeight, positionChanged ? session.nextPosition : undefined);
     };
 
     window.addEventListener("pointermove", handlePointerMove);

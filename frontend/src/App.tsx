@@ -3347,7 +3347,15 @@ function FlowApp() {
     }
   }
 
-  function updateGraphCanvasNodeLayout(documentId: string, layout: { width?: number; height?: number; zIndex?: number }): void {
+  function updateGraphCanvasNodeLayout(documentId: string, layout: { width?: number; height?: number; zIndex?: number; position?: GraphCanvasPosition }): void {
+    if (layout.position !== undefined) {
+      const position = layout.position;
+      setGraphCanvasPositions((current) => ({ ...current, [documentId]: position }));
+      setGraphCanvasUserPositions((current) => ({ ...current, [documentId]: position }));
+      if (graphCanvasLayoutMode !== "user") {
+        setGraphCanvasLayoutMode("user");
+      }
+    }
     setGraphCanvasData((current) => {
       if (current === null) {
         return current;
@@ -3612,7 +3620,7 @@ function FlowApp() {
     }
   }
 
-  async function persistGraphCanvasNodeLayout(documentId: string, layout: { width?: number; height?: number; zIndex?: number }): Promise<void> {
+  async function persistGraphCanvasNodeLayout(documentId: string, layout: { width?: number; height?: number; zIndex?: number; position?: GraphCanvasPosition }): Promise<void> {
     const currentNodes = graphCanvasData?.nodes ?? [];
     const zValues = currentNodes
       .map((node) => node.zIndex ?? 0)
@@ -3628,9 +3636,11 @@ function FlowApp() {
         : layout.zIndex === Number.MIN_SAFE_INTEGER
           ? minZIndex - 1
           : layout.zIndex,
+      position: layout.position,
     };
 
-    const basePosition = graphCanvasPositionsRef.current[documentId]
+    const basePosition = layout.position
+      ?? graphCanvasPositionsRef.current[documentId]
       ?? graphCanvasData?.nodes.find((node) => node.id === documentId)?.position;
     if (basePosition === undefined) {
       return;
@@ -3647,7 +3657,10 @@ function FlowApp() {
         zIndex: node.id === documentId ? (resolvedLayout.zIndex ?? node.data.zIndex) : node.data.zIndex,
       }]));
 
-      const snapshotPositions = Object.entries(graphCanvasPositionsRef.current).map(([currentDocumentId, currentPosition]) => {
+      const snapshotPositions = Object.entries({
+        ...graphCanvasPositionsRef.current,
+        ...(layout.position !== undefined ? { [documentId]: layout.position } : {}),
+      }).map(([currentDocumentId, currentPosition]) => {
         const currentLayout = layoutByID.get(currentDocumentId);
         return {
           documentId: currentDocumentId,

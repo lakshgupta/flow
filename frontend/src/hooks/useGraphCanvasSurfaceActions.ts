@@ -66,8 +66,8 @@ type UseGraphCanvasSurfaceActionsArgs = {
   handleGraphCanvasNodeBodySave: (nodeId: string, body: string, baseUpdatedAt?: string) => Promise<void> | void;
   handleGraphCanvasNodeStatusChange: (nodeId: string, status: string) => Promise<void> | void;
   handleOpenCanvasNodeInRightRail: (nodeId: string) => void;
-  previewGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number }) => void;
-  persistGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number }) => Promise<void> | void;
+  previewGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number; position?: GraphCanvasPosition }) => void;
+  persistGraphCanvasNodeLayout: (nodeId: string, layout: { width?: number; height?: number; zIndex?: number; position?: GraphCanvasPosition }) => Promise<void> | void;
   handleMergeDocuments: () => Promise<void> | void;
   handleCreateGraphDocument: (type: GraphCreateType) => Promise<void> | void;
   handleGraphCanvasFilesDrop: (files: FileList | File[]) => Promise<void> | void;
@@ -277,12 +277,12 @@ export function useGraphCanvasSurfaceActions({
     actionRefs.current.handleOpenCanvasDocument(nodeId);
   }, [setNodeContextMenu]);
 
-  const handleGraphCanvasNodeResizePreviewBridge = useCallback((nodeId: string, width: number, height: number) => {
-    actionRefs.current.previewGraphCanvasNodeLayout(nodeId, { width, height });
+  const handleGraphCanvasNodeResizePreviewBridge = useCallback((nodeId: string, width: number, height: number, position?: GraphCanvasPosition) => {
+    actionRefs.current.previewGraphCanvasNodeLayout(nodeId, { width, height, ...(position ? { position } : {}) });
   }, []);
 
-  const handleGraphCanvasNodeResizeCommitBridge = useCallback((nodeId: string, width: number, height: number) => {
-    void actionRefs.current.persistGraphCanvasNodeLayout(nodeId, { width, height });
+  const handleGraphCanvasNodeResizeCommitBridge = useCallback((nodeId: string, width: number, height: number, position?: GraphCanvasPosition) => {
+    void actionRefs.current.persistGraphCanvasNodeLayout(nodeId, { width, height, ...(position ? { position } : {}) });
   }, []);
 
   const handleBringNodeToFrontBridge = useCallback((nodeId: string) => {

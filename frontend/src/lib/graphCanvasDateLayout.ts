@@ -136,7 +136,7 @@ export function buildGraphCanvasDateLayout(
     const key = keyById.get(node.id) ?? "__unscheduled__";
     const rowIndex = rowIndexByColumn.get(key) ?? 0;
     rowIndexByColumn.set(key, rowIndex + 1);
-    const height = node.height ?? node.data.height ?? 130;
+    const height = node.height ?? node.data.height ?? 176;
     return {
       ...node,
       position: {
@@ -172,7 +172,7 @@ export function buildGraphCanvasDateColumnBoxes(
       ...group.map((node) => node.position.x + (node.width ?? node.data.width ?? 288)),
     );
     const maxBottom = Math.max(
-      ...group.map((node) => node.position.y + (node.height ?? node.data.height ?? 130)),
+      ...group.map((node) => node.position.y + (node.height ?? node.data.height ?? 176)),
     );
     let label = formatColumnLabel(key, mode);
     if (mode === "timeline" && key !== "__unscheduled__") {
