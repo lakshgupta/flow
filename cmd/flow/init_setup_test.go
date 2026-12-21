@@ -34,7 +34,7 @@ func TestFlowInitNonInteractivePrintsHintWithoutWritingAgents(t *testing.T) {
 
 func TestFlowInitInteractiveChoiceInstallsSkillAndGuide(t *testing.T) {
 	dir := t.TempDir()
-	runForTest(t, []string{"init"}, dir, withStdin("1\n"))
+	runForTest(t, []string{"init"}, dir, withStdin("y\n"))
 
 	skillPath := filepath.Join(dir, ".agents", "skills", "flow", "SKILL.md")
 	data, err := os.ReadFile(skillPath)
@@ -54,28 +54,22 @@ func TestFlowInitInteractiveChoiceInstallsSkillAndGuide(t *testing.T) {
 	}
 }
 
-func TestFlowInitInteractiveModeChoiceInstallsComposedSkill(t *testing.T) {
+func TestFlowInitInteractiveDefaultInstallsSkillAndGuide(t *testing.T) {
 	dir := t.TempDir()
-	runForTest(t, []string{"init"}, dir, withStdin("2\nnote,pm\n"))
+	runForTest(t, []string{"init"}, dir, withStdin("\n"))
 
 	content, err := os.ReadFile(filepath.Join(dir, ".agents", "skills", "flow", "SKILL.md"))
 	if err != nil {
-		t.Fatalf("read composed skill: %v", err)
+		t.Fatalf("read installed skill: %v", err)
 	}
-	composed := string(content)
-	for _, wanted := range []string{"## Notes Mode", "## Synced External Nodes — Read-Only Discipline"} {
-		if !strings.Contains(composed, wanted) {
-			t.Fatalf("note+pm skill missing %q", wanted)
-		}
-	}
-	if strings.Contains(composed, "## 2. Stage Workflows") {
-		t.Fatal("note+pm skill must exclude development stages")
+	if !strings.Contains(string(content), "## 2. Stage Workflows") {
+		t.Fatal("default init choice should install the canonical dev skill")
 	}
 }
 
 func TestFlowInitInteractiveSkipLeavesWorkspaceUntouched(t *testing.T) {
 	dir := t.TempDir()
-	stdout, _ := runForTest(t, []string{"init"}, dir, withStdin("s\n"))
+	stdout, _ := runForTest(t, []string{"init"}, dir, withStdin("n\n"))
 	if strings.Contains(stdout, "wrote ") {
 		t.Fatalf("skip should not install skills: %q", stdout)
 	}
@@ -91,7 +85,7 @@ func TestFlowSkillInitGlobalInWorkspaceOffersSetupInteractively(t *testing.T) {
 
 	stdout, _ := runForTest(t, []string{"skill", "init"}, dir, withHomeDir(home), withStdin("1\n"))
 
-	if !strings.Contains(stdout, "Set up Flow agent guidance") {
+	if !strings.Contains(stdout, "Install the Flow agent skill into .agents/skills") {
 		t.Fatalf("global skill init did not offer setup: %q", stdout)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".agents", "skills", "flow", "SKILL.md")); err != nil {

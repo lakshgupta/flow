@@ -40,6 +40,38 @@ This skill is domain-neutral. Use the same stages for software development, mana
 
 Use the Flow CLI for every record-keeping action in design, planning, and execution work in any domain on this project.
 
+### Using The Flow App (CLI Basics)
+
+Flow is a local-first workspace. Every note, task, command, link, and setting lives in `.flow/flow.db`. Use the CLI for all reads and writes; the GUI shows the same data.
+
+- Discover commands: run `flow commands --json` for every command, subcommand, usage line, and flag, or `flow <command> --help` for one command.
+- Ask for JSON: write and read commands accept `--json` (or `--format json`) so output is stable for parsing. Errors go to stderr with a non-zero exit code.
+- Select documents: use `--id <graph>/<file>` for node commands. `flow update` and `flow delete` use `--path data/content/...`; `flow delete` and `flow node delete/update` also accept `--id` or `--path`.
+- Preview destructive work: `flow node delete --dry-run --json`, `flow node move --dry-run --json`, and `flow graph delete --dry-run --json` report the target without changing anything.
+
+Command map:
+
+| Need | Command |
+|---|---|
+| Create a note, task, or command | `flow node create <note\|task\|command> --graph <g> --file <f> [--json]` (same flags as `flow create`) |
+| Read one node | `flow node read --id <id> --format json`, `flow node content --id <id>` |
+| List or search | `flow node list --graph <g> [filters] --format json`, `flow search '<query>'` |
+| Update fields or body | `flow node update --id <id> --status Done --body-file - --json`, or `--path <path>` |
+| Move, merge, delete | `flow node move --id <id> --to-graph <g> --json`, `flow node merge --id <target> --from <other> --json`, `flow node delete --id <id> --json` |
+| Link nodes | `flow node connect --from <id> --to <id> --graph <g> --relationship <tag> --context "why"`; `flow node disconnect` removes a link |
+| Inspect edges | `flow node edges --id <id> --format json`, `flow node neighbors --id <id> --format json`, `flow graph path --from <a> --to <b>` |
+| Graph management | `flow graph create <g>`, `flow graph rename <old> <new>`, `flow graph delete <g> [--dry-run]`, `flow graph validate` |
+| Task dates | `flow node list --graph <g> --due-before <YYYY-MM-DD> --format json` (also `--start-before`, `--start-after`, `--due-after`) |
+| Home document | `flow home get --json`, `flow home set --title <t> --body <m> --json` |
+| Pinned blocks | `flow pin list --json`, `flow pin add --document <id> --block <block-id>`, `flow pin remove --document <id> --block <block-id>` |
+| Command nodes | `flow run <name> [task] [--list]`; inspect with `flow node read --id <command-id>` |
+| Execution queue | `flow roadmap --json`, `flow roadmap --next`, `flow roadmap --claim --session <token>` |
+| Import / export / upload | `flow import`, `flow export --out <dir>`, `flow upload --file <path> --document <id> --format json` |
+| External trackers | `flow sync --service jira --project <KEY>` (mirrors are read-only) |
+| Workspace and service | `flow init`, `flow configure`, `flow service`, `flow desktop`, `flow -g workspace list` |
+
+Graph execution: notes carry context, tasks state the problem (body plus acceptance criteria), and command nodes carry actions. Link a command to a task or note with `flow node connect --relationship runs` or `--relationship optional-command`; the LLM decides which linked commands make sense from the graph and the actual code state, and skips any that do not apply. Status changes stay with the LLM (`flow node update --id <id> --status Running|Done`). Follow `depends-on` edges from source to target: source task depends on target task, so start with tasks that have no unfinished target dependencies.
+
 ### Why the Graph Is the Artifact
 
 The graph is not bookkeeping; it is the work product. Anything that matters and lives only in the chat or in an agent's transcript cannot be inspected, versioned, or replayed — if a decision matters, it belongs in a node with edges. The full rationale (prompt graph engineering's four conditions: explicit structure, separation of structure and content, executable semantics, and first-class artifact status) and the coherence test that verifies them live in [Phase 6 of Section 3](#phase-6-coherence-test--the-four-conditions-arxiv-260727578).

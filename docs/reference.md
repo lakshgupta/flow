@@ -74,9 +74,12 @@ Graph canvas behavior:
 - Home is never rendered as a graph canvas.
 - Selecting a graph opens an infinite canvas for that graph scope.
 - Notes, tasks, and commands share the same canvas card structure and are differentiated by type color and label.
-- A card's pencil button edits its Markdown content inline; save with the button or `Ctrl/Cmd + Enter`, cancel with `Escape`. The edit is stored through the normal document update path.
+- Each card stacks a meta row (type badge, task status pill, edit pencil), title, description, and a footer with the graph name (with its color dot) and the start/due date chips. The default card height is 176px so this stack fits without cropping.
+- The edit pencil is always shown on note, task, and command cards; it edits the Markdown content inline. Save with the button or `Ctrl/Cmd + Enter`, cancel with `Escape`. The edit is stored through the normal document update path.
 - Single click selects a node and highlights directly connected edges only.
-- Double click opens the right-side document editor without recentering or zooming the canvas.
+- Double click on a card edits its content inline (same as the pencil). Command cards and cross-graph circle nodes have no inline editor, so double click opens the right-side document editor there without recentering or zooming the canvas.
+- Drag any of the four edges or four corners to resize a card. Dragging the left or top edge keeps the opposite edge fixed, so the node position moves with the size change. Resizing persists in `flow.db` like moving.
+- Resized cards switch to a split layout with a title input and an expansion section.
 - Right-clicking a node opens its menu with **Open in right pane** and **Open full view**, alongside color, run, export, and delete actions.
 - Subgraphs of the selected graph are drawn as nested component frames (`architecture` containing `architecture/api` containing `architecture/api/handlers`), so a graph reads as an architecture diagram. The toolbar boxes button toggles the frames.
 - Shift-click nodes to select a group, then use **Section** in the selection action bar to group them into a manual canvas section. A section is a named container drawn behind its member cards, follows the cards when they move, and is renamed inline in its header. The header's remove button deletes the section without touching the documents.
@@ -318,7 +321,7 @@ Core commands:
 - `flow`
   - Runs standard CLI behavior.
 - `flow init`
-  - Initializes local workspace files and folders. After setup, interactive terminals are offered one-time agent-skill installation (`.agents/skills/` + managed `AGENTS.md` section, with optional workspace-mode selection); non-interactive runs print a `flow skill init --local` hint instead.
+  - Initializes local workspace files and folders and registers the workspace with the global workspace. In a terminal, it then asks once whether to install the generic Flow skill into `.agents/skills/` and add the managed `AGENTS.md` section (default: yes); no workspace-mode question — use `flow skill init --local --mode <name>` for a `note` or `pm` variant. Non-interactive runs print a `flow skill init --local` hint instead.
 - `flow configure [options]`
   - Writes workspace settings to `flow.db`. Options: `--gui-port <port>`, `--appearance <system|light|dark>`, `--panel-left-ratio <0..1>`, `--panel-right-ratio <0..1>`, `--command-timeout <duration>`, `--graph-color <graph>=<color>` (repeatable; an empty color clears it), `--graph-canvas <graph>=<on|off>` (repeatable; `off` clears it), `--jira-host <url>`, and `--jira-project <key>` (repeatable). Graph-scoped flags require the graph to exist, and panel ratios must stay below `0.9` combined.
   - With no options it prints the current configuration (port, appearance, panel ratios, command timeout, graph colors, and canvas flags) instead of changing anything.
@@ -335,12 +338,18 @@ Core commands:
   - Stops the running desktop app.
 - `flow create <note|task|command> ...`
   - Creates documents (requires `--file --graph`; command also requires `--name --run`). IDs are auto-derived as `<graph>/<file>`. `--body` takes the Markdown body; `--body-file <path|->` reads the same body from a file, or from stdin with `-`.
-- `flow update --path <relative-path> ...`
-  - Updates document fields by path (`--body` or `--body-file`, as for `flow create`).
+- `flow update --path <relative-path> ... [--json]`
+  - Updates document fields by path: `--id` (new id), `--graph` (move), `--title`, `--description`, `--created-at`, `--updated-at`, `--body`/`--body-file`, `--tag`, `--reference`, `--status`, `--start`, `--due`, `--name`, `--env`, `--run`. `--json` prints the changed document.
 - `flow upload --file <path> [--document <id|path>] [--name <name>] [--format <url|markdown|json>]`
   - Stores a local file for an editor **image**, **attachment**, or **PDF** block: the bytes are inlined in the store beside the document (or in `data/uploads` without `--document`), and the command prints what a body needs to embed them. `--format url` (default) prints the `/api/files?path=…` URL, `--format markdown` prints the block markdown line, and `--format json` prints `path`, `url`, `block`, and `markdown`.
-- `flow delete --path <relative-path> [--force]`
-  - Deletes a document by path; `--force` strips dangling `[[...]]` references from referencers first.
+- `flow delete --path <relative-path> | --id <node-id> [--force] [--dry-run] [--json]`
+  - Deletes a document by path or id; `--force` strips dangling `[[...]]` references from referencers first; `--dry-run` reports the target without changing anything.
+- `flow home get [--json]` / `flow home set [--title <text>] [--description <text>] [--body <markdown>] [--body-file <path|->] [--json]`
+  - Reads or updates the workspace Home document. `set` keeps fields you do not pass.
+- `flow pin list [--offset <n>] [--limit <n>] [--json]` / `flow pin add --document <id> --block <block-id> [--json]` / `flow pin remove --document <id> --block <block-id> [--json]`
+  - Lists, adds, and removes pinned blocks.
+- `flow commands [--json]`
+  - Lists every command, subcommand, usage line, and flag; `--json` returns the full catalog for agents and tools.
 - `flow skill list`
   - Lists the skills embedded in the binary.
 - `flow skill content [--skill <name>]`
@@ -360,21 +369,35 @@ Node subcommands:
   - Reads one node view (includes body and linked edge info).
 - `flow node content --id <node-id> [--graph <graph>] [--line-start <n>] [--line-end <n>] [--format text|json]`
   - Reads full body content or a specific line range.
-- `flow node list [--graph <graph>] [--feature <feature>] [--tag <tag>]... [--status <Ready|Running|Done|Success|Failed|Interrupted>] [--limit <n>] [--compact] [--format json|markdown]`
-  - Lists nodes using graph/feature/tag/status filters; requires `--graph` or at least one filter.
+- `flow node list [--graph <graph>] [--feature <feature>] [--tag <tag>]... [--status <Ready|Running|Done|Success|Failed|Interrupted>] [--start-before <date>] [--start-after <date>] [--due-before <date>] [--due-after <date>] [--limit <n>] [--compact] [--format json|markdown]`
+  - Lists nodes using graph/feature/tag/status filters; requires `--graph` or at least one filter. Date filters are inclusive, match tasks only, and never match a task with no date.
 - `flow node edges --id <node-id> [--graph <graph>] [--format json|markdown]`
   - Lists edges touching a node.
 - `flow node neighbors --id <node-id> [--graph <graph>] [--format json|markdown]`
   - Lists neighbor nodes around a node.
-- `flow node update --id <node-id> ...`
-  - Updates one node by ID (supports `--title --description --body --status --tag --reference --name --env --run`, plus task claim fields `--session` and `--session-at`; empty values clear the claim).
-- `flow node connect --from <node-id> --to <node-id> --graph <graph> [--context <text>] [--relationship <tag>]...`
+- `flow node create <note|task|command> --file <name> --graph <graph> [--type <type>] ... [--json]`
+  - Same flags as `flow create`, under the canonical node command family. `--type` may replace the positional type.
+- `flow node update --id <node-id> | --path <relative-path> ... [--json]`
+  - Updates one node by id or path (supports `--title --description --body --body-file --status --start --due --tag --reference --name --env --run`, plus task claim fields `--session` and `--session-at`; empty values clear the claim).
+- `flow node delete --id <node-id> | --path <relative-path> [--force] [--dry-run] [--json]`
+  - Deletes a node by id or path; `--dry-run` reports the target without changing anything.
+- `flow node move --id <node-id> --to-graph <graph> [--to-file <name>] [--dry-run] [--json]`
+  - Moves a node to another graph and updates its id and path. A node with outgoing links cannot move across graphs.
+- `flow node merge --id <target-id> --from <other-id> [--from <other-id>]... [--json]`
+  - Appends the other documents' bodies into the target and deletes them.
+- `flow node connect --from <node-id> --to <node-id> --graph <graph> [--context <text>] [--relationship <tag>]... [--json]`
   - Creates a directed node link with optional context and relationship tags.
-- `flow node disconnect --from <node-id> --to <node-id> --graph <graph>`
+- `flow node disconnect --from <node-id> --to <node-id> --graph <graph> [--json]`
   - Removes a directed node link.
 
 Graph subcommands:
 
+- `flow graph create <graph> [--json]`
+  - Creates a graph directory (for example `design/20260101-001-NOTE-x`).
+- `flow graph rename <old-graph> <new-graph> [--json]`
+  - Renames a graph, updates every document path inside it, and rewrites inline-reference breadcrumbs.
+- `flow graph delete <graph> [--dry-run] [--json]`
+  - Deletes every document in the graph and its nested graphs, strips dangling references, and reports the document count on `--dry-run`.
 - `flow graph path --from <node-id> --to <node-id> [--directed] [--format json|markdown]`
   - Finds the shortest path between two nodes; `--directed` follows edges only in their declared direction.
 - `flow graph validate [--graph <graph>] [--format json|markdown]`

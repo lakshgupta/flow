@@ -123,7 +123,7 @@ A typical session flow, from setup to daily use:
 flow init
 ```
 
-After initializing workspace files, an interactive terminal offers to install the agent skill and `AGENTS.md` guidance right away: install with the default `dev` mode, choose specific modes, or skip. Non-interactive runs print a `flow skill init --local` hint instead and never write anything.
+After initializing workspace files, an interactive terminal asks one yes/no question: install the generic Flow skill and `AGENTS.md` guidance into the workspace now? The default is yes (the `dev` mode skill, which already covers every domain). Say no to skip. Workspace modes are not asked here; use `flow skill init --local --mode <name>` when you want a `note` or `pm` variant. Non-interactive runs print a `flow skill init --local` hint instead and never write anything.
 
 You can do the same later (or for a non-Flow project directory) with:
 

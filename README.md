@@ -187,7 +187,9 @@ flow skill content [--skill <name>]      # print a skill (default: flow)
 flow skill init [--mode dev|note|pm] [--local]   # aliases: flow skills ...
 ```
 
-`flow skill init` (or `flow skills init`) writes to `~/.agents/skills/` by default; `--local` (alias `--project`) writes `.agents/skills/` in the current workspace and maintains the managed Flow section of `AGENTS.md` with generic workflow, domain playbook, and concept graph note/explanation/learning guidance. `--mode` composes the skill for a workspace style: `dev` (default) for the full stage workflow with domain playbooks and concept graph notes/explanation/learning, `note` for free-form notebooks and concept maps, `pm` for read-only mirrored tracker tickets.
+`flow init` in a terminal asks once whether to install the Flow skill into `.agents/skills/` and add the managed Flow section to `AGENTS.md`. The default answer installs the complete generic skill (all domains: software development, management, research papers, and note taking). Say no to skip; run `flow skill init --local` later if you change your mind.
+
+`flow skill init` (or `flow skills init`) writes to `~/.agents/skills/` by default; `--local` (alias `--project`) writes `.agents/skills/` in the current workspace and maintains the managed Flow section of `AGENTS.md`. `--mode` composes the skill for a workspace style: `dev` (default) for the full stage workflow with domain playbooks and concept graph notes/explanation/learning, `note` for free-form notebooks and concept maps, `pm` for read-only mirrored tracker tickets.
 
 Recommended pattern:
 
@@ -219,26 +221,43 @@ In both interfaces you can:
 ```bash
 # Workspace
 flow version
+flow commands --json
 flow init
 flow configure --gui-port 4318
 flow -g workspace list
+flow home get --json
+flow home set --title "Welcome" --body "Workspace notes"
 
 # Documents
 flow create note --file overview --graph design/001 --title "Overview"
 flow create task --file implement --graph development/001 --title "Implement" --status Ready
 flow create command --file build --graph development/001 --name build --run "go build ./cmd/flow"
-flow update --path data/content/development/001/implement.md --status Done
+flow update --path data/content/development/001/implement.md --status Done --json
 flow delete --path data/content/development/001/implement.md --force
 flow search 'title:parser AND -label:archive' --type note --compact
 
 # Nodes and graph
+flow node create note --file overview --graph design/001 --title "Overview" --json
 flow node list --feature development --status Ready --compact
+flow node list --graph development --due-before 2026-06-30 --format json
 flow node read --id development/20260502-001-FEAT-example/implement
 flow node content --id development/20260502-001-FEAT-example/implement --line-start 1 --line-end 40
+flow node update --id development/20260502-001-FEAT-example/implement --status Done --json
+flow node move --id development/001/implement --to-graph development/002 --json
+flow node merge --id development/001/overview --from development/001/notes --json
+flow node delete --id development/001/implement --dry-run --json
 flow node connect --from <node-id> --to <node-id> --graph development/20260502-001-FEAT-example --relationship depends-on
 flow node disconnect --from <node-id> --to <node-id> --graph development/20260502-001-FEAT-example
+flow graph create design/001
+flow graph rename design/001 design/002
+flow graph delete design/002 --dry-run --json
 flow graph path --from <node-id> --to <node-id>
 flow graph validate
+
+# Pinned blocks
+flow pin list --json
+flow pin add --document <id> --block <block-id>
+flow pin remove --document <id> --block <block-id>
 
 # Execution and roadmaps
 flow run build

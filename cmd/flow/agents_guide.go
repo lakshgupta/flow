@@ -188,6 +188,7 @@ func agentsGuideForMode(mode string) string {
 
 - Never modify the contents of any other workspace than this one — not the global workspace, not other local workspaces, and not their .flow/ directories. All writes stay inside this workspace.
 - This workspace uses Flow (.flow/) as its system of record. Use the flow CLI for all record keeping; the full protocol lives in .agents/skills/flow/SKILL.md.
+- Run 'flow commands --json' to list every command, flag, and usage line. Pass '--json' to write commands for machine-readable results, and use '--dry-run' on delete or move commands to preview them first.
 - The workflow works for any domain: software development, management, research paper understanding, and general note taking.
 - Route each request to the matching stage: design (2.1), plan (2.2), implement (2.3), fix (2.4), refactor (2.5), test (2.6), review (2.7), commit (2.8), roadmap (2.9), work domains (2.10).
 - Use the graph to take notes, explain concepts, and build learning paths (2.11). Keep one main idea per node, and link concepts with context-rich edges such as "prerequisite for", "example of", "part of", "causes", or "contrasts with".
@@ -200,6 +201,7 @@ func agentsGuideForMode(mode string) string {
 
 - Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for note taking, concept explanation, and learning. Use the flow CLI for all capture and organization; guidance lives in .agents/skills/flow/SKILL.md.
+- Run 'flow commands --json' to list every command, flag, and usage line, and pass '--json' to write commands for machine-readable results.
 - Notebooks are free-form graph directories (books/, manuals/, notebooks/...); date-prefix naming is not required.
 - Connect related notes with context-rich edges; search before reading bodies.
 - Keep one main idea per note. Use concept, example, question, source, map, misconception, and summary notes, and add edges with context such as "prerequisite for", "example of", or "contrasts with".
@@ -209,6 +211,7 @@ func agentsGuideForMode(mode string) string {
 
 - Never modify the contents of any other workspace than this one; all writes stay inside this workspace.
 - This workspace uses Flow (.flow/) for notes plus externally tracked work. Guidance lives in .agents/skills/flow/SKILL.md.
+- Run 'flow commands --json' to list every command, flag, and usage line, and pass '--json' to write commands for machine-readable results.
 - Use the graph to take notes, explain concepts, and build learning paths with context-rich edges.
 - Nodes under external/ are read-only mirrors of tracker tickets; refresh them with flow sync --service jira, never by hand.
 - Link mirrored tickets into plans with context-rich edges instead of copying their content.`
@@ -244,59 +247,29 @@ func workspaceAgentSetupMarkerPresent(workDir string) bool {
 
 // offerWorkspaceAgentSetup asks the user whether to install the Flow skill
 // into .agents/skills and add the AGENTS.md guide for the current workspace.
-// Interactive runs get options (including mode selection when allowModeChoice
-// is set); non-interactive runs only print a hint. modes is the default mode
-// selection to install.
-func offerWorkspaceAgentSetup(env commandEnv, modes []string, allowModeChoice bool) error {
+// Interactive runs get one yes/no question; non-interactive runs only print a
+// hint. modes is the mode selection to install (dev for `flow init`). Use
+// `flow skill init --local --mode` to install a composed variant.
+func offerWorkspaceAgentSetup(env commandEnv, modes []string) error {
 	if !env.stdinIsTerminal {
 		fmt.Fprintf(env.stdout, "Tip: run `flow skill init --local` to install agent skills and an AGENTS.md guide for this workspace.\n")
 		return nil
 	}
 
 	fmt.Fprintln(env.stdout)
-	fmt.Fprintln(env.stdout, "Set up Flow agent guidance for this workspace?")
-	fmt.Fprintln(env.stdout, "  1) Install the skill into .agents/skills and add the AGENTS.md guide")
-	if allowModeChoice {
-		fmt.Fprintln(env.stdout, "  2) Install with specific workspace modes (you will be asked)")
-	}
-	fmt.Fprintln(env.stdout, "  s) Skip")
-	fmt.Fprint(env.stdout, "Choose [1", map[bool]string{true: "-2", false: ""}[allowModeChoice], "/s]: ")
+	fmt.Fprintln(env.stdout, "Install the Flow agent skill into .agents/skills and add the AGENTS.md guide? [Y/n]: ")
 
 	reader := bufio.NewReader(env.stdin)
 	line, err := reader.ReadString('\n')
-	if err != nil && strings.TrimSpace(line) == "" {
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if err != nil && answer == "" {
 		fmt.Fprintln(env.stdout, "Skipped.")
 		return nil
 	}
-	answer := strings.ToLower(strings.TrimSpace(line))
-
-	selectedModes := modes
-	if allowModeChoice && answer == "2" {
-		fmt.Fprint(env.stdout, "Workspace modes [dev,note,pm; comma separated, default dev]: ")
-		modeLine, readErr := reader.ReadString('\n')
-		if readErr != nil && strings.TrimSpace(modeLine) == "" {
-			return nil
-		}
-		parsed := []string{}
-		for _, part := range strings.Split(modeLine, ",") {
-			part = strings.TrimSpace(part)
-			if part != "" {
-				parsed = append(parsed, part)
-			}
-		}
-		if len(parsed) > 0 {
-			if _, ok := flow.SkillMarkdownForModes(parsed); !ok {
-				return fmt.Errorf("unknown workspace mode in %q; available modes: %s", strings.Join(parsed, ","), strings.Join(flow.SkillModes(), ", "))
-			}
-			selectedModes = parsed
-		}
-	}
 
 	switch answer {
-	case "1", "y":
-		return installLocalSkills(env, selectedModes)
-	case "2":
-		return installLocalSkills(env, selectedModes)
+	case "", "y", "yes", "1":
+		return installLocalSkills(env, modes)
 	default:
 		fmt.Fprintln(env.stdout, "Skipped. Run `flow skill init --local` any time.")
 		return nil

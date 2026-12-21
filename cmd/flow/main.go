@@ -64,6 +64,9 @@ type nodeSubcommandRunner func(bool, []string, commandEnv) error
 // subcommandRunners maps CLI subcommands to their execution handlers.
 // Keeping this centralized avoids repetitive switch-case dispatch code.
 var subcommandRunners = map[string]subcommandRunner{
+	"commands":  runCommands,
+	"home":      runHome,
+	"pin":       runPin,
 	"init":      runInit,
 	"workspace": runWorkspace,
 	"configure": runConfigure,
@@ -87,6 +90,10 @@ var subcommandRunners = map[string]subcommandRunner{
 
 // nodeSubcommandRunners maps `flow node` subcommands to handlers.
 var nodeSubcommandRunners = map[string]nodeSubcommandRunner{
+	"create":     runNodeCreate,
+	"delete":     runNodeDelete,
+	"move":       runNodeMove,
+	"merge":      runNodeMerge,
 	"read":       runNodeRead,
 	"content":    runNodeContent,
 	"list":       runNodeList,
@@ -367,7 +374,7 @@ func runSkillInit(args []string, env commandEnv) error {
 		// Global install: still offer workspace-local guidance when the
 		// current directory looks like a Flow workspace or agent project.
 		if workingDirectory, wdErr := env.getwd(); wdErr == nil && workspaceAgentSetupMarkerPresent(workingDirectory) {
-			return offerWorkspaceAgentSetup(env, selectedModes, false)
+			return offerWorkspaceAgentSetup(env, selectedModes)
 		}
 	}
 	return nil
@@ -451,7 +458,7 @@ func runInit(global bool, args []string, env commandEnv) error {
 	fmt.Fprintf(env.stdout, "Initialized %s workspace at %s\n", label, root.WorkspacePath)
 
 	if !global {
-		return offerWorkspaceAgentSetup(env, []string{"dev"}, true)
+		return offerWorkspaceAgentSetup(env, []string{"dev"})
 	}
 	return nil
 }
@@ -1023,6 +1030,7 @@ func runCreate(global bool, args []string, env commandEnv) error {
 	dueDate := flagSet.String("due", "", "task due date (YYYY-MM-DD)")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 
 	var tags stringListFlag
 	var references stringListFlag
@@ -1087,6 +1095,9 @@ func runCreate(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
+	if *asJSON {
+		return writeDocumentResult(env.stdout, workspaceDocument, "Created")
+	}
 	fmt.Fprintf(env.stdout, "Created %s document at %s\n", documentType, workspaceDocument.Path)
 	return nil
 }
@@ -1112,6 +1123,7 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 	dueDate := flagSet.String("due", "", "task due date (YYYY-MM-DD)")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 
 	var tags stringListFlag
 	var references stringListFlag
@@ -1142,6 +1154,7 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		visited[flagValue.Name] = true
 	})
 	delete(visited, "path")
+	delete(visited, "json")
 	// A body read from a file replaces --body, so the patch must send it
 	// even though the --body flag itself was not set.
 	delete(visited, "body-file")
@@ -1179,6 +1192,9 @@ func runUpdate(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
+	if *asJSON {
+		return writeDocumentResult(env.stdout, workspaceDocument, "Updated")
+	}
 	fmt.Fprintf(env.stdout, "Updated document at %s\n", workspaceDocument.Path)
 	return nil
 }
@@ -1191,7 +1207,10 @@ func runDelete(global bool, args []string, env commandEnv) error {
 	}
 
 	pathValue := flagSet.String("path", "", "document path relative to .flow")
+	id := flagSet.String("id", "", "document node id (instead of --path)")
 	force := flagSet.Bool("force", false, "strip dangling [[...]] references from referencers and delete anyway")
+	dryRun := flagSet.Bool("dry-run", false, "report what would be deleted without changing anything")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeDeleteHelp)
 	if err != nil {
 		return err
@@ -1200,36 +1219,14 @@ func runDelete(global bool, args []string, env commandEnv) error {
 		return nil
 	}
 
-	if *pathValue == "" {
-		return fmt.Errorf("flow delete requires --path")
+	if *pathValue == "" && *id == "" {
+		return fmt.Errorf("flow delete requires --path or --id")
+	}
+	if *pathValue != "" && *id != "" {
+		return fmt.Errorf("flow delete takes either --path or --id, not both")
 	}
 
-	root, err := resolveRoot(global, env)
-	if err != nil {
-		return err
-	}
-
-	var relativePath string
-	var strippedReferences []string
-	if *force {
-		relativePath, strippedReferences, err = workspace.ForceDeleteDocumentByPath(root, *pathValue)
-	} else {
-		relativePath, err = workspace.DeleteDocumentByPath(root, *pathValue)
-	}
-	if err != nil {
-		return err
-	}
-
-	if *force {
-		if len(strippedReferences) > 0 {
-			fmt.Fprintf(env.stdout, "Force deleted document at %s (stripped dangling references from %s)\n", relativePath, strings.Join(strippedReferences, ", "))
-		} else {
-			fmt.Fprintf(env.stdout, "Force deleted document at %s\n", relativePath)
-		}
-	} else {
-		fmt.Fprintf(env.stdout, "Deleted document at %s\n", relativePath)
-	}
-	return nil
+	return deleteDocumentCommand(global, env, *id, *pathValue, *force, *dryRun, *asJSON)
 }
 
 func runNode(global bool, args []string, env commandEnv) error {
@@ -1238,7 +1235,7 @@ func runNode(global bool, args []string, env commandEnv) error {
 	}
 
 	if len(args) == 0 {
-		return fmt.Errorf("flow node requires a subcommand: read, list, edges, neighbors, update, connect, or disconnect; use `flow node --help`")
+		return fmt.Errorf("flow node requires a subcommand: create, read, list, edges, neighbors, update, delete, move, merge, connect, or disconnect; use `flow node --help`")
 	}
 
 	runner, found := nodeSubcommandRunners[args[0]]
@@ -1259,6 +1256,12 @@ func runGraph(global bool, args []string, env commandEnv) error {
 	}
 
 	switch args[0] {
+	case "create":
+		return runGraphCreate(global, args[1:], env)
+	case "rename":
+		return runGraphRename(global, args[1:], env)
+	case "delete":
+		return runGraphDelete(global, args[1:], env)
 	case "path":
 		return runGraphPath(global, args[1:], env)
 	case "validate":
@@ -1505,6 +1508,10 @@ func runNodeList(global bool, args []string, env commandEnv) error {
 	graph := flagSet.String("graph", "", "graph path")
 	feature := flagSet.String("feature", "", "feature slug (first graph segment)")
 	status := flagSet.String("status", "", "task status filter")
+	startBefore := flagSet.String("start-before", "", "tasks with start date on or before YYYY-MM-DD")
+	startAfter := flagSet.String("start-after", "", "tasks with start date on or after YYYY-MM-DD")
+	dueBefore := flagSet.String("due-before", "", "tasks with due date on or before YYYY-MM-DD")
+	dueAfter := flagSet.String("due-after", "", "tasks with due date on or after YYYY-MM-DD")
 	limit := flagSet.Int("limit", 100, "maximum number of nodes")
 	compact := flagSet.Bool("compact", false, "compact output for agent usage")
 	var tags stringListFlag
@@ -1523,8 +1530,16 @@ func runNodeList(global bool, args []string, env commandEnv) error {
 		return fmt.Errorf("flow node list requires --limit > 0")
 	}
 
-	if strings.TrimSpace(*graph) == "" && strings.TrimSpace(*feature) == "" && strings.TrimSpace(*status) == "" && len(tags) == 0 {
-		return fmt.Errorf("flow node list requires --graph or at least one filter (--feature, --status, --tag)")
+	if strings.TrimSpace(*graph) == "" && strings.TrimSpace(*feature) == "" && strings.TrimSpace(*status) == "" && len(tags) == 0 &&
+		strings.TrimSpace(*startBefore) == "" && strings.TrimSpace(*startAfter) == "" && strings.TrimSpace(*dueBefore) == "" && strings.TrimSpace(*dueAfter) == "" {
+		return fmt.Errorf("flow node list requires --graph or at least one filter (--feature, --status, --tag, --start-before/after, --due-before/after)")
+	}
+	for _, dateValue := range []string{*startBefore, *startAfter, *dueBefore, *dueAfter} {
+		if strings.TrimSpace(dateValue) != "" {
+			if _, err := time.Parse("2006-01-02", strings.TrimSpace(dateValue)); err != nil {
+				return fmt.Errorf("invalid date %q; use YYYY-MM-DD", dateValue)
+			}
+		}
 	}
 
 	root, err := resolveRoot(global, env)
@@ -1538,10 +1553,14 @@ func runNodeList(global bool, args []string, env commandEnv) error {
 	}
 
 	records = filterNodeRecords(records, nodeRecordFilter{
-		Graph:   strings.TrimSpace(*graph),
-		Feature: strings.TrimSpace(*feature),
-		Status:  strings.TrimSpace(*status),
-		Tags:    []string(tags),
+		Graph:       strings.TrimSpace(*graph),
+		Feature:     strings.TrimSpace(*feature),
+		Status:      strings.TrimSpace(*status),
+		Tags:        []string(tags),
+		StartBefore: strings.TrimSpace(*startBefore),
+		StartAfter:  strings.TrimSpace(*startAfter),
+		DueBefore:   strings.TrimSpace(*dueBefore),
+		DueAfter:    strings.TrimSpace(*dueAfter),
 	})
 
 	if len(records) > *limit {
@@ -1849,6 +1868,7 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 	}
 
 	id := flagSet.String("id", "", "node id")
+	pathValue := flagSet.String("path", "", "document path relative to .flow (instead of --id)")
 	title := flagSet.String("title", "", "document title")
 	description := flagSet.String("description", "", "document description")
 	createdAt := flagSet.String("created-at", "", "created timestamp")
@@ -1862,6 +1882,7 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 	sessionAt := flagSet.String("session-at", "", "claim timestamp RFC3339 (task only)")
 	name := flagSet.String("name", "", "command short name")
 	runValue := flagSet.String("run", "", "command run string")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 
 	var tags stringListFlag
 	var references stringListFlag
@@ -1883,8 +1904,11 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	if *id == "" {
-		return fmt.Errorf("flow node update requires --id")
+	if *id == "" && *pathValue == "" {
+		return fmt.Errorf("flow node update requires --id or --path")
+	}
+	if *id != "" && *pathValue != "" {
+		return fmt.Errorf("flow node update takes either --id or --path, not both")
 	}
 
 	visited := map[string]bool{}
@@ -1892,6 +1916,8 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		visited[flagValue.Name] = true
 	})
 	delete(visited, "id")
+	delete(visited, "path")
+	delete(visited, "json")
 	// A body read from a file replaces --body, so the patch must send it
 	// even though the --body flag itself was not set.
 	delete(visited, "body-file")
@@ -1908,7 +1934,7 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		return err
 	}
 
-	workspaceDocument, err := workspace.UpdateDocumentByIDFromCorePatch(root, *id, documentPatchFromFlags(visited, documentPatchValues{
+	patch := documentPatchFromFlags(visited, documentPatchValues{
 		title:       *title,
 		description: *description,
 		createdAt:   *createdAt,
@@ -1924,12 +1950,21 @@ func runNodeUpdate(global bool, args []string, env commandEnv) error {
 		name:        *name,
 		env:         map[string]string(envValues),
 		run:         *runValue,
-	}))
+	})
+	var workspaceDocument markdown.WorkspaceDocument
+	if *id != "" {
+		workspaceDocument, err = workspace.UpdateDocumentByIDFromCorePatch(root, *id, patch)
+	} else {
+		workspaceDocument, err = workspace.UpdateDocumentByPathFromCorePatch(root, *pathValue, patch)
+	}
 	if err != nil {
 		return err
 	}
 
-	fmt.Fprintf(env.stdout, "Updated node %s at %s\n", *id, workspaceDocument.Path)
+	if *asJSON {
+		return writeDocumentResult(env.stdout, workspaceDocument, "Updated")
+	}
+	fmt.Fprintf(env.stdout, "Updated node %s at %s\n", documentSelectorLabel(*id, *pathValue), workspaceDocument.Path)
 	return nil
 }
 
@@ -1943,6 +1978,7 @@ func runNodeConnect(global bool, args []string, env commandEnv) error {
 	to := flagSet.String("to", "", "ID of the target node")
 	graph := flagSet.String("graph", "", "graph the nodes belong to")
 	context := flagSet.String("context", "", "optional context describing the relationship")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 	var relationships stringListFlag
 	flagSet.Var(&relationships, "relationship", "repeatable relationship tag")
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeNodeConnectHelp)
@@ -1970,6 +2006,9 @@ func runNodeConnect(global bool, args []string, env commandEnv) error {
 	if err := workspace.AddLink(root, *from, *to, *context, []string(relationships)); err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
+	if *asJSON {
+		return writeJSONLine(env.stdout, map[string]any{"connected": true, "from": *from, "to": *to, "graph": *graph, "context": *context, "relationships": []string(relationships)})
+	}
 	fmt.Fprintf(env.stdout, "Connected %s → %s in graph %s\n", *from, *to, *graph)
 	return nil
 }
@@ -1983,6 +2022,7 @@ func runNodeDisconnect(global bool, args []string, env commandEnv) error {
 	from := flagSet.String("from", "", "ID of the source node")
 	to := flagSet.String("to", "", "ID of the target node")
 	graph := flagSet.String("graph", "", "graph the edge belongs to")
+	asJSON := flagSet.Bool("json", false, "print a machine-readable result")
 	helpShown, err := parseFlagSetWithHelp(flagSet, args, env, writeNodeDisconnectHelp)
 	if err != nil {
 		return fmt.Errorf("flow node disconnect: %w", err)
@@ -2006,6 +2046,9 @@ func runNodeDisconnect(global bool, args []string, env commandEnv) error {
 	}
 	if err := workspace.RemoveLink(root, *from, *to); err != nil {
 		return fmt.Errorf("disconnect: %w", err)
+	}
+	if *asJSON {
+		return writeJSONLine(env.stdout, map[string]any{"disconnected": true, "from": *from, "to": *to, "graph": *graph})
 	}
 	fmt.Fprintf(env.stdout, "Disconnected %s → %s\n", *from, *to)
 	return nil
@@ -2164,15 +2207,21 @@ type nodeRecord struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
 	Status      string   `json:"status,omitempty"`
+	Start       string   `json:"start,omitempty"`
+	Due         string   `json:"due,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Path        string   `json:"path"`
 }
 
 type nodeRecordFilter struct {
-	Graph   string
-	Feature string
-	Status  string
-	Tags    []string
+	Graph       string
+	Feature     string
+	Status      string
+	Tags        []string
+	StartBefore string
+	StartAfter  string
+	DueBefore   string
+	DueAfter    string
 }
 
 func loadNodeRecords(root workspace.Root) ([]nodeRecord, error) {
@@ -2215,6 +2264,8 @@ func loadNodeRecords(root workspace.Root) ([]nodeRecord, error) {
 				Title:       document.Metadata.Title,
 				Description: document.Metadata.Description,
 				Status:      document.Metadata.Status,
+				Start:       document.Metadata.Start,
+				Due:         document.Metadata.Due,
 				Tags:        cloneStrings(document.Metadata.Tags),
 				Path:        item.Path,
 			})
@@ -2240,6 +2291,24 @@ func loadNodeRecords(root workspace.Root) ([]nodeRecord, error) {
 	})
 
 	return records, nil
+}
+
+// dateInRange reports whether a YYYY-MM-DD value sits inside the inclusive
+// bounds. Empty bounds are ignored; an empty value never matches a filter.
+func dateInRange(value, before, after string) bool {
+	if before == "" && after == "" {
+		return true
+	}
+	if strings.TrimSpace(value) == "" {
+		return false
+	}
+	if before != "" && value > before {
+		return false
+	}
+	if after != "" && value < after {
+		return false
+	}
+	return true
 }
 
 func filterNodeRecords(records []nodeRecord, filter nodeRecordFilter) []nodeRecord {
@@ -2278,6 +2347,14 @@ func filterNodeRecords(records []nodeRecord, filter nodeRecordFilter) []nodeReco
 				}
 			}
 			if !matchesTag {
+				continue
+			}
+		}
+		if filter.StartBefore != "" || filter.StartAfter != "" || filter.DueBefore != "" || filter.DueAfter != "" {
+			if record.Type != string(markdown.TaskType) {
+				continue
+			}
+			if !dateInRange(record.Start, filter.StartBefore, filter.StartAfter) || !dateInRange(record.Due, filter.DueBefore, filter.DueAfter) {
 				continue
 			}
 		}

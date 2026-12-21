@@ -13,6 +13,7 @@ func writeRootHelp(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  version        Print Flow version")
+	fmt.Fprintln(w, "  commands       List every command and its flags (--json for machines)")
 	fmt.Fprintln(w, "  init           Initialize workspace files")
 	fmt.Fprintln(w, "  configure      Configure workspace settings")
 	fmt.Fprintln(w, "  service        Start/stop the web service (browser UI)")
@@ -23,7 +24,9 @@ func writeRootHelp(w io.Writer) {
 	fmt.Fprintln(w, "  search         Search indexed content")
 	fmt.Fprintln(w, "  run            Execute a command document")
 	fmt.Fprintln(w, "  skill, skills  Print, list, or initialize Flow skills")
-	fmt.Fprintln(w, "  node           Node-oriented read/update/connect operations")
+	fmt.Fprintln(w, "  node           Node-oriented create/read/update/delete/move/connect operations")
+	fmt.Fprintln(w, "  home           Read or update the Home document")
+	fmt.Fprintln(w, "  pin            List, add, or remove pinned blocks")
 	fmt.Fprintln(w, "  graph          Graph traversal operations (e.g. shortest path)")
 	fmt.Fprintln(w, "  sync           Sync external trackers (jira, aha) — see `flow sync --help`")
 	fmt.Fprintln(w, "  roadmap        Roadmap summary and next-ready task")
@@ -41,6 +44,11 @@ func writeRootHelp(w io.Writer) {
 func writeInitHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow [-g] init")
 	fmt.Fprintln(w, "Initialize local or global workspace files.")
+	fmt.Fprintln(w, "A local init creates .flow/ in the current directory and registers it with the global workspace.")
+	fmt.Fprintln(w, "In a terminal, it then asks once whether to install the Flow agent skill into")
+	fmt.Fprintln(w, ".agents/skills and add the AGENTS.md guide (default: yes, full workflow skill).")
+	fmt.Fprintln(w, "Use `flow skill init --local --mode <name>` to install a note or pm variant instead.")
+	fmt.Fprintln(w, "With -g, initializes the configured global workspace and skips the agent prompt.")
 }
 
 func writeConfigureHelp(w io.Writer) {
@@ -124,6 +132,8 @@ func writeCreateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow create <note|task|command> --file <name> --graph <graph> [options]")
 	fmt.Fprintln(w, "For command documents, also require: --name <short-name> --run <command>")
 	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --file <name>              document file name (required)")
+	fmt.Fprintln(w, "  --graph <graph>            document graph (required)")
 	fmt.Fprintln(w, "  --title <text>             document title")
 	fmt.Fprintln(w, "  --description <text>       document description")
 	fmt.Fprintln(w, "  --body <markdown>          document body")
@@ -131,9 +141,15 @@ func writeCreateHelp(w io.Writer) {
 	fmt.Fprintln(w, "  --tag <tag>                repeatable tag")
 	fmt.Fprintln(w, "  --reference <id>           repeatable reference id")
 	fmt.Fprintln(w, "  --status <status>          task status")
+	fmt.Fprintln(w, "  --start <YYYY-MM-DD>       task start date")
+	fmt.Fprintln(w, "  --due <YYYY-MM-DD>         task due date")
 	fmt.Fprintln(w, "  --name <short-name>        command short name")
 	fmt.Fprintln(w, "  --env <KEY=VALUE>          repeatable command environment pair")
 	fmt.Fprintln(w, "  --run <command>            command run string")
+	fmt.Fprintln(w, "  --feature <slug>           feature slug (default: derived from --graph)")
+	fmt.Fprintln(w, "  --created-at <time>        creation timestamp")
+	fmt.Fprintln(w, "  --updated-at <time>        update timestamp")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
 	fmt.Fprintln(w)
 	writeBlockAuthoringHelp(w)
 }
@@ -142,8 +158,24 @@ func writeUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow update --path <relative-path> [field options]")
 	fmt.Fprintln(w, "Updates one existing document by workspace-relative path.")
 	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --path <relative-path>     document path relative to .flow (required)")
+	fmt.Fprintln(w, "  --id <new-id>              new document id (moves the document)")
+	fmt.Fprintln(w, "  --graph <graph>            move the document to another graph")
+	fmt.Fprintln(w, "  --title <text>             document title")
+	fmt.Fprintln(w, "  --description <text>       document description")
+	fmt.Fprintln(w, "  --created-at <time>        creation timestamp")
+	fmt.Fprintln(w, "  --updated-at <time>        update timestamp")
 	fmt.Fprintln(w, "  --body <markdown>          document body")
 	fmt.Fprintln(w, "  --body-file <path|->       read the body from a file, or from stdin with `-`")
+	fmt.Fprintln(w, "  --tag <tag>                repeatable tag (replaces the list)")
+	fmt.Fprintln(w, "  --reference <id>           repeatable reference id (replaces the list)")
+	fmt.Fprintln(w, "  --status <status>          task status")
+	fmt.Fprintln(w, "  --start <YYYY-MM-DD>       task start date (empty clears it)")
+	fmt.Fprintln(w, "  --due <YYYY-MM-DD>         task due date (empty clears it)")
+	fmt.Fprintln(w, "  --name <short-name>        command short name")
+	fmt.Fprintln(w, "  --env <KEY=VALUE>          repeatable command environment pair")
+	fmt.Fprintln(w, "  --run <command>            command run string")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
 	fmt.Fprintln(w)
 	writeBlockAuthoringHelp(w)
 }
@@ -192,21 +224,92 @@ func writeUploadHelp(w io.Writer) {
 }
 
 func writeDeleteHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow delete --path <relative-path> [--force]")
+	fmt.Fprintln(w, "Usage: flow delete --path <relative-path> | --id <node-id> [--force] [--dry-run] [--json]")
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --path <relative-path>   document path relative to .flow")
+	fmt.Fprintln(w, "  --id <node-id>           document node id (instead of --path)")
 	fmt.Fprintln(w, "  --force                  strip dangling [[...]] references from referencers and delete anyway")
+	fmt.Fprintln(w, "  --dry-run                report what would be deleted without changing anything")
+	fmt.Fprintln(w, "  --json                   print a machine-readable result")
+}
+
+func writeNodeCreateHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow node create <note|task|command> --file <name> --graph <graph> [options]")
+	fmt.Fprintln(w, "Same flags as `flow create`; --type <note|task|command> may replace the positional type.")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
+}
+
+func writeNodeDeleteHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow node delete --id <node-id> | --path <relative-path> [--force] [--dry-run] [--json]")
+	fmt.Fprintln(w, "Deletes one document by id or path. --force strips dangling [[...]] references first.")
+	fmt.Fprintln(w, "  --dry-run                  report what would be deleted without changing anything")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
+}
+
+func writeNodeMoveHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow node move --id <node-id> --to-graph <graph> [--to-file <name>] [--dry-run] [--json]")
+	fmt.Fprintln(w, "Moves one document to another graph (and optionally renames its file).")
+	fmt.Fprintln(w, "  --to-graph <graph>         target graph path (required)")
+	fmt.Fprintln(w, "  --to-file <name>           target file name (default: keep the current file name)")
+	fmt.Fprintln(w, "  --dry-run                  report the move without changing anything")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
+}
+
+func writeNodeMergeHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow node merge --id <target-id> --from <other-id> [--from <other-id>]... [--json]")
+	fmt.Fprintln(w, "Appends the bodies of the other documents into the target, then deletes them.")
+	fmt.Fprintln(w, "  --id <target-id>           document that receives the merged content")
+	fmt.Fprintln(w, "  --from <other-id>          repeatable source document id")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
+}
+
+func writeGraphCreateHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow graph create <graph> [--json]")
+	fmt.Fprintln(w, "Creates a graph directory (for example design or development/20260101-001-FEAT-x).")
+}
+
+func writeGraphRenameHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow graph rename <old-graph> <new-graph> [--json]")
+	fmt.Fprintln(w, "Renames a graph and updates every document and reference inside it.")
+}
+
+func writeGraphDeleteHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow graph delete <graph> [--dry-run] [--json]")
+	fmt.Fprintln(w, "Deletes every document in the graph (and nested graphs) and strips dangling references.")
+	fmt.Fprintln(w, "  --dry-run                  report how many documents would be deleted without changing anything")
+}
+
+func writeHomeHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow home get [--json]")
+	fmt.Fprintln(w, "       flow home set [--title <text>] [--description <text>] [--body <markdown>] [--body-file <path|->] [--json]")
+	fmt.Fprintln(w, "Reads or updates the workspace Home document.")
+}
+
+func writePinHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow pin list [--offset <n>] [--limit <n>] [--json]")
+	fmt.Fprintln(w, "       flow pin add --document <id> --block <block-id> [--json]")
+	fmt.Fprintln(w, "       flow pin remove --document <id> --block <block-id> [--json]")
+	fmt.Fprintln(w, "Lists, adds, and removes pinned blocks.")
+}
+
+func writeCommandsHelp(w io.Writer) {
+	fmt.Fprintln(w, "Usage: flow commands [--json]")
+	fmt.Fprintln(w, "Lists every Flow command, subcommand, and flag. --json returns the full metadata for machines.")
 }
 
 func writeNodeHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow node <subcommand> [options]")
 	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  create       Create a note, task, or command node")
 	fmt.Fprintln(w, "  read         Read one node view")
 	fmt.Fprintln(w, "  content      Read node body content")
 	fmt.Fprintln(w, "  list         List nodes by filters")
 	fmt.Fprintln(w, "  edges        List edges for a node")
 	fmt.Fprintln(w, "  neighbors    List neighboring nodes")
-	fmt.Fprintln(w, "  update       Update a node by ID")
+	fmt.Fprintln(w, "  update       Update a node by id (or path)")
+	fmt.Fprintln(w, "  delete       Delete a node by id or path")
+	fmt.Fprintln(w, "  move         Move a node to another graph")
+	fmt.Fprintln(w, "  merge        Merge other nodes into one node")
 	fmt.Fprintln(w, "  connect      Connect two nodes")
 	fmt.Fprintln(w, "  disconnect   Disconnect two nodes")
 	fmt.Fprintln(w)
@@ -216,6 +319,9 @@ func writeNodeHelp(w io.Writer) {
 func writeGraphHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow graph <subcommand> [options]")
 	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  create       Create a graph directory")
+	fmt.Fprintln(w, "  rename       Rename a graph and update its documents")
+	fmt.Fprintln(w, "  delete       Delete a graph and its documents")
 	fmt.Fprintln(w, "  path         Find the shortest path between two nodes")
 	fmt.Fprintln(w, "  validate     Check edge-type compatibility (depends-on/maps-to/evolves-from)")
 	fmt.Fprintln(w)
@@ -245,7 +351,8 @@ func writeNodeReadHelp(w io.Writer) {
 }
 
 func writeNodeListHelp(w io.Writer) {
-	fmt.Fprintln(w, "Usage: flow node list [--graph <graph>] [--feature <slug>] [--status <status>] [--tag <tag>] [--limit <n>] [--compact] [--format <json|markdown>]")
+	fmt.Fprintln(w, "Usage: flow node list [--graph <graph>] [--feature <slug>] [--status <status>] [--tag <tag>] [--start-before <YYYY-MM-DD>] [--start-after <YYYY-MM-DD>] [--due-before <YYYY-MM-DD>] [--due-after <YYYY-MM-DD>] [--limit <n>] [--compact] [--format <json|markdown>]")
+	fmt.Fprintln(w, "Date filters match tasks only and are inclusive. A task with no date does not match a date filter.")
 }
 
 func writeNodeContentHelp(w io.Writer) {
@@ -262,9 +369,26 @@ func writeNodeNeighborsHelp(w io.Writer) {
 
 func writeNodeUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flow node update --id <node-id> [field options]")
-	fmt.Fprintln(w, "Task fields: [--status <status>] [--start <YYYY-MM-DD>] [--due <YYYY-MM-DD>] (empty date clears it)")
-	fmt.Fprintln(w, "Task claim fields: [--session <token>] [--session-at <RFC3339>] (empty values clear the claim)")
-	fmt.Fprintln(w, "Body fields: [--body <markdown>] [--body-file <path|->]")
+	fmt.Fprintln(w, "       flow node update --path <relative-path> [field options]")
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --id <node-id> or --path <relative-path>   document selector (one is required)")
+	fmt.Fprintln(w, "  --title <text>             document title")
+	fmt.Fprintln(w, "  --description <text>       document description")
+	fmt.Fprintln(w, "  --created-at <time>        creation timestamp")
+	fmt.Fprintln(w, "  --updated-at <time>        update timestamp")
+	fmt.Fprintln(w, "  --tag <tag>                repeatable tag (replaces the list)")
+	fmt.Fprintln(w, "  --reference <id>           repeatable reference id (replaces the list)")
+	fmt.Fprintln(w, "  --status <status>          task status")
+	fmt.Fprintln(w, "  --start <YYYY-MM-DD>       task start date (empty clears it)")
+	fmt.Fprintln(w, "  --due <YYYY-MM-DD>         task due date (empty clears it)")
+	fmt.Fprintln(w, "  --session <token>          task claim owner (empty clears it)")
+	fmt.Fprintln(w, "  --session-at <RFC3339>     task claim timestamp (empty clears it)")
+	fmt.Fprintln(w, "  --name <short-name>        command short name")
+	fmt.Fprintln(w, "  --env <KEY=VALUE>          repeatable command environment pair")
+	fmt.Fprintln(w, "  --run <command>            command run string")
+	fmt.Fprintln(w, "  --body <markdown>          document body")
+	fmt.Fprintln(w, "  --body-file <path|->       read the body from a file, or from stdin with `-`")
+	fmt.Fprintln(w, "  --json                     print a machine-readable result")
 	fmt.Fprintln(w)
 	writeBlockAuthoringHelp(w)
 }
