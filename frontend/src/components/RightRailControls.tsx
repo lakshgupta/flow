@@ -1,4 +1,4 @@
-import { CalendarDays, Home, Info, Search, Settings, ShieldAlert } from "lucide-react";
+import { CalendarDays, CircleHelp, Home, Info, Search, Settings, ShieldAlert } from "lucide-react";
 import { memo } from "react";
 
 import { SettingsDialog, type SettingsDialogProps } from "./SettingsDialog";
@@ -104,6 +104,19 @@ function RightRailControlsComponent({
           <TooltipContent side="bottom">Edge violations</TooltipContent>
         </Tooltip>
       )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="right-rail-icon-btn"
+            aria-label="Help"
+            onClick={actions.openHelp}
+          >
+            <CircleHelp size={17} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Help</TooltipContent>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <button

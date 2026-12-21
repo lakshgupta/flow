@@ -2932,6 +2932,29 @@
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 
+.flow-help-markdown.markdown-body {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: var(--text-base);
+  line-height: 1.7;
+}
+
+.flow-help-markdown.markdown-body h2 {
+  font-size: var(--text-prose);
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+
+.flow-help-markdown.markdown-body :is(p, ul, ol) {
+  color: var(--muted-foreground);
+}
+
+.flow-help-markdown.markdown-body .flow-mermaid-diagram {
+  margin: 0.25rem 0;
+  overflow-x: auto;
+}
+
 /* ===== Read-only list toggles =====
    RenderedMarkdown adds a small text-chevron button on items with nested
    lists; the editor-side collapse controls were removed with ProseKit. */

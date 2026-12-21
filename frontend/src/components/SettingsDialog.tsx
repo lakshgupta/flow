@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  CircleHelp,
   FolderTree,
   Info,
   Keyboard,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 
+import { HelpSettingsPanel } from "./HelpSettingsPanel";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -32,7 +34,7 @@ import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 
 import type { WorkspaceResponse } from "../types";
 
-type SettingsTab = "general" | "workspaces" | "about" | "theme" | "keyboard" | "stop";
+export type SettingsTab = "general" | "workspaces" | "about" | "theme" | "keyboard" | "help" | "stop";
 
 type SettingsDialogActions = {
   setOpen: (open: boolean) => void;
@@ -108,6 +110,13 @@ const SETTINGS_TABS: SettingsTabMeta[] = [
     description: "Every shortcut available in the editor, the canvas, and search.",
     icon: Keyboard,
     group: "Interface",
+  },
+  {
+    value: "help",
+    label: "Help",
+    description: "How every Flow feature works, with diagrams and a topic index.",
+    icon: CircleHelp,
+    group: "Flow",
   },
   {
     value: "stop",
@@ -678,13 +687,20 @@ function SettingsDialogComponent({
   actions,
 }: SettingsDialogProps) {
   const activeTab = SETTINGS_TABS.find((tab) => tab.value === settingsTab) ?? SETTINGS_TABS[0];
+  const isHelpTab = activeTab.value === "help";
 
   return (
     <Dialog open={open} onOpenChange={actions.setOpen}>
       <DialogContent
         showCloseButton={false}
-        className="grid h-[min(46rem,calc(100dvh-2rem))] w-full grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden border-border bg-background p-0"
-        style={{ maxWidth: "min(60rem, calc(100vw - 2rem))" }}
+        className={`grid w-full grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden border-border bg-background p-0 ${
+          isHelpTab ? "settings-dialog-help" : ""
+        }`}
+        style={{
+          width: isHelpTab ? "min(86rem, calc(100vw - 2rem))" : "min(60rem, calc(100vw - 2rem))",
+          maxWidth: "none",
+          height: isHelpTab ? "min(60rem, calc(100dvh - 2rem))" : "min(46rem, calc(100dvh - 2rem))",
+        }}
       >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">Customize your settings here.</DialogDescription>
@@ -744,7 +760,7 @@ function SettingsDialogComponent({
                 {activeTab.description}
               </p>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+            <div data-settings-scroll className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
               {activeTab.value === "general" &&
                 (workspace ? (
                   <GeneralSettingsPanel
@@ -770,6 +786,7 @@ function SettingsDialogComponent({
                 <AppearanceSettingsPanel appearance={appearance} actions={actions} />
               )}
               {activeTab.value === "keyboard" && <KeyboardSettingsPanel />}
+              {activeTab.value === "help" && <HelpSettingsPanel />}
               {activeTab.value === "stop" && (
                 <AdvancedSettingsPanel stoppingGUI={stoppingGUI} actions={actions} />
               )}

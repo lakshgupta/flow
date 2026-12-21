@@ -2,7 +2,6 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import EditorJS from '@editorjs/editorjs'
 import Undo from 'editorjs-undo'
-import { Redo2, Undo2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
@@ -1997,30 +1996,6 @@ function withTrailingNewline(markdown: string): string {
         onClose={(id) => setDropDiags((prev) => prev.filter((d) => d.id !== id))}
         onCloseAll={() => setDropDiags([])}
       />
-      <div className="flex shrink-0 items-center justify-end gap-0.5 border-b border-border/60 bg-background px-2 py-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Undo"
-          title="Undo (Ctrl/Cmd+Z, up to 10 changes)"
-          disabled={!editorReady || undoManagerRef.current === null}
-          onClick={() => { void undoManagerRef.current?.undo() }}
-        >
-          <Undo2 size={14} />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Redo"
-          title="Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)"
-          disabled={!editorReady || undoManagerRef.current === null}
-          onClick={() => { void undoManagerRef.current?.redo() }}
-        >
-          <Redo2 size={14} />
-        </Button>
-      </div>
       <div
         ref={editorContainerRef}
         className="relative w-full flex-1 box-border overflow-y-auto codex-editor-wrapper"

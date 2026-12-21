@@ -216,6 +216,8 @@ In both interfaces you can:
 - inspect links and neighbors,
 - arrange graph visuals.
 
+Open **Settings → Help** (or the header `?` button) for a built-in guide to every feature. It has a filterable topic index and Mermaid diagrams for each workflow.
+
 ## CLI Reference
 
 ```bash

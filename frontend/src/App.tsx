@@ -19,7 +19,7 @@ import { PinnedSurface } from "./components/PinnedSurface";
 import { RightRailControls } from "./components/RightRailControls";
 import { RightSidebarPanel } from "./components/RightSidebarPanel";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { GraphTreePanel, WorkspaceSelectorPanel, type SidebarView } from "./components/WorkspaceSidebarPanels";
 import { CreateNodeDialog, DeleteDocumentDialog, RenameDialog } from "./components/WorkflowDialogs";
 import type { EdgeToolbarState, GraphCanvasOverlayActions, GraphCanvasOverlayController } from "./components/graphCanvasOverlayController";
@@ -384,7 +384,7 @@ function FlowApp() {
   const [rebuildingIndex, setRebuildingIndex] = useState<boolean>(false);
   const [switchingWorkspace, setSwitchingWorkspace] = useState<boolean>(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState<boolean>(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "workspaces" | "about" | "theme" | "keyboard" | "stop">("general");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [formState, setFormState] = useState<DocumentFormState>(emptyDocumentFormState);
   const [editableLinkDetails, setEditableLinkDetails] = useState<Record<string, { context: string; linkType: string }>>({});
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
@@ -5886,7 +5886,7 @@ function FlowApp() {
     settingsDialogActionRefs.current.setSettingsDialogOpen(open);
   }, []);
 
-  const handleSettingsDialogTabChange = useCallback((tab: "general" | "workspaces" | "about" | "theme" | "keyboard" | "stop") => {
+  const handleSettingsDialogTabChange = useCallback((tab: SettingsTab) => {
     settingsDialogActionRefs.current.setSettingsTab(tab);
   }, []);
 
@@ -5936,6 +5936,7 @@ function FlowApp() {
 
   const rightRailControlsActions = useRightRailControlsActions({
     setSettingsDialogOpen,
+    setSettingsTab,
     toggleRightPanel,
     handleSelectedNodeDocumentButtonClick,
     handleNavigateHome: () => {
@@ -6084,6 +6085,17 @@ function FlowApp() {
       keywords: ["preferences", "config"],
       kind: "settings",
       run: () => setSettingsDialogOpen(true),
+    },
+    {
+      id: "open-help",
+      label: "Open help",
+      description: "Feature guide with diagrams and a topic index",
+      keywords: ["docs", "guide", "manual", "how to"],
+      kind: "settings",
+      run: () => {
+        setSettingsTab("help");
+        setSettingsDialogOpen(true);
+      },
     },
   ];
 

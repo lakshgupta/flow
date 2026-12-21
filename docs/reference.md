@@ -77,7 +77,7 @@ Graph canvas behavior:
 - Each card stacks a meta row (type badge, task status pill, edit pencil), title, description, and a footer with the graph name (with its color dot) and the start/due date chips. The default card height is 176px so this stack fits without cropping.
 - The edit pencil is always shown on note, task, and command cards; it edits the Markdown content inline. Save with the button or `Ctrl/Cmd + Enter`, cancel with `Escape`. The edit is stored through the normal document update path.
 - Single click selects a node and highlights directly connected edges only.
-- Double click on a card edits its content inline (same as the pencil). Command cards and cross-graph circle nodes have no inline editor, so double click opens the right-side document editor there without recentering or zooming the canvas.
+- Double click on a card opens its document in the right-side editor without recentering or zooming the canvas. Editing content inline starts only from the pencil button.
 - Drag any of the four edges or four corners to resize a card. Dragging the left or top edge keeps the opposite edge fixed, so the node position moves with the size change. Resizing persists in `flow.db` like moving.
 - Resized cards switch to a split layout with a title input and an expansion section.
 - Right-clicking a node opens its menu with **Open in right pane** and **Open full view**, alongside color, run, export, and delete actions.

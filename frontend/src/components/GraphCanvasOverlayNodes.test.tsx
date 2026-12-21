@@ -251,23 +251,16 @@ describe("GraphCanvasOverlayNodes card categories and shapes", () => {
     expect(screen.getByRole("button", { name: "Edit content of task-a" })).toBeInTheDocument();
   });
 
-  it("starts inline content editing on card double-click instead of opening the document", async () => {
+  it("opens the document on card double-click instead of starting inline editing", () => {
     const onNodeDoubleClick = vi.fn();
     const controller = makeController(makeNode("note-a", "note"), vi.fn());
     controller.actions.onNodeDoubleClick = onNodeDoubleClick;
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ body: "Body text", updatedAt: "2026-12-06T10:00:00Z" }),
-    }));
-    vi.stubGlobal("fetch", fetchMock);
     render(<GraphCanvasOverlayNodes controller={controller} graphCanvasShellRef={{ current: null }} />);
 
     fireEvent.doubleClick(document.querySelector('[data-nodeid="note-a"] .graph-canvas-node') as HTMLElement);
 
-    expect(await screen.findByLabelText("Content for note-a")).toBeInTheDocument();
-    expect(onNodeDoubleClick).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    expect(onNodeDoubleClick).toHaveBeenCalledWith(expect.anything(), "note-a");
+    expect(screen.queryByLabelText("Content for note-a")).toBeNull();
   });
 
   it("resizes a selected node from the left edge and moves its position by the size delta", () => {

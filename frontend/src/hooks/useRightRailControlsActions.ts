@@ -4,6 +4,7 @@ import { useLatestRef } from "./useLatestRef";
 
 export type RightRailControlsActions = {
   openSettings: () => void;
+  openHelp: () => void;
   toggleSearch: () => void;
   toggleCalendar: () => void;
   toggleInfo: () => void;
@@ -14,6 +15,7 @@ export type RightRailControlsActions = {
 
 type UseRightRailControlsActionsArgs = {
   setSettingsDialogOpen: (open: boolean) => void;
+  setSettingsTab: (tab: "general" | "workspaces" | "about" | "theme" | "keyboard" | "help" | "stop") => void;
   toggleRightPanel: (tab: "calendar" | "info" | "search" | "document" | "violations") => void;
   handleSelectedNodeDocumentButtonClick: () => void;
   handleNavigateHome: () => void;
@@ -21,18 +23,25 @@ type UseRightRailControlsActionsArgs = {
 
 export function useRightRailControlsActions({
   setSettingsDialogOpen,
+  setSettingsTab,
   toggleRightPanel,
   handleSelectedNodeDocumentButtonClick,
   handleNavigateHome,
 }: UseRightRailControlsActionsArgs): RightRailControlsActions {
   const actionRefs = useLatestRef({
     setSettingsDialogOpen,
+    setSettingsTab,
     toggleRightPanel,
     handleSelectedNodeDocumentButtonClick,
     handleNavigateHome,
   });
 
   const openSettings = useCallback(() => {
+    actionRefs.current.setSettingsDialogOpen(true);
+  }, []);
+
+  const openHelp = useCallback(() => {
+    actionRefs.current.setSettingsTab("help");
     actionRefs.current.setSettingsDialogOpen(true);
   }, []);
 
@@ -62,11 +71,12 @@ export function useRightRailControlsActions({
 
   return useMemo(() => ({
     openSettings,
+    openHelp,
     toggleSearch,
     toggleCalendar,
     toggleInfo,
     toggleViolations,
     openDocument,
     navigateHome,
-  }), [navigateHome, openDocument, openSettings, toggleCalendar, toggleInfo, toggleSearch, toggleViolations]);
+  }), [navigateHome, openDocument, openHelp, openSettings, toggleCalendar, toggleInfo, toggleSearch, toggleViolations]);
 }

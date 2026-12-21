@@ -215,23 +215,6 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
       <span className="graph-canvas-node-graph-name">{node.data.graph}</span>
     </span>
   );
-  const handleCardDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    // Double-click edits the node itself (same as the pencil). Command and
-    // circle nodes have no inline content editor, so they keep the old
-    // double-click behavior (open the document).
-    const target = event.target as HTMLElement | null;
-    if (
-      isEditingContent ||
-      isCircle ||
-      node.data.type === "command" ||
-      target?.closest(".graph-canvas-node-resize-edge, button, input, textarea, select, a") !== null
-    ) {
-      return;
-    }
-    event.stopPropagation();
-    event.preventDefault();
-    startContentEdit();
-  };
   return (
     <>
       <div
@@ -253,7 +236,6 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
             .filter(Boolean)
             .join(" ")}
           style={nodeStyle}
-          onDoubleClick={handleCardDoubleClick}
         >
           {splitExpandedNode ? (
             <>
