@@ -88,6 +88,9 @@ The graph is not bookkeeping; it is the work product. Anything that matters and 
 - For each new design, create or reuse `design/YYYYMMDD-NNN-<type>-<title>`.
 - Planning and execution use the same suffix under `development/YYYYMMDD-NNN-<type>-<title>`.
 - Do not use a backlog file for planning; represent work as Flow task/note nodes and edges.
+- Prefer multiple focused sub-graphs over one large flat graph whenever the work has distinct use cases, modules, or code areas. Create one sub-graph per use case or area, and link across them with explicit edges.
+- Give sibling sub-graphs different colors whenever possible so the canvas and graph tree separate them visually: `flow configure --graph-color <graph>=<color>` (allowed colors: `rose`, `peach`, `amber`, `lemon`, `mint`, `sage`, `sky`, `lilac`, `blush`). Pick a color that sibling sub-graphs are not already using.
+- Be as granular as practical when creating nodes: one node per component, use case, module, decision, behavior, or concept. Prefer several small linked notes over one broad note that mixes responsibilities.
 
 ### Design Protocol (mandatory)
 
@@ -912,6 +915,7 @@ In every domain, use the graph to capture notes, explain concepts, and learn the
 
 - Note taking: the user asks to note, summarize, organize, or connect ideas, sources, or lessons.
 - Explanation: the user asks what a concept is, how it works, or how it relates to other concepts.
+- Architecture explanation from code: the user asks to explain or document how an application, module, or codebase is structured or works by reading the code.
 - Learning: the user wants to study, revise, build a learning path, or check understanding.
 
 #### Note Types And Graph Shape
@@ -930,12 +934,24 @@ Good notes have one main idea per node. Make the node title a clear concept name
 
 Use `relates-to` for general links, `depends-on` for prerequisites in a learning path, `evolves-from` when a note refines an earlier one, `conflicts-with` for disputed claims, and `supersedes` for a corrected note. Write a `--context` on each edge that says how the two concepts connect, such as "prerequisite for", "example of", "part of", "causes", "contrasts with", or "evidence for". The edge context carries the relationship when the fixed vocabulary is too narrow.
 
+#### Architecture Explanation From Code
+
+When the user asks the LLM to explain architecture by looking at the code, build the explanation graph from the code itself instead of creating one flat list of notes.
+
+1. Read the code first and map the real boundaries: entry points, use cases, packages/modules, components, hooks, services, stores, data flows, and external interfaces.
+2. Create sub-graphs by use case or code structure whenever there is more than one distinct area. In `dev` mode, give each area its own dated sub-graph that follows the naming rule (for example `design/20261225-001-DOC-flow-architecture-overview`, `design/20261225-002-DOC-flow-architecture-editor`, `design/20261225-003-DOC-flow-architecture-sync`). In note mode, use nested sub-graph paths such as `architecture/payments/api`, `architecture/payments/storage`, and `architecture/payments/ui`.
+3. Put one overview or map note in the parent/overview sub-graph and link it to every area sub-graph with `relates-to` edges and context. Link nodes across area sub-graphs when one calls, feeds, or depends on another.
+4. Be as granular as possible in creating the nodes. Create one node per component, module, function group, hook, service, route, storage table, pipeline stage, state transition, use case, or failure mode. Split a note further when it contains more than one responsibility or flow. Prefer many small nodes with context-rich edges over a few large notes.
+5. Assign different colors to the sub-graphs so each architecture area is easy to tell apart on the canvas: `flow configure --graph-color <graph>=<color>`. Reuse colors only when there are more sub-graphs than available colors.
+6. Cite the source in every node body: exact file paths, symbols, inputs, outputs, collaborators, and edge cases. Link every claim to the node or file that supports it.
+7. Reply with the explanation, the sub-graphs created, and the key nodes used.
+
 #### Explain Workflow
 
 1. Find the concept and its neighborhood first: `flow search`, `flow node neighbors`, `flow node edges`, and `flow node content`. Use `flow graph path --from <a> --to <b>` to show how two concepts connect.
 2. Explain from the graph: start with the simple idea, then the mechanism, then an example, then the limits or edge cases. Follow the linked nodes in the order the edges give.
 3. Link every claim to its node or source. Say clearly what the graph states, what is inferred, and what is missing from the graph.
-4. Add what is missing: create a new `concept`, `example`, or `question` note linked to the topic, with context on the edge. Update the map note.
+4. Add what is missing: create a new `concept`, `example`, or `question` note linked to the topic, with context on the edge. Update the map note. When explaining architecture from code, split distinct areas into sub-graphs and create granular nodes as described above.
 5. Reply with the explanation, the nodes used, and the new or updated nodes.
 
 #### Learn Workflow
@@ -988,7 +1004,7 @@ Read [Section 1](#1-record-keeping-protocol) for the mandatory record-keeping pr
 - **Edges** — stored as `links:` entries in frontmatter: `node: <id>`, optional `context`, optional `relationships:`. Two edge kinds on the canvas:
   - `link` — a hard declared edge from a `links:` entry.
   - `reference` — a soft edge derived from `[[inline refs]]` in the body. Never conflate these: hard links are dependencies; soft refs are navigation only.
-- **Graphs & sub-graphs** — directory prefixes: `design/<graph>`, `development/<graph>`, `manual/<graph>`. Sub-graph names follow `YYYYMMDD-NNN-<type>-<title>` (types: `FEAT`, `BUG`, `FIX`, `REFACTOR`, `TEST`, `REVIEW`, `DOC`). Use `DOC` for management briefs, `FEAT` for software features or new initiatives, and `REVIEW` for audits and critiques. For research paper discussions, create one paper graph named `<date of publish>-<paper title>` (for example `2017-06-12-attention-is-all-you-need`), and use its nodes for the different concepts in the paper.
+- **Graphs & sub-graphs** — directory prefixes: `design/<graph>`, `development/<graph>`, `manual/<graph>`. Sub-graph names follow `YYYYMMDD-NNN-<type>-<title>` (types: `FEAT`, `BUG`, `FIX`, `REFACTOR`, `TEST`, `REVIEW`, `DOC`). Use `DOC` for management briefs, `FEAT` for software features or new initiatives, and `REVIEW` for audits and critiques. For research paper discussions, create one paper graph named `<date of publish>-<paper title>` (for example `2017-06-12-attention-is-all-you-need`), and use its nodes for the different concepts in the paper. Prefer several focused sub-graphs over one large flat sub-graph when the work spans distinct use cases or code areas; nested sub-graph paths are allowed in note mode and for area grouping. Assign each sibling sub-graph a different color with `flow configure --graph-color <graph>=<color>` so areas stay visually separate. Keep nodes granular: one node per component, module, use case, behavior, or concept.
 - **Layers** — the index topologically orders tasks/commands by their `depends-on` edges. This is your executable plan: a node with unresolved dependencies sits in a later layer.
 
 ### 3.2 CLI Toolkit
@@ -1007,6 +1023,7 @@ flow node content --id <node-id> [--line-start N --line-end M]
 # Editing (bodies are Markdown; --body-file <path|-> reads a multi-line body)
 flow create note|task|command --graph <graph> --file <file> --title <title> [--description ...] [--tag ...] [--status <status>] [--body ...] [--body-file <path|->]
 flow create command --graph <graph> --file <file> --title <title> --name <name> --run "<shell cmd>" [--env KEY=VALUE]
+flow configure --graph-color <graph>=<color>                # color a sub-graph: rose, peach, amber, lemon, mint, sage, sky, lilac, blush
 flow node update --id <node-id> [--title ...] [--description ...] [--status ...] [--body ...] [--body-file <path|->] [--tag ...]
 flow upload --file <path> [--document <id|path>] [--format url|markdown|json]   # image/attachment/PDF block assets
 flow node connect --from <node-id> --to <node-id> --graph <graph> [--context <text>] [--relationship <tag>]
@@ -1053,8 +1070,8 @@ The graph is a persistent shared state (EIG: the "idea graph" as the collaborati
 
 Decide the shape before creating anything:
 
-- Choose the sub-graph (`design/…` for proposals, `development/…` for planning/execution) and a valid `YYYYMMDD-NNN-<type>-<title>` name.
-- Decide which node type each unit of work deserves: a decision or context record → `note` (including the design note); an actionable unit → `task`; a repeatable operation → `command`.
+- Choose the sub-graph (`design/…` for proposals, `development/…` for planning/execution) and a valid `YYYYMMDD-NNN-<type>-<title>` name. Split the work into several focused sub-graphs whenever it has distinct use cases or code areas, and give sibling sub-graphs different colors with `flow configure --graph-color <graph>=<color>` where available.
+- Decide which node type each unit of work deserves: a decision or context record → `note` (including the design note); an actionable unit → `task`; a repeatable operation → `command`. Keep nodes granular so each node has one clear responsibility.
 - Plan the edge set up front: which edges are `depends-on` (ordering) vs `relates-to` (context). Keep dependency edges sparse and real — a dense dependency layer carries no signal (Grade: full-history dependency graphs collapse into run size).
 
 #### Phase 3: Edit phase — one deliberate mutation at a time

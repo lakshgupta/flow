@@ -25,6 +25,9 @@ The `YYYYMMDD-NNN-<type>-<title>` sub-graph convention is **not required** in th
 - Use any graph directory name that reads well: `notebooks/trip-planning`, `books/my-novel`, `manuals/team-handbook`, `architecture/payments-platform`.
 - Organize by subject, not by date or type prefix. Dates belong in note titles or bodies when they matter.
 - One graph per notebook, book, manual, or doc area. Chapters/sections are individual notes ordered by links or a table-of-contents note.
+- Prefer sub-graphs by subject, use case, or code structure whenever a topic has distinct areas. For example, architecture notes can use `architecture/payments/api`, `architecture/payments/storage`, and `architecture/payments/ui`.
+- Give sibling sub-graphs different colors whenever possible with `flow configure --graph-color <graph>=<color>` (allowed colors: `rose`, `peach`, `amber`, `lemon`, `mint`, `sage`, `sky`, `lilac`, `blush`) so areas stay visually separate.
+- Be as granular as possible: one node per component, module, use case, behavior, or concept, linked with context-rich edges.
 
 ### Notes Mode: Capture
 
@@ -34,7 +37,7 @@ The `YYYYMMDD-NNN-<type>-<title>` sub-graph convention is **not required** in th
 
 ### Notes Mode: Organize
 
-- Group related notes under one graph; split a notebook into a new graph when it develops a distinct subject.
+- Group related notes under one graph; split a notebook into a new graph or sub-graph when it develops a distinct subject, use case, or code area.
 - Maintain an index or table-of-contents note per book/manual, linked to each chapter note with `--relationship relates-to --context "chapter order"`.
 
 ### Notes Mode: Link
@@ -53,6 +56,7 @@ The `YYYYMMDD-NNN-<type>-<title>` sub-graph convention is **not required** in th
 Use the graph to explain and learn concepts, not only to store notes.
 
 - Keep one main idea per note. Use tags or file names to mark roles such as `concept`, `example`, `question`, `source`, `map`, `misconception`, and `summary`.
+- When explaining architecture from code, create sub-graphs by use case or code structure (for example `architecture/<system>/<area>`), add one overview note linked to each area, and create granular nodes for components, modules, hooks, services, routes, stores, and flow stages. Color sibling sub-graphs differently. Cite file paths and symbols in each node.
 - Explain from the graph: find the note and its neighbors (`flow node neighbors`, `flow graph path`), then explain from the simple idea to the mechanism, an example, and the limits. Name the nodes used, and separate what the graph states from what you infer.
 - Build a learning path: create one `note` per concept, example, question, and source, then create `task` nodes for read, explain, recall, and practice steps. Link prerequisites with `depends-on` and a context such as "prerequisite for".
 - Write context on every edge to show how concepts connect: "example of", "part of", "causes", "contrasts with", "evidence for".
