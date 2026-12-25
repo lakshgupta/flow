@@ -589,12 +589,20 @@
 }
 
 .sidebar-document-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 0.5rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
   margin-bottom: 0.75rem;
+  background: var(--surface-warm);
+}
+
+.sidebar-document-panel-tinted .sidebar-document-toolbar {
+  background: color-mix(in srgb, var(--document-graph-color) 9%, var(--surface-warm));
 }
 
 .sidebar-document-toolbar-actions {

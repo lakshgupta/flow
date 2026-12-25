@@ -687,19 +687,16 @@ function SettingsDialogComponent({
   actions,
 }: SettingsDialogProps) {
   const activeTab = SETTINGS_TABS.find((tab) => tab.value === settingsTab) ?? SETTINGS_TABS[0];
-  const isHelpTab = activeTab.value === "help";
 
   return (
     <Dialog open={open} onOpenChange={actions.setOpen}>
       <DialogContent
         showCloseButton={false}
-        className={`grid w-full grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden border-border bg-background p-0 ${
-          isHelpTab ? "settings-dialog-help" : ""
-        }`}
+        className="grid w-full grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden border-border bg-background p-0"
         style={{
-          width: isHelpTab ? "min(86rem, calc(100vw - 2rem))" : "min(60rem, calc(100vw - 2rem))",
+          width: "min(86rem, calc(100vw - 2rem))",
           maxWidth: "none",
-          height: isHelpTab ? "min(60rem, calc(100dvh - 2rem))" : "min(46rem, calc(100dvh - 2rem))",
+          height: "min(60rem, calc(100dvh - 2rem))",
         }}
       >
         <DialogTitle className="sr-only">Settings</DialogTitle>

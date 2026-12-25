@@ -298,7 +298,6 @@ export function CommandPalette({
       <DialogContent
         className="command-palette-dialog"
         showCloseButton={false}
-        style={{ top: "12%", transform: "translateX(-50%)" }}
       >
         <DialogTitle className="sr-only">
           {mode === "commands" ? "Command palette" : "Quick switcher"}
