@@ -111,6 +111,10 @@ type pathAdjacencyEdge struct {
 func buildPathAdjacency(documents []markdown.WorkspaceDocument, nodesByID map[string]PathNode) (map[string][]string, map[string]map[string]pathAdjacencyEdge, error) {
 	adjacency := make(map[string][]string, len(nodesByID))
 	edgesByPair := make(map[string]map[string]pathAdjacencyEdge)
+	referenceIndex, err := markdown.BuildReferenceIndex(documents)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build reference index: %w", err)
+	}
 
 	for _, item := range documents {
 		document := item.Document
@@ -133,7 +137,7 @@ func buildPathAdjacency(documents []markdown.WorkspaceDocument, nodesByID map[st
 		}
 
 		// Resolved inline references from the document body.
-		resolved, err := markdown.ResolveInlineReferences(documents, item)
+		resolved, err := referenceIndex.ResolveInlineReferences(item)
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolve graph path references for %s: %w", sourceID, err)
 		}

@@ -1549,21 +1549,22 @@ func (handler *apiHandler) handleGraphLayout(writer http.ResponseWriter, request
 		return
 	}
 
-	documents, _, err := workspace.LoadDocumentsBestEffort(handler.resolvedRoot().FlowPath)
+	root := handler.resolvedRoot()
+	documents, err := index.ReadGraphCanvasDocuments(root.IndexPath, root.FlowPath)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	view, err := graph.BuildGraphCanvasView(documents, selectedGraph, nil)
+	visibleIDs, err := graph.GraphCanvasVisibleDocumentIDs(documents, selectedGraph)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	visibleDocumentIDs := make(map[string]struct{}, len(view.Nodes))
-	for _, node := range view.Nodes {
-		visibleDocumentIDs[node.ID] = struct{}{}
+	visibleDocumentIDs := make(map[string]struct{}, len(visibleIDs))
+	for _, id := range visibleIDs {
+		visibleDocumentIDs[id] = struct{}{}
 	}
 
 	positions := make([]store.GraphLayoutPosition, 0, len(payload.Positions))
@@ -1643,21 +1644,22 @@ func (handler *apiHandler) handleGraphSections(writer http.ResponseWriter, reque
 		return
 	}
 
-	documents, _, err := workspace.LoadDocumentsBestEffort(handler.resolvedRoot().FlowPath)
+	root := handler.resolvedRoot()
+	documents, err := index.ReadGraphCanvasDocuments(root.IndexPath, root.FlowPath)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	view, err := graph.BuildGraphCanvasView(documents, selectedGraph, nil)
+	visibleIDs, err := graph.GraphCanvasVisibleDocumentIDs(documents, selectedGraph)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	visibleDocumentIDs := make(map[string]struct{}, len(view.Nodes))
-	for _, node := range view.Nodes {
-		visibleDocumentIDs[node.ID] = struct{}{}
+	visibleDocumentIDs := make(map[string]struct{}, len(visibleIDs))
+	for _, id := range visibleIDs {
+		visibleDocumentIDs[id] = struct{}{}
 	}
 
 	sections := make([]store.GraphCanvasSection, 0, len(payload.Sections))
@@ -3355,7 +3357,11 @@ func buildDocumentReadResponse(root workspace.Root, documentID string) (Document
 }
 
 func resolveInlineReferenceResponses(documents []markdown.WorkspaceDocument, item markdown.WorkspaceDocument) ([]inlineReferenceResponse, error) {
-	resolved, err := markdown.ResolveInlineReferences(documents, item)
+	referenceIndex, err := markdown.BuildReferenceIndex(documents)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := referenceIndex.ResolveInlineReferences(item)
 	if err != nil {
 		return nil, err
 	}

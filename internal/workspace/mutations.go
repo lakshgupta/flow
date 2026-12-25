@@ -367,11 +367,15 @@ func DeleteGraph(root Root, name string) error {
 		}
 		normalizedRemaining = append(normalizedRemaining, normalized)
 	}
+	referenceIndex, err := markdown.BuildReferenceIndex(normalizedRemaining)
+	if err != nil {
+		return InvalidMutationError{Err: err}
+	}
 
 	updated := make([]markdown.WorkspaceDocument, 0, len(remaining))
 	changedWrites := map[string]markdown.Document{}
 	for _, item := range remaining {
-		next, changed := stripDeletedReferences(item, normalizedRemaining, doomedIDs)
+		next, changed := stripDeletedReferences(item, normalizedRemaining, referenceIndex, doomedIDs)
 		updated = append(updated, next)
 		if changed {
 			changedWrites[next.Path] = next.Document
@@ -505,7 +509,7 @@ func refreshIndexAfterUpdate(root Root, documentID string, sideEffectWriteCount 
 
 // stripDeletedReferences removes hard links and inline references to any of the
 // deleted ids from one surviving document, reporting whether it changed.
-func stripDeletedReferences(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, deletedIDs map[string]struct{}) (markdown.WorkspaceDocument, bool) {
+func stripDeletedReferences(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, referenceIndex *markdown.ReferenceIndex, deletedIDs map[string]struct{}) (markdown.WorkspaceDocument, bool) {
 	current := item
 	changed := false
 	for id := range deletedIDs {
@@ -515,7 +519,7 @@ func stripDeletedReferences(item markdown.WorkspaceDocument, normalizedDocuments
 		}
 	}
 	for id := range deletedIDs {
-		if stripped, ok := stripInlineReferencesTo(current, normalizedDocuments, id); ok {
+		if stripped, ok := stripInlineReferencesTo(current, normalizedDocuments, referenceIndex, id); ok {
 			current.Document = stripped
 			changed = true
 		}
@@ -1431,6 +1435,7 @@ func prepareDeletionDocuments(relativePath string, document markdown.Document, w
 	// This keeps the set of flagged references and the set of stripped
 	// references identical even when frontmatter graphs are stale.
 	var normalizedDocuments []markdown.WorkspaceDocument
+	var referenceIndex *markdown.ReferenceIndex
 	if force && deletedID != "" {
 		normalizedDocuments = make([]markdown.WorkspaceDocument, 0, len(workspaceDocuments))
 		for _, item := range workspaceDocuments {
@@ -1439,6 +1444,11 @@ func prepareDeletionDocuments(relativePath string, document markdown.Document, w
 				return nil, nil, InvalidMutationError{Err: err}
 			}
 			normalizedDocuments = append(normalizedDocuments, normalizedItem)
+		}
+		var err error
+		referenceIndex, err = markdown.BuildReferenceIndex(normalizedDocuments)
+		if err != nil {
+			return nil, nil, InvalidMutationError{Err: err}
 		}
 	}
 
@@ -1451,7 +1461,7 @@ func prepareDeletionDocuments(relativePath string, document markdown.Document, w
 			item, _ = removeReferenceFromWorkspaceDocument(item, deletedID)
 			if force {
 				var changed bool
-				item.Document, changed = stripInlineReferencesTo(item, normalizedDocuments, deletedID)
+				item.Document, changed = stripInlineReferencesTo(item, normalizedDocuments, referenceIndex, deletedID)
 				if changed {
 					strippedReferencers = append(strippedReferencers, item.Path)
 				}
@@ -1473,7 +1483,7 @@ func prepareDeletionDocuments(relativePath string, document markdown.Document, w
 // findInlineReferenceSources), so other kinds are left untouched.
 // normalizedDocuments must be the normalized workspace set (the same one the
 // blocker uses) so the stripped token set matches exactly.
-func stripInlineReferencesTo(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, deletedID string) (markdown.Document, bool) {
+func stripInlineReferencesTo(item markdown.WorkspaceDocument, normalizedDocuments []markdown.WorkspaceDocument, referenceIndex *markdown.ReferenceIndex, deletedID string) (markdown.Document, bool) {
 	switch item.Document.(type) {
 	case markdown.NoteDocument, markdown.TaskDocument, markdown.CommandDocument:
 	default:
@@ -1491,7 +1501,7 @@ func stripInlineReferencesTo(item markdown.WorkspaceDocument, normalizedDocument
 	}
 
 	body := documentBody(item.Document)
-	stripped := markdown.RemoveInlineReferencesTo(body, normalizedDocuments, sourceGraph, deletedID)
+	stripped := referenceIndex.RemoveInlineReferencesTo(body, sourceGraph, deletedID)
 	if stripped == body {
 		return item.Document, false
 	}
@@ -1514,6 +1524,11 @@ func findInlineReferenceSources(workspaceDocuments []markdown.WorkspaceDocument,
 			return nil, err
 		}
 		normalizedDocuments = append(normalizedDocuments, normalizedItem)
+	}
+
+	referenceIndex, err := markdown.BuildReferenceIndex(normalizedDocuments)
+	if err != nil {
+		return nil, err
 	}
 
 	var referencers []string
@@ -1539,10 +1554,7 @@ func findInlineReferenceSources(workspaceDocuments []markdown.WorkspaceDocument,
 
 		sourceGraph := documentGraph(item.Document)
 		for _, rawTarget := range rawTargets {
-			resolved, ok, err := markdown.ResolveReferenceTarget(normalizedDocuments, rawTarget, sourceGraph)
-			if err != nil {
-				return nil, err
-			}
+			resolved, ok := referenceIndex.ResolveTarget(rawTarget, sourceGraph)
 			if ok && resolved.ID == targetID {
 				referencers = append(referencers, describeReferencer(item))
 				break

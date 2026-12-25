@@ -8,6 +8,163 @@ import (
 
 const referenceBreadcrumbSeparator = " > "
 
+// ReferenceIndex is a reusable lookup of every graph-backed reference target in
+// a workspace. Building it normalizes the document list once, so resolving many
+// tokens or many documents does not rebuild and rescan the target list for each
+// call.
+type ReferenceIndex struct {
+	targets      []ReferenceTarget
+	byID         map[string][]ReferenceTarget
+	byBreadcrumb map[string][]ReferenceTarget
+	byTitle      map[string][]ReferenceTarget
+	byGraphTitle map[string][]ReferenceTarget
+}
+
+// BuildReferenceIndex normalizes the documents once and indexes their reference
+// targets for constant-time lookup. The index is read-only after creation and
+// safe to share across goroutines.
+func BuildReferenceIndex(documents []WorkspaceDocument) (*ReferenceIndex, error) {
+	index := &ReferenceIndex{
+		targets:      make([]ReferenceTarget, 0, len(documents)),
+		byID:         make(map[string][]ReferenceTarget, len(documents)),
+		byBreadcrumb: make(map[string][]ReferenceTarget, len(documents)),
+		byTitle:      make(map[string][]ReferenceTarget, len(documents)),
+		byGraphTitle: make(map[string][]ReferenceTarget, len(documents)),
+	}
+
+	for _, item := range documents {
+		normalizedItem, err := NormalizeWorkspaceDocument(item)
+		if err != nil {
+			return nil, err
+		}
+		target, ok := referenceTargetFromDocument(normalizedItem)
+		if !ok {
+			continue
+		}
+
+		index.targets = append(index.targets, target)
+		idKey := normalizeReferenceLookupKey(target.ID)
+		index.byID[idKey] = append(index.byID[idKey], target)
+		breadcrumbKey := normalizeReferenceLookupKey(target.Breadcrumb)
+		index.byBreadcrumb[breadcrumbKey] = append(index.byBreadcrumb[breadcrumbKey], target)
+		titleKey := normalizeReferenceLookupKey(target.Title)
+		index.byTitle[titleKey] = append(index.byTitle[titleKey], target)
+		if target.Graph != "" {
+			graphTitleKey := referenceGraphTitleKey(target.Graph, titleKey)
+			index.byGraphTitle[graphTitleKey] = append(index.byGraphTitle[graphTitleKey], target)
+		}
+	}
+
+	return index, nil
+}
+
+// Targets returns the indexed reference targets in document order.
+func (index *ReferenceIndex) Targets() []ReferenceTarget {
+	if index == nil {
+		return nil
+	}
+	return index.targets
+}
+
+// ResolveTarget resolves one inline reference target using exact id, exact
+// breadcrumb, same-graph title, then globally unique title matching.
+func (index *ReferenceIndex) ResolveTarget(rawTarget string, sourceGraph string) (ReferenceTarget, bool) {
+	if index == nil {
+		return ReferenceTarget{}, false
+	}
+
+	lookupKey := normalizeReferenceLookupKey(rawTarget)
+	if lookupKey == "" {
+		return ReferenceTarget{}, false
+	}
+
+	if match, ok := uniqueReferenceTargetFromBucket(index.byID[lookupKey]); ok {
+		return match, true
+	}
+	if match, ok := uniqueReferenceTargetFromBucket(index.byBreadcrumb[lookupKey]); ok {
+		return match, true
+	}
+
+	trimmedSourceGraph := strings.TrimSpace(sourceGraph)
+	if trimmedSourceGraph != "" {
+		if match, ok := uniqueReferenceTargetFromBucket(index.byGraphTitle[referenceGraphTitleKey(trimmedSourceGraph, lookupKey)]); ok {
+			return match, true
+		}
+	}
+
+	if match, ok := uniqueReferenceTargetFromBucket(index.byTitle[lookupKey]); ok {
+		return match, true
+	}
+
+	return ReferenceTarget{}, false
+}
+
+// ResolveInlineReferences resolves all unique inline-reference tokens present
+// in the source document body against this index.
+func (index *ReferenceIndex) ResolveInlineReferences(source WorkspaceDocument) ([]ResolvedInlineReference, error) {
+	normalizedSource, err := NormalizeWorkspaceDocument(source)
+	if err != nil {
+		return nil, err
+	}
+
+	body, sourceGraph := documentBodyAndGraph(normalizedSource.Document)
+	if body == "" {
+		return nil, nil
+	}
+
+	rawTargets := InlineReferenceIDs(body)
+	if len(rawTargets) == 0 {
+		return nil, nil
+	}
+
+	resolved := make([]ResolvedInlineReference, 0, len(rawTargets))
+	for _, rawTarget := range rawTargets {
+		target, ok := index.ResolveTarget(rawTarget, sourceGraph)
+		if !ok {
+			continue
+		}
+		resolved = append(resolved, ResolvedInlineReference{
+			Token:  "[[" + rawTarget + "]]",
+			Raw:    rawTarget,
+			Target: target,
+		})
+	}
+
+	return resolved, nil
+}
+
+// RemoveInlineReferencesTo drops inline reference tokens in body whose resolved
+// target is deletedID, returning the modified body. Tokens that resolve to a
+// different document (or cannot be resolved) are preserved. Escaped tokens
+// (\[[...]]) are normalized so the removed token set matches what validation
+// reports. When nothing resolves to deletedID the original body is returned
+// unchanged.
+func (index *ReferenceIndex) RemoveInlineReferencesTo(body string, sourceGraph string, deletedID string) string {
+	if body == "" || deletedID == "" || index == nil {
+		return body
+	}
+
+	normalized := NormalizeInlineReferenceTokens(body)
+	var output strings.Builder
+	last := 0
+	removed := false
+	for _, loc := range inlineReferencePattern.FindAllStringIndex(normalized, -1) {
+		token := normalized[loc[0]:loc[1]]
+		rawTarget := strings.TrimSpace(token[2 : len(token)-2])
+		resolved, ok := index.ResolveTarget(rawTarget, sourceGraph)
+		if ok && resolved.ID == deletedID {
+			output.WriteString(normalized[last:loc[0]])
+			last = loc[1]
+			removed = true
+		}
+	}
+	if !removed {
+		return body
+	}
+	output.WriteString(normalized[last:])
+	return output.String()
+}
+
 // RewriteInlineReferenceTargets replaces exact inline reference targets while preserving non-matching tokens.
 func RewriteInlineReferenceTargets(body string, replacements map[string]string) string {
 	if body == "" || len(replacements) == 0 {
@@ -26,35 +183,18 @@ func RewriteInlineReferenceTargets(body string, replacements map[string]string) 
 }
 
 // RemoveInlineReferencesTo drops inline reference tokens in body whose resolved
-// target is deletedID, returning the modified body. Tokens that resolve to a
-// different document (or cannot be resolved) are preserved. Escaped tokens
-// (\\[[...]]) are normalized like InlineReferenceIDs so the removed token set
-// matches what validation reports. When nothing resolves to deletedID the
-// original body is returned unchanged.
+// target is deletedID, returning the modified body. It builds a target index
+// once for the call; callers that strip many documents should build one
+// ReferenceIndex and use the method instead.
 func RemoveInlineReferencesTo(body string, documents []WorkspaceDocument, sourceGraph string, deletedID string) string {
 	if body == "" || deletedID == "" {
 		return body
 	}
-
-	normalized := NormalizeInlineReferenceTokens(body)
-	var output strings.Builder
-	last := 0
-	removed := false
-	for _, loc := range inlineReferencePattern.FindAllStringIndex(normalized, -1) {
-		token := normalized[loc[0]:loc[1]]
-		rawTarget := strings.TrimSpace(token[2 : len(token)-2])
-		resolved, ok, err := ResolveReferenceTarget(documents, rawTarget, sourceGraph)
-		if err == nil && ok && resolved.ID == deletedID {
-			output.WriteString(normalized[last:loc[0]])
-			last = loc[1]
-			removed = true
-		}
-	}
-	if !removed {
+	index, err := BuildReferenceIndex(documents)
+	if err != nil {
 		return body
 	}
-	output.WriteString(normalized[last:])
-	return output.String()
+	return index.RemoveInlineReferencesTo(body, sourceGraph, deletedID)
 }
 
 // ReferenceTarget describes one graph-backed document that can be resolved from an inline reference token.
@@ -89,7 +229,7 @@ func ReferenceBreadcrumb(graphPath string, title string) string {
 
 // LookupReferenceTargets returns graph-backed documents that match an inline-reference authoring query.
 func LookupReferenceTargets(documents []WorkspaceDocument, query string, sourceGraph string, limit int) ([]ReferenceTarget, error) {
-	targets, err := collectReferenceTargets(documents)
+	index, err := BuildReferenceIndex(documents)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +240,8 @@ func LookupReferenceTargets(documents []WorkspaceDocument, query string, sourceG
 	}
 
 	trimmedSourceGraph := strings.TrimSpace(sourceGraph)
-	matches := make([]ReferenceTarget, 0, len(targets))
-	for _, target := range targets {
+	matches := make([]ReferenceTarget, 0, len(index.targets))
+	for _, target := range index.targets {
 		if referenceTargetMatchesQuery(target, trimmedQuery) {
 			matches = append(matches, target)
 		}
@@ -132,101 +272,32 @@ func LookupReferenceTargets(documents []WorkspaceDocument, query string, sourceG
 // ResolveReferenceTarget resolves one inline reference target using exact id, exact breadcrumb,
 // same-graph title, then globally unique title matching.
 func ResolveReferenceTarget(documents []WorkspaceDocument, rawTarget string, sourceGraph string) (ReferenceTarget, bool, error) {
-	targets, err := collectReferenceTargets(documents)
+	index, err := BuildReferenceIndex(documents)
 	if err != nil {
 		return ReferenceTarget{}, false, err
 	}
-
-	lookupKey := normalizeReferenceLookupKey(rawTarget)
-	if lookupKey == "" {
-		return ReferenceTarget{}, false, nil
-	}
-
-	if match, ok := uniqueReferenceTarget(targets, func(target ReferenceTarget) bool {
-		return normalizeReferenceLookupKey(target.ID) == lookupKey
-	}); ok {
-		return match, true, nil
-	}
-
-	if match, ok := uniqueReferenceTarget(targets, func(target ReferenceTarget) bool {
-		return normalizeReferenceLookupKey(target.Breadcrumb) == lookupKey
-	}); ok {
-		return match, true, nil
-	}
-
-	trimmedSourceGraph := strings.TrimSpace(sourceGraph)
-	if trimmedSourceGraph != "" {
-		if match, ok := uniqueReferenceTarget(targets, func(target ReferenceTarget) bool {
-			return target.Graph == trimmedSourceGraph && normalizeReferenceLookupKey(target.Title) == lookupKey
-		}); ok {
-			return match, true, nil
-		}
-	}
-
-	if match, ok := uniqueReferenceTarget(targets, func(target ReferenceTarget) bool {
-		return normalizeReferenceLookupKey(target.Title) == lookupKey
-	}); ok {
-		return match, true, nil
-	}
-
-	return ReferenceTarget{}, false, nil
+	target, ok := index.ResolveTarget(rawTarget, sourceGraph)
+	return target, ok, nil
 }
 
 // ResolveInlineReferences resolves all unique inline-reference tokens present in the source document body.
 func ResolveInlineReferences(documents []WorkspaceDocument, source WorkspaceDocument) ([]ResolvedInlineReference, error) {
-	normalizedSource, err := NormalizeWorkspaceDocument(source)
+	index, err := BuildReferenceIndex(documents)
 	if err != nil {
 		return nil, err
 	}
-
-	body, sourceGraph := documentBodyAndGraph(normalizedSource.Document)
-	if body == "" {
-		return nil, nil
-	}
-
-	rawTargets := InlineReferenceIDs(body)
-	if len(rawTargets) == 0 {
-		return nil, nil
-	}
-
-	resolved := make([]ResolvedInlineReference, 0, len(rawTargets))
-	for _, rawTarget := range rawTargets {
-		target, ok, err := ResolveReferenceTarget(documents, rawTarget, sourceGraph)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		resolved = append(resolved, ResolvedInlineReference{
-			Token:  "[[" + rawTarget + "]]",
-			Raw:    rawTarget,
-			Target: target,
-		})
-	}
-
-	return resolved, nil
+	return index.ResolveInlineReferences(source)
 }
 
-func collectReferenceTargets(documents []WorkspaceDocument) ([]ReferenceTarget, error) {
-	normalizedDocuments := make([]WorkspaceDocument, 0, len(documents))
-	for _, item := range documents {
-		normalizedItem, err := NormalizeWorkspaceDocument(item)
-		if err != nil {
-			return nil, err
-		}
-		normalizedDocuments = append(normalizedDocuments, normalizedItem)
-	}
+func referenceGraphTitleKey(graphPath string, titleKey string) string {
+	return graphPath + "\x00" + titleKey
+}
 
-	targets := make([]ReferenceTarget, 0, len(normalizedDocuments))
-	for _, item := range normalizedDocuments {
-		target, ok := referenceTargetFromDocument(item)
-		if ok {
-			targets = append(targets, target)
-		}
+func uniqueReferenceTargetFromBucket(targets []ReferenceTarget) (ReferenceTarget, bool) {
+	if len(targets) != 1 {
+		return ReferenceTarget{}, false
 	}
-
-	return targets, nil
+	return targets[0], true
 }
 
 func referenceTargetFromDocument(item WorkspaceDocument) (ReferenceTarget, bool) {
@@ -250,22 +321,6 @@ func buildReferenceTarget(path string, id string, documentType DocumentType, gra
 		Path:       path,
 		Breadcrumb: ReferenceBreadcrumb(trimmedGraph, trimmedTitle),
 	}
-}
-
-func uniqueReferenceTarget(targets []ReferenceTarget, predicate func(ReferenceTarget) bool) (ReferenceTarget, bool) {
-	var match ReferenceTarget
-	found := false
-	for _, target := range targets {
-		if !predicate(target) {
-			continue
-		}
-		if found {
-			return ReferenceTarget{}, false
-		}
-		match = target
-		found = true
-	}
-	return match, found
 }
 
 func referenceTargetMatchesQuery(target ReferenceTarget, normalizedQuery string) bool {

@@ -403,7 +403,11 @@ func readReferenceTargets(transaction *sql.Tx) ([]markdown.WorkspaceDocument, er
 // the indexed identity set, producing the same target ids the rebuild writes into
 // `soft_references`.
 func resolveInlineReferenceIDs(documents []markdown.WorkspaceDocument, relativePath string, document markdown.Document) ([]string, error) {
-	resolved, err := markdown.ResolveInlineReferences(documents, markdown.WorkspaceDocument{
+	referenceIndex, err := markdown.BuildReferenceIndex(documents)
+	if err != nil {
+		return nil, fmt.Errorf("build reference index: %w", err)
+	}
+	resolved, err := referenceIndex.ResolveInlineReferences(markdown.WorkspaceDocument{
 		Path:     relativePath,
 		Document: document,
 	})

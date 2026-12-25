@@ -137,12 +137,22 @@ function rewriteTextNode(node: Text, makeReplacement: (raw: string) => Node | nu
  * Turn resolved wiki tokens into the anchors the editor renders and clicks.
  * Unmatched tokens, existing links and code spans are left alone.
  */
-function resolveHTML(html: string, references: InlineReference[]): string {
+type ResolvedReferenceLookup = Map<string, { href: string; title: string }>;
+
+function buildResolvedReferenceLookup(references: InlineReference[]): ResolvedReferenceLookup {
+  const byRaw: ResolvedReferenceLookup = new Map()
+  for (const reference of references) {
+    byRaw.set(reference.raw.trim(), {
+      href: buildFlowReferenceHref(reference),
+      title: reference.targetTitle,
+    })
+  }
+  return byRaw
+}
+
+function resolveHTML(html: string, byRaw: ResolvedReferenceLookup): string {
   const container = parseFragment(html, '[[')
   if (container === null) return html
-
-  const byRaw = new Map<string, InlineReference>()
-  for (const reference of references) byRaw.set(reference.raw.trim(), reference)
 
   let changed = false
   for (const node of candidateTextNodes(container, '[[')) {
@@ -150,8 +160,8 @@ function resolveHTML(html: string, references: InlineReference[]): string {
       const reference = byRaw.get(raw.trim())
       if (reference === undefined) return null
       const anchor = document.createElement('a')
-      anchor.setAttribute('href', buildFlowReferenceHref(reference))
-      anchor.textContent = reference.targetTitle
+      anchor.setAttribute('href', reference.href)
+      anchor.textContent = reference.title
       return anchor
     })
     changed = rewritten || changed
@@ -166,15 +176,21 @@ function resolveHTML(html: string, references: InlineReference[]): string {
  * target title (what the token renders as everywhere), so collapsing the
  * anchor loses nothing but a hand-typed override.
  */
-function unresolveHTML(html: string): string {
+function unresolveHTML(html: string, hrefCache: Map<string, string | null>): string {
   const container = parseFragment(html, '#flow-reference?')
   if (container === null) return html
 
   let changed = false
   for (const anchor of Array.from(container.querySelectorAll('a'))) {
-    const parsed = parseFlowReferenceHref(anchor.getAttribute('href') ?? '')
-    if (parsed === null) continue
-    anchor.replaceWith(document.createTextNode(`[[${stripWrappingBrackets(parsed.token)}]]`))
+    const href = anchor.getAttribute('href') ?? ''
+    let replacement = hrefCache.get(href)
+    if (replacement === undefined) {
+      const parsed = parseFlowReferenceHref(href)
+      replacement = parsed === null ? null : `[[${stripWrappingBrackets(parsed.token)}]]`
+      hrefCache.set(href, replacement)
+    }
+    if (replacement === null) continue
+    anchor.replaceWith(document.createTextNode(replacement))
     changed = true
   }
 
@@ -193,10 +209,12 @@ export function resolveReferenceBlocks(
   inlineReferences?: InlineReference[],
 ): FlowBlock[] {
   if (inlineReferences === undefined || inlineReferences.length === 0) return blocks
-  return transformBlocks(blocks, (html) => resolveHTML(html, inlineReferences))
+  const byRaw = buildResolvedReferenceLookup(inlineReferences)
+  return transformBlocks(blocks, (html) => resolveHTML(html, byRaw))
 }
 
 /** Restore canonical wiki tokens from flow-reference anchors (save path). */
 export function unresolveReferenceBlocks(blocks: FlowBlock[]): FlowBlock[] {
-  return transformBlocks(blocks, unresolveHTML)
+  const hrefCache = new Map<string, string | null>()
+  return transformBlocks(blocks, (html) => unresolveHTML(html, hrefCache))
 }

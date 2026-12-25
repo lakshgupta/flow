@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import EditorJS from '@editorjs/editorjs'
 import Undo from 'editorjs-undo'
@@ -498,7 +498,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // skip metadata-only changes so opening a document never saves it.
   const metadataSaveRequestedRef = useRef(false)
 
-  const inlineReferenceRenderKey = createInlineReferenceRenderKey(inlineReferences)
+  const inlineReferenceRenderKey = useMemo(
+    () => createInlineReferenceRenderKey(inlineReferences),
+    [inlineReferences],
+  )
   const inlineReferenceRenderKeyRef = useRef(inlineReferenceRenderKey)
   inlineReferenceRenderKeyRef.current = inlineReferenceRenderKey
 
@@ -517,18 +520,17 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // mutates this array in place on each render — the picker always reads the
   // current workspace documents at click time.
   const referenceCandidatesRef = useRef<ReferenceDocumentCandidate[]>([])
-  const nextReferenceCandidates = (inlineReferences ?? []).map((reference) => ({
-    id: reference.targetId,
-    title: reference.targetTitle,
-    graph: reference.targetGraph,
-  }))
-  if (
-    nextReferenceCandidates.length !== referenceCandidatesRef.current.length ||
-    nextReferenceCandidates.some((candidate, index) => {
-      const existing = referenceCandidatesRef.current[index]
-      return existing.id !== candidate.id || existing.title !== candidate.title || existing.graph !== candidate.graph
-    })
-  ) {
+  const nextReferenceCandidates = useMemo(
+    () => (inlineReferences ?? []).map((reference) => ({
+      id: reference.targetId,
+      title: reference.targetTitle,
+      graph: reference.targetGraph,
+    })),
+    [inlineReferences],
+  )
+  const syncedInlineReferencesRef = useRef<InlineReference[] | undefined>(undefined)
+  if (inlineReferences !== syncedInlineReferencesRef.current) {
+    syncedInlineReferencesRef.current = inlineReferences
     referenceCandidatesRef.current.splice(0, referenceCandidatesRef.current.length, ...nextReferenceCandidates)
   }
 

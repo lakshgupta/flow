@@ -152,6 +152,11 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 		}
 	}
 
+	referenceIndex, err := BuildReferenceIndex(normalizedDocuments)
+	if err != nil {
+		return err
+	}
+
 	for _, item := range normalizedDocuments {
 		_, _, linkIDs, referenceIDs := linkTargets(item.Document)
 		_, sourceGraph := documentBodyAndGraph(item.Document)
@@ -163,9 +168,7 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 		}
 
 		for _, referenceID := range referenceIDs {
-			if _, ok, err := ResolveReferenceTarget(normalizedDocuments, referenceID, sourceGraph); err != nil {
-				return err
-			} else if !ok {
+			if _, ok := referenceIndex.ResolveTarget(referenceID, sourceGraph); !ok {
 				return fmt.Errorf("%s: reference %q does not exist", item.Path, referenceID)
 			}
 		}

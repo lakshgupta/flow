@@ -292,9 +292,13 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 				Document: document.document,
 			})
 		}
+		referenceIndex, err := markdown.BuildReferenceIndex(workspaceDocuments)
+		if err != nil {
+			return fmt.Errorf("build reference index: %w", err)
+		}
 		if len(workspaceDocuments) < 16 {
 			for _, item := range workspaceDocuments {
-				resolved, err := markdown.ResolveInlineReferences(workspaceDocuments, item)
+				resolved, err := referenceIndex.ResolveInlineReferences(item)
 				if err != nil {
 					return fmt.Errorf("resolve inline references: %w", err)
 				}
@@ -336,7 +340,7 @@ func writeIndexFile(indexPath string, documents []indexedDocument, parseFailures
 				go func() {
 					defer wg.Done()
 					for item := range jobs {
-						resolved, err := markdown.ResolveInlineReferences(workspaceDocuments, item)
+						resolved, err := referenceIndex.ResolveInlineReferences(item)
 						if err != nil {
 							results <- resolveResult{err: err}
 							continue

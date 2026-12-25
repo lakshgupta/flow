@@ -149,6 +149,11 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 		visibleDocuments = append(visibleDocuments, item)
 	}
 
+	referenceIndex, err := markdown.BuildReferenceIndex(documents)
+	if err != nil {
+		return GraphCanvasView{}, fmt.Errorf("build reference index: %w", err)
+	}
+
 	for _, item := range visibleDocuments {
 		sourceID, sourceGraph, ok := graphCanvasDocumentIdentity(item.Document)
 		if !ok {
@@ -160,7 +165,7 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 			continue
 		}
 
-		resolved, err := markdown.ResolveInlineReferences(documents, item)
+		resolved, err := referenceIndex.ResolveInlineReferences(item)
 		if err != nil {
 			return GraphCanvasView{}, fmt.Errorf("resolve graph canvas references for %s: %w", sourceID, err)
 		}
@@ -443,6 +448,70 @@ func collectAvailableGraphScopes(documents []markdown.WorkspaceDocument) []strin
 
 func graphScopeContains(selectedGraph string, graphPath string) bool {
 	return graphPath == selectedGraph || strings.HasPrefix(graphPath, selectedGraph+"/")
+}
+
+// GraphCanvasVisibleDocumentIDs returns the IDs the canvas shows for a graph
+// scope: documents inside the scope plus inline-reference targets of those
+// documents. It mirrors BuildGraphCanvasView without building node payloads,
+// layout, or edges.
+func GraphCanvasVisibleDocumentIDs(documents []markdown.WorkspaceDocument, selectedGraph string) ([]string, error) {
+	trimmedSelectedGraph := strings.TrimSpace(selectedGraph)
+	if trimmedSelectedGraph == "" {
+		return nil, fmt.Errorf("selected graph must not be empty")
+	}
+
+	availableGraphs := collectAvailableGraphScopes(documents)
+	if len(availableGraphs) == 0 {
+		return nil, fmt.Errorf("selected graph %q does not exist", trimmedSelectedGraph)
+	}
+	if !slices.Contains(availableGraphs, trimmedSelectedGraph) {
+		return nil, fmt.Errorf("selected graph %q does not exist", trimmedSelectedGraph)
+	}
+
+	allIDs := make(map[string]struct{}, len(documents))
+	visibleDocuments := make([]markdown.WorkspaceDocument, 0, len(documents))
+	orderedIDs := make([]string, 0, len(documents))
+	seen := make(map[string]struct{}, len(documents))
+
+	for _, item := range documents {
+		id, graphPath, ok := graphCanvasDocumentIdentity(item.Document)
+		if !ok || id == "" {
+			continue
+		}
+		allIDs[id] = struct{}{}
+		if !graphScopeContains(trimmedSelectedGraph, graphPath) {
+			continue
+		}
+		visibleDocuments = append(visibleDocuments, item)
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			orderedIDs = append(orderedIDs, id)
+		}
+	}
+
+	referenceIndex, err := markdown.BuildReferenceIndex(documents)
+	if err != nil {
+		return nil, fmt.Errorf("build reference index: %w", err)
+	}
+	for _, item := range visibleDocuments {
+		resolved, err := referenceIndex.ResolveInlineReferences(item)
+		if err != nil {
+			return nil, fmt.Errorf("resolve graph canvas references: %w", err)
+		}
+		for _, reference := range resolved {
+			targetID := reference.Target.ID
+			if _, exists := allIDs[targetID]; !exists {
+				continue
+			}
+			if _, exists := seen[targetID]; exists {
+				continue
+			}
+			seen[targetID] = struct{}{}
+			orderedIDs = append(orderedIDs, targetID)
+		}
+	}
+
+	return orderedIDs, nil
 }
 
 func seedGraphCanvasPositions(nodesByID map[string]GraphCanvasNode, orderedIDs []string) graphCanvasSeedPlan {
