@@ -163,6 +163,10 @@ export interface RichTextEditorHandle {
   getBlocks: () => FlowBlock[]
   getDocText?: () => string
   getSearchCount?: () => number
+  /** True when user edits arrived since the last successful snapshot, or an
+   *  emit/metadata save is still pending. Navigation flush paths use this to
+   *  skip the expensive Editor.js serialization when nothing changed. */
+  hasPendingChanges?: () => boolean
 }
 
 function startOfMonth(date: Date): Date {
@@ -480,6 +484,14 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   // skip metadata-only changes so opening a document never saves it.
   const metadataSaveRequestedRef = useRef(false)
 
+  // Edit-activity tracking so flush paths can skip the full Editor.js
+  // serialization when the writer has not touched the document since the last
+  // snapshot. `input` events mark keystrokes immediately (Editor.js's own
+  // change observer is debounced); capturing the generation before a snapshot
+  // keeps a save that overlaps new input from looking clean.
+  const editGenerationRef = useRef(0)
+  const lastSnapshotGenerationRef = useRef(0)
+
   const inlineReferenceRenderKey = useMemo(
     () => createInlineReferenceRenderKey(inlineReferences),
     [inlineReferences],
@@ -710,12 +722,13 @@ function withTrailingNewline(markdown: string): string {
    *  derived once for display consumers and the save payload no longer
    *  round-trips through it. */
   const emitNow = useCallback((editorInstance: EditorJS) => {
+    const editGeneration = editGenerationRef.current
     void editorInstance.save().then((saved) => {
+      lastSnapshotGenerationRef.current = editGeneration
       const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
       const contentKey = documentBlocksContentKey(savedBlocks)
       const contentChanged = contentKey !== lastEmittedContentKeyRef.current
-      console.log("EMIT", contentChanged, contentKey, lastEmittedContentKeyRef.current)
       const metadataSaveRequested = metadataSaveRequestedRef.current
       metadataSaveRequestedRef.current = false
       lastEmittedContentKeyRef.current = contentKey
@@ -840,7 +853,9 @@ function withTrailingNewline(markdown: string): string {
    *  the previous snapshot. The parent notification stays debounced so typing
    *  does not re-render the parent on every keystroke. */
   const refreshSnapshotRefs = useCallback((editorInstance: EditorJS) => {
+    const editGeneration = editGenerationRef.current
     void editorInstance.save().then((saved) => {
+      lastSnapshotGenerationRef.current = editGeneration
       const savedBlocks = canonicalizeSavedBlocks(saved)
       lastGoodBlocksRef.current = savedBlocks
       lastGoodMarkdownRef.current = withTrailingNewline(blocksToMarkdown(savedBlocks))
@@ -1064,6 +1079,12 @@ function withTrailingNewline(markdown: string): string {
     holder.addEventListener('keydown', handleBlockStyleShortcut)
     holder.addEventListener('keydown', handleMarkdownShortcut)
     holder.addEventListener('keydown', handleStrikeShortcut)
+    // Mark user edits as they land: Editor.js's own change observer is
+    // debounced, so a click right after typing must still see pending content.
+    const markEdited = (): void => {
+      editGenerationRef.current += 1
+    }
+    holder.addEventListener('input', markEdited, true)
     // Editor.js's own official tools and our local tools don't satisfy the
     // strict `ToolConstructable` type (e.g. render signature variance), but
     // they are the documented, working integrations — cast the config.
@@ -1099,6 +1120,7 @@ function withTrailingNewline(markdown: string): string {
       tunes: ['flowBlock', 'flowIndent'],
       onChange: () => {
         if (suppressEmitRef.current) return
+        editGenerationRef.current += 1
         const current = editorRef.current
         if (!current) return
         decorateListItems(holder)
@@ -1227,6 +1249,7 @@ function withTrailingNewline(markdown: string): string {
       holder.removeEventListener('keydown', handleBlockStyleShortcut)
       holder.removeEventListener('keydown', handleMarkdownShortcut)
       holder.removeEventListener('keydown', handleStrikeShortcut)
+      holder.removeEventListener('input', markEdited, true)
       editorRef.current = null
       undoManagerRef.current = null
       // The next mount creates a fresh instance whose holder is empty; keep the
@@ -1998,13 +2021,14 @@ function withTrailingNewline(markdown: string): string {
    *  parent. Resolves with the fresh content so a flush path can persist
    *  exactly what it just read. */
   const snapshotEditor = useCallback(async (editorInstance: EditorJS): Promise<{ markdown: string; blocks: FlowBlock[] }> => {
+    const editGeneration = editGenerationRef.current
     try {
       const saved = await editorInstance.save()
+      lastSnapshotGenerationRef.current = editGeneration
       const savedBlocks = canonicalizeSavedBlocks(saved)
       const markdown = withTrailingNewline(blocksToMarkdown(savedBlocks))
       const contentKey = documentBlocksContentKey(savedBlocks)
       const contentChanged = contentKey !== lastEmittedContentKeyRef.current
-      console.log("EMIT", contentChanged, contentKey, lastEmittedContentKeyRef.current)
       const metadataSaveRequested = metadataSaveRequestedRef.current
       metadataSaveRequestedRef.current = false
       lastGoodMarkdownRef.current = markdown
@@ -2069,6 +2093,12 @@ function withTrailingNewline(markdown: string): string {
     getSearchCount: () => {
       return searchCountRef.current
     },
+    hasPendingChanges: () =>
+      editGenerationRef.current > lastSnapshotGenerationRef.current
+      || emitTimerRef.current !== null
+      || pendingBlockInsertsRef.current.length > 0
+      || pendingEmitRef.current
+      || metadataSaveRequestedRef.current,
   }), [cancelPendingEmit, refreshLastGood, snapshotEditor])
 
   return (

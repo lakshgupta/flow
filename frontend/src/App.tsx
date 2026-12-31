@@ -230,6 +230,10 @@ const MUTATION_FEEDBACK_TIMEOUT_MS = 2000;
 const DOCUMENT_WATCH_INTERVAL_MS = 1500;
 // fetch keepalive bodies are limited to 64KB; stay safely under it.
 const KEEPALIVE_MAX_BODY_BYTES = 60_000;
+// Prefetched document responses are only a head start for the next click, so
+// they expire quickly and never outlive a save that may have changed them.
+const PREFETCHED_DOCUMENT_TTL_MS = 5000;
+const PREFETCHED_DOCUMENT_LIMIT = 12;
 
 // Shown when a save is rejected because another writer committed first. The
 // conflicting save is never applied, and the reload below replaces the local
@@ -553,6 +557,7 @@ function FlowApp() {
   const pendingConflictsRef = useRef<Record<string, PendingConflict>>({});
   const knownDocumentRevisionsRef = useRef<Map<string, number>>(new Map());
   const watchedWorkspacePathRef = useRef("");
+  const prefetchedDocumentsRef = useRef<Map<string, { promise: Promise<DocumentResponse>; startedAt: number }>>(new Map());
   const graphCanvasDragRef = useRef<{
     documentId: string;
     offsetX: number;
@@ -1948,6 +1953,18 @@ function FlowApp() {
   }
 
   async function flushPendingDocumentSave(): Promise<void> {
+    const activeEditor = activeDocumentEditorHandle();
+    const currentDocument = selectedDocumentRef.current;
+    const hasPendingWork = activeEditor?.hasPendingChanges?.() === true
+      || documentAutoSaveTimerRef.current !== undefined
+      || documentSavePromiseRef.current !== null
+      || documentAutoSaveWorkRef.current !== null;
+    const hasDirtyFields = currentDocument !== null
+      && documentFormStateIsDirty(currentDocument, formStateRef.current);
+    if (!hasPendingWork && !hasDirtyFields) {
+      return;
+    }
+
     await waitForEditorStateToSettle();
     const hasUnsyncedEditorState = await syncDocumentBodyFromActiveEditor();
     const hadPendingTimer = documentAutoSaveTimerRef.current !== undefined;
@@ -1973,6 +1990,16 @@ function FlowApp() {
   }
 
   async function flushPendingHomeSave(): Promise<void> {
+    const homeEditor = activeHomeEditorRef().current;
+    const hasPendingWork = homeEditor?.hasPendingChanges?.() === true
+      || homeAutoSaveTimerRef.current !== undefined
+      || homeSavePromiseRef.current !== null
+      || homeAutoSaveWorkRef.current !== null;
+    const hasDirtyFields = homePayloadDiffers(graphTree?.home, homeFormStateRef.current);
+    if (!hasPendingWork && !hasDirtyFields) {
+      return;
+    }
+
     await waitForEditorStateToSettle();
     const hasUnsyncedEditorState = await syncHomeBodyFromEditor();
     const hadPendingTimer = homeAutoSaveTimerRef.current !== undefined;
@@ -2085,6 +2112,42 @@ function FlowApp() {
     if (rightPanelTab === "document") {
       setRightPanelTab("search");
     }
+  }
+
+  /** Start loading a document before it is opened, so the follow-up click
+   *  (a double click, a context-menu open) finds the response already on its
+   *  way. The entry is consumed once by the document loader. */
+  function prefetchDocumentContent(documentId: string): void {
+    if (documentId === "" || prefetchedDocumentsRef.current.has(documentId)) {
+      return;
+    }
+    const promise = requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(documentId)}`);
+    const entries = prefetchedDocumentsRef.current;
+    entries.set(documentId, { promise, startedAt: Date.now() });
+    while (entries.size > PREFETCHED_DOCUMENT_LIMIT) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      entries.delete(oldestKey);
+    }
+    promise.catch(() => {
+      if (entries.get(documentId)?.promise === promise) {
+        entries.delete(documentId);
+      }
+    });
+  }
+
+  function takePrefetchedDocumentContent(documentId: string): Promise<DocumentResponse> | null {
+    const entry = prefetchedDocumentsRef.current.get(documentId);
+    if (entry === undefined) {
+      return null;
+    }
+    prefetchedDocumentsRef.current.delete(documentId);
+    if (Date.now() - entry.startedAt > PREFETCHED_DOCUMENT_TTL_MS) {
+      return null;
+    }
+    return entry.promise;
   }
 
   async function openDocumentInRightRail(documentId: string, graphPath: string): Promise<void> {
@@ -2347,6 +2410,8 @@ function FlowApp() {
       }
       return;
     }
+
+    prefetchDocumentContent(nodeId);
 
     const selectedPosition = graphCanvasPositionsRef.current[nodeId]
       ?? graphCanvasData?.nodes.find((node) => node.id === nodeId)?.position;
@@ -2742,7 +2807,8 @@ function FlowApp() {
     async function loadDocument(): Promise<void> {
       try {
         setPanelError("");
-        const response = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(selectedDocumentId)}`);
+        const prefetched = takePrefetchedDocumentContent(selectedDocumentId);
+        const response = await (prefetched ?? requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(selectedDocumentId)}`));
         if (!cancelled) {
           syncSelectedDocumentState(response);
         }
@@ -5610,6 +5676,8 @@ function FlowApp() {
         if ((updatedDocument.revision ?? 0) > 0) {
           knownDocumentRevisionsRef.current.set(updatedDocument.id, updatedDocument.revision ?? 0);
         }
+        // A save supersedes any in-flight prefetch, so never serve it later.
+        prefetchedDocumentsRef.current.delete(updatedDocument.id);
         if (selectedDocumentRef.current?.id === updatedDocument.id) {
           syncSelectedDocumentState(updatedDocument, { preserveFormState: true });
         }
