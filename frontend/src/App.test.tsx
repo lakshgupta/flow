@@ -613,6 +613,18 @@ describe("App graph canvas flows", () => {
     await user.click(horizontalToggle);
 
     await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Switch to timeline layout" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Switch to timeline layout" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Switch to calendar layout" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Switch to calendar layout" }));
+
+    await waitFor(() => {
       expect(screen.getByRole("button", { name: "Switch to user-adjusted layout" })).toHaveAttribute("aria-pressed", "true");
     });
 
@@ -4946,7 +4958,7 @@ describe("App graph canvas flows", () => {
     // before interacting with the sidebar behind the modal.
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "To contents" }));
-    expect(await screen.findByText("refreshed-overview.md")).toBeInTheDocument();
+    expect((await screen.findAllByText("refreshed-overview.md")).length).toBeGreaterThan(0);
     expect(await screen.findByText("Refreshed body")).toBeInTheDocument();
     // The confirmation renders in both the header chip and the editor pane.
     expect((await screen.findAllByText("Index refreshed.")).length).toBeGreaterThan(0);

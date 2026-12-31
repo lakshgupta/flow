@@ -215,8 +215,9 @@ describe("App thread and reference flows", () => {
     await waitFor(() => {
       expect(activeTitleInput(thread)).toHaveValue("Follow-up");
     });
-        const inactiveOverview = within(thread).getByLabelText("Thread document Overview");
+    const inactiveOverview = within(thread).getByLabelText("Thread document Overview");
     expect(within(inactiveOverview).getByLabelText("Document title")).toHaveValue("Overview");
+    expect(within(inactiveOverview).getByRole("link", { name: "Follow-up" })).toBeInTheDocument();
     expect(await within(thread).findByText("Follow up body")).toBeInTheDocument();
 
     const replacementLink = within(thread).getByRole("link", { name: "Third note" });

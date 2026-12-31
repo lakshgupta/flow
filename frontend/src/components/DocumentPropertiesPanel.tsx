@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Paintbrush, Plus, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Paintbrush, Plus, X } from "lucide-react";
 import { useState } from "react";
 
 import { Input } from "./ui/input";
@@ -38,8 +38,7 @@ function summarizeLinks(links: DocumentLinkStat[]): string {
 }
 
 function describeIncomingLink(link: DocumentLinkStat): string {
-  const parts = [link.linkType.trim(), link.context.trim()].filter((value) => value !== "");
-  return parts.length === 0 ? "No type or context" : parts.join(" · ");
+  return [link.linkType.trim(), link.context.trim()].filter((value) => value !== "").join(" · ");
 }
 
 export interface DocumentPropertiesPanelProps {
@@ -232,24 +231,23 @@ export function DocumentPropertiesPanel({
             {linkStats.outgoing.length}
           </span>
         </h5>
-        <p className="center-document-properties-section-note">This document links to these documents.</p>
         <div className="center-document-properties-link-add-row">
           <Input
             aria-label="Add outgoing link target"
-            placeholder="Document ID or title"
+            placeholder="Link to a document…"
             value={newLinkTarget}
             onChange={(event) => setNewLinkTarget(event.target.value)}
             list="document-link-target-options"
           />
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Add outgoing link"
+            title="Add outgoing link"
             onClick={handleAddOutgoingLink}
           >
-            <Plus size={14} aria-hidden="true" />
-            Add link
+            <Plus size={15} aria-hidden="true" />
           </Button>
           <datalist id="document-link-target-options">
             {availableLinkTargets.map((target) => (
@@ -260,48 +258,57 @@ export function DocumentPropertiesPanel({
         {editableOutgoingLinks.length === 0 ? (
           <p className="center-document-properties-links-empty">No outgoing links yet.</p>
         ) : (
-          editableOutgoingLinks.map((link) => (
-            <div key={link.nodeId} className="center-document-properties-link-row">
-              <div className="center-document-properties-link-row-header">
-                <button
-                  type="button"
-                  className="center-document-properties-link-node center-document-properties-link-open"
-                  title={`Open ${link.nodeId}`}
-                  aria-label={`Open linked document ${link.nodeId}`}
-                  onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
-                >
-                  {link.nodeId}
-                </button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove link to ${link.nodeId}`}
-                  onClick={() => onRemoveOutgoingLink(link.nodeId)}
-                >
-                  <X size={14} aria-hidden="true" />
-                </Button>
+          <div className="center-document-properties-link-list">
+            {editableOutgoingLinks.map((link) => (
+              <div key={link.nodeId} className="center-document-properties-link-row">
+                <div className="center-document-properties-link-row-header">
+                  <span className="center-document-properties-link-direction" aria-hidden="true">
+                    <ArrowUpRight size={12} />
+                  </span>
+                  <button
+                    type="button"
+                    className="center-document-properties-link-node center-document-properties-link-open"
+                    title={`Open ${link.nodeId}`}
+                    aria-label={`Open linked document ${link.nodeId}`}
+                    onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
+                  >
+                    {link.nodeId}
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="center-document-properties-link-remove"
+                    aria-label={`Remove link to ${link.nodeId}`}
+                    title={`Remove link to ${link.nodeId}`}
+                    onClick={() => onRemoveOutgoingLink(link.nodeId)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </Button>
+                </div>
+                <div className="center-document-properties-link-fields">
+                  <label className="center-document-properties-link-field">
+                    <span>Relation</span>
+                    <Input
+                      aria-label={`Link type for ${link.nodeId}`}
+                      placeholder="depends-on"
+                      value={link.linkType}
+                      onChange={(event) => onUpdateLinkDetail(link.nodeId, "linkType", event.target.value)}
+                    />
+                  </label>
+                  <label className="center-document-properties-link-field">
+                    <span>Context</span>
+                    <Input
+                      aria-label={`Link context for ${link.nodeId}`}
+                      placeholder="Optional"
+                      value={link.context}
+                      onChange={(event) => onUpdateLinkDetail(link.nodeId, "context", event.target.value)}
+                    />
+                  </label>
+                </div>
               </div>
-              <label className="center-document-properties-field editor-field">
-                <span>Type</span>
-                <Input
-                  aria-label={`Link type for ${link.nodeId}`}
-                  placeholder="depends-on, references"
-                  value={link.linkType}
-                  onChange={(event) => onUpdateLinkDetail(link.nodeId, "linkType", event.target.value)}
-                />
-              </label>
-              <label className="center-document-properties-field editor-field">
-                <span>Context</span>
-                <Input
-                  aria-label={`Link context for ${link.nodeId}`}
-                  placeholder="Optional context"
-                  value={link.context}
-                  onChange={(event) => onUpdateLinkDetail(link.nodeId, "context", event.target.value)}
-                />
-              </label>
-            </div>
-          ))
+            ))}
+          </div>
         )}
       </section>
 
@@ -309,7 +316,7 @@ export function DocumentPropertiesPanel({
         <h5 className="center-document-properties-section-heading">
           <span className="center-document-properties-heading-label">
             <ArrowDownLeft size={13} aria-hidden="true" />
-            Incoming links
+            Backlinks
           </span>
           <span
             className="center-document-properties-heading-count"
@@ -318,24 +325,34 @@ export function DocumentPropertiesPanel({
             {linkStats.incoming.length}
           </span>
         </h5>
-        <p className="center-document-properties-section-note">Other documents link here.</p>
         {linkStats.incoming.length === 0 ? (
-          <p className="center-document-properties-links-empty">No incoming links yet.</p>
+          <p className="center-document-properties-links-empty">No backlinks yet.</p>
         ) : (
-          linkStats.incoming.map((link) => (
-            <div key={link.nodeId} className="center-document-properties-link-row">
-              <button
-                type="button"
-                className="center-document-properties-link-node center-document-properties-link-open"
-                title={`Open ${link.nodeId}`}
-                aria-label={`Open linking document ${link.nodeId}`}
-                onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
-              >
-                {link.nodeId}
-              </button>
-              <p className="center-document-properties-link-meta">{describeIncomingLink(link)}</p>
-            </div>
-          ))
+          <div className="center-document-properties-link-list">
+            {linkStats.incoming.map((link) => {
+              const meta = describeIncomingLink(link);
+              return (
+                <div key={link.nodeId} className="center-document-properties-link-row center-document-properties-backlink-row">
+                  <button
+                    type="button"
+                    className="center-document-properties-backlink-button"
+                    title={`Open ${link.nodeId}`}
+                    aria-label={`Open linking document ${link.nodeId}`}
+                    onClick={() => onOpenLink(link.nodeId, link.graphPath ?? "")}
+                  >
+                    <span className="center-document-properties-link-direction" aria-hidden="true">
+                      <ArrowDownLeft size={12} />
+                    </span>
+                    <span className="center-document-properties-backlink-text">
+                      <span className="center-document-properties-link-node">{link.nodeId}</span>
+                      {meta !== "" ? <span className="center-document-properties-link-meta">{meta}</span> : null}
+                    </span>
+                    <ChevronRight className="center-document-properties-link-chevron" size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         )}
       </section>
     </div>

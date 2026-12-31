@@ -264,6 +264,18 @@ describe("App graph canvas flows", () => {
     await user.click(horizontalToggle);
 
     await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Switch to timeline layout" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Switch to timeline layout" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Switch to calendar layout" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Switch to calendar layout" }));
+
+    await waitFor(() => {
       expect(screen.getByRole("button", { name: "Switch to user-adjusted layout" })).toHaveAttribute("aria-pressed", "true");
     });
 

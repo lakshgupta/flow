@@ -566,6 +566,8 @@
 
 /* Flat document panel in right sidebar (replaces Card wrapper) */
 .sidebar-document-panel {
+  --note-text-inset-start: 3.75rem;
+  --note-text-inset-end: 1.25rem;
   display: flex;
   flex-direction: column;
   min-height: 100%;
@@ -575,6 +577,13 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+@media (max-width: 650px) {
+  .sidebar-document-panel {
+    --note-text-inset-start: clamp(0.65rem, 1.8vw, 1.15rem);
+    --note-text-inset-end: clamp(0.65rem, 1.8vw, 1.15rem);
+  }
 }
 
 .dark .sidebar-document-panel {
@@ -594,10 +603,9 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--warm-border) 74%, transparent);
-  margin-bottom: 0.75rem;
+  gap: 0.35rem;
+  padding: 0.1rem var(--note-text-inset-end) 0.35rem var(--note-text-inset-start);
+  margin-bottom: 0.15rem;
   background: var(--surface-warm);
 }
 
@@ -608,7 +616,7 @@
 .sidebar-document-toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.15rem;
   margin-left: auto;
 }
 
@@ -3285,6 +3293,8 @@ a[href^="#flow-date"][href*="entry=1"]:hover {
   display: flex;
   flex-direction: column;
   gap: 0.05rem;
+  padding-inline-start: var(--note-text-inset-start);
+  padding-inline-end: var(--note-text-inset-end);
 }
 
 /*

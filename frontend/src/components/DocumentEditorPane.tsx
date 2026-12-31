@@ -133,7 +133,15 @@ function DocumentEditorPaneComponent({
 							>
 								<Printer size={16} />
 							</Button>
-							<Button onClick={actions.openDeleteDialog} disabled={deletingDocument} type="button" variant="ghost" size="sm">
+							<Button
+								onClick={actions.openDeleteDialog}
+								disabled={deletingDocument}
+								type="button"
+								variant="ghost"
+								size="sm"
+								aria-label="Delete document"
+								title="Delete document"
+							>
 								<Trash2 size={16} />
 							</Button>
 						</>

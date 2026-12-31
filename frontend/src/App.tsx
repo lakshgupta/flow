@@ -508,6 +508,7 @@ function FlowApp() {
   const fixAllEdgeViolationsRef = useRef<() => Promise<void> | void>(() => {});
   const documentThreadRef = useRef<ThreadDocumentEntry[]>([]);
   const threadDocumentsByIdRef = useRef<Record<string, DocumentResponse>>({});
+  const threadDocumentLoadsRef = useRef<Set<string>>(new Set());
   const threadFormStatesRef = useRef<Record<string, DocumentFormState>>({});
   const threadStackRef = useRef<HTMLDivElement | null>(null);
   const threadPanelEditorsRef = useRef<Map<string, { getMarkdown: () => string; getBlocks: () => FlowBlock[] }>>(new Map());
@@ -1072,7 +1073,7 @@ function FlowApp() {
   const showSidebarTOCToggle = sidebarView === "content" && activeSurface.kind === "graph" && selectedDocumentId !== "";
   const centerDocumentSidePanelLabel = "Document properties";
   const centerDocumentSidePanelTitle = "Properties";
-  const centerDocumentSidePanelDescription = "Description, tags, color, and links for this document.";
+  const centerDocumentSidePanelDescription = "Details, links, and backlinks.";
   const hasRightRailDocument = selectedDocumentId !== "" && selectedDocumentOpenMode === "right-rail";
   const relationshipTagCatalog = useMemo(() => {
     const tagSet = new Set<string>();
@@ -1423,6 +1424,42 @@ function FlowApp() {
       setPendingConflict({ ...existing, localState: homeFormState });
     }
   }, [homeFormState]);
+
+  // Load any thread panel whose document is not in memory yet. The active
+  // panel follows selectedDocumentId below, but earlier panels can enter the
+  // thread before their document was loaded (for example when the source was
+  // open in the right rail). Fetch them in the background so every panel has
+  // its content ready instead of staying on a skeleton.
+  useEffect(() => {
+    for (const entry of documentThread) {
+      const documentId = entry.documentId;
+      if (
+        documentId === HOME_THREAD_DOCUMENT_ID ||
+        documentId === selectedDocumentId ||
+        threadAssetsById[documentId] !== undefined ||
+        threadDocumentsById[documentId] !== undefined ||
+        threadDocumentLoadsRef.current.has(documentId)
+      ) {
+        continue;
+      }
+      threadDocumentLoadsRef.current.add(documentId);
+      void requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(documentId)}`)
+        .then((response) => {
+          if (!documentThreadRef.current.some((item) => item.documentId === documentId)) {
+            return;
+          }
+          setThreadDocumentsById((current) => (documentId in current ? current : { ...current, [documentId]: response }));
+        })
+        .catch((loadError) => {
+          if (documentThreadRef.current.some((item) => item.documentId === documentId)) {
+            setPanelError(toErrorMessage(loadError));
+          }
+        })
+        .finally(() => {
+          threadDocumentLoadsRef.current.delete(documentId);
+        });
+    }
+  }, [documentThread, selectedDocumentId, threadAssetsById, threadDocumentsById]);
 
   // Seed per-panel draft state whenever a document enters the open thread so
   // each panel can be edited independently of which one is focused.
@@ -2041,7 +2078,25 @@ function FlowApp() {
     const { baseThread } = resolveThreadBaseFromSource(sourceDocumentId);
 
     const nextThread = [...baseThread, { documentId: targetDocumentId, graphPath }];
+    const sourceDocument = threadDocumentsByIdRef.current[sourceDocumentId]
+      ?? (selectedDocumentRef.current?.id === sourceDocumentId ? selectedDocumentRef.current : null);
+    if (sourceDocument !== null) {
+      setThreadDocumentsById((current) => (
+        sourceDocumentId in current ? current : { ...current, [sourceDocumentId]: sourceDocument }
+      ));
+    }
     applyDocumentThread(nextThread);
+    // A followed reference opens a reading thread: keep every panel expanded
+    // so both the source and the reference show their content beside each other.
+    setPanelExpandModes((current) => {
+      const next = { ...current };
+      for (const entry of nextThread) {
+        if (next[entry.documentId] === undefined) {
+          next[entry.documentId] = "thread";
+        }
+      }
+      return next;
+    });
     setSelectedDocumentOpenMode("center");
     setSelectedDocumentId(targetDocumentId);
     setSelectedCanvasNodeId(targetDocumentId);
@@ -6660,6 +6715,7 @@ function FlowApp() {
     deleteDocumentDialogActionRefs.current.setDeleteDialogOpen(open);
     if (!open) {
       deleteDocumentDialogActionRefs.current.setDeleteDialogTarget(null);
+      deleteDocumentDialogActionRefs.current.setMutationError("");
     } else {
       deleteDocumentDialogActionRefs.current.setMutationError("");
     }
@@ -6668,6 +6724,7 @@ function FlowApp() {
   const handleDeleteDocumentDialogCancel = useCallback(() => {
     deleteDocumentDialogActionRefs.current.setDeleteDialogTarget(null);
     deleteDocumentDialogActionRefs.current.setDeleteDialogOpen(false);
+    deleteDocumentDialogActionRefs.current.setMutationError("");
   }, []);
 
   const handleDeleteDocumentDialogConfirm = useCallback(() => {
@@ -7074,7 +7131,7 @@ function FlowApp() {
   if (panelError !== "") {
     errorNotifications.push({ id: "panel-error", message: panelError, onDismiss: () => setPanelError("") });
   }
-  if (mutationError !== "") {
+  if (mutationError !== "" && !deleteDialogOpen) {
     errorNotifications.push({ id: "mutation-error", message: mutationError, onDismiss: () => setMutationError("") });
   }
   if (homeMutationError !== "") {
@@ -7165,8 +7222,6 @@ function FlowApp() {
           onOpenViolations={handleOpenViolationsPanel}
           showViolationsButton={activeSurface.kind === "graph"}
           violationsActive={rightPanelTab === "violations" && !rightRailCollapsed}
-          showInfoButton={selectedDocument !== null}
-          infoActive={rightPanelTab === "info" && !rightRailCollapsed}
         />
           <CommandPalette
             open={paletteMode !== null}

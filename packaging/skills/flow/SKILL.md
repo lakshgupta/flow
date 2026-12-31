@@ -47,6 +47,7 @@ Flow is a local-first workspace. Every note, task, command, link, and setting li
 - Discover commands: run `flow commands --json` for every command, subcommand, usage line, and flag, or `flow <command> --help` for one command.
 - Ask for JSON: write and read commands accept `--json` (or `--format json`) so output is stable for parsing. Errors go to stderr with a non-zero exit code.
 - Select documents: use `--id <graph>/<file>` for node commands. `flow update` and `flow delete` use `--path data/content/...`; `flow delete` and `flow node delete/update` also accept `--id` or `--path`.
+- Write inline references by full node id: in a node body, write `[[<graph-path>/<file>]]` using the exact `--id` value, including all nested sub-graph segments, and never just the file name or a `.md` path. See [Inline References In Bodies](#inline-references-in-bodies).
 - Preview destructive work: `flow node delete --dry-run --json`, `flow node move --dry-run --json`, and `flow graph delete --dry-run --json` report the target without changing anything.
 
 Command map:
@@ -1037,6 +1038,16 @@ flow update --path <relative-path> --title <title>
 
 Every command supports `--help`. `flow skill` prints skill content.
 
+#### Inline References In Bodies
+
+When a node body mentions another node, write a wiki reference with the target node's full node id: `[[<graph-path>/<file>]]`. The graph path includes every nested sub-graph segment. For example, a node in the nested sub-graph `design/20260501-001-FEAT-parser-retry-budget/parser-area` uses `[[design/20260501-001-FEAT-parser-retry-budget/parser-area/note]]`. Use the exact `id` value from `flow node list --format json` or `flow search`; this is the same value used by `flow node read --id`, without the `.md` extension. For example: `[[development/20260501-001-FEAT-parser-retry-budget/implement-queue]]`.
+
+- Never write only the file name, such as `[[implement-queue]]`. A file name is not a node id and does not resolve reliably.
+- Never shorten a nested node id to the top-level graph. Include the full sub-graph path in the body reference.
+- Never write a filesystem path, a path with `.md`, or a full file path as the reference.
+- Prefer the full node id even when a title lookup might work. Titles and graph breadcrumbs can be ambiguous after renames or when two nodes share a title.
+- Verify the target exists before writing. Inline references are soft, navigation-only edges; use `flow node connect` for hard links or `depends-on` dependencies.
+
 ### 3.3 Relationship Vocabulary
 
 Use explicit, consistent edge relationships so the graph encodes *why* nodes are connected, not just that they are:
@@ -1137,6 +1148,7 @@ Aim for at least the Executable level before declaring a work item complete; Art
 
 ### 3.6 Edge Hygiene Rules
 
+- Inline body references must use the full target node id: `[[<graph-path>/<file>]]` (the `--id` value), including all nested sub-graph segments. Never use just the file name, a shortened graph path, a `.md` path, or another file path in body content.
 - Never add a `links:` entry to a node id that does not exist. The canvas does not drop unresolved targets — it renders them as synthetic reference nodes (circle shape when cross-graph), so a typo'd target pollutes the canvas with a node you never intended to create. Verify targets with `flow node list`/`flow search` before connecting.
 - Do not create edges to collapse the distinction between hard links and inline refs. Promote soft refs to hard deps only when they are genuine prerequisites.
 - One edge per relationship, deduplicated. Reconnecting the same pair with the same relationship is a no-op; use `flow node connect` idempotently.
