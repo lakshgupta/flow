@@ -17,6 +17,18 @@ function caretIn(element: HTMLElement, atEnd = false): void {
   selection?.addRange(range)
 }
 
+function caretAtOffset(element: HTMLElement, offset: number): void {
+  element.focus()
+  const text = element.firstChild
+  if (text === null) throw new Error('element has no text node')
+  const range = document.createRange()
+  range.setStart(text, offset)
+  range.collapse(true)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
+
 function press(target: EventTarget, key: string, init: KeyboardEventInit = {}): void {
   target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
 }
@@ -368,7 +380,7 @@ describe('SlashMenu', () => {
     expect(menuElement()).toBeNull()
   })
 
-  it('only opens in an empty list item', () => {
+  it('offers only calendar commands in a list item that already has text', () => {
     const listBlock = document.createElement('div')
     listBlock.className = 'ce-block'
     const item = document.createElement('div')
@@ -381,10 +393,13 @@ describe('SlashMenu', () => {
     listBlock.appendChild(item)
     holder.appendChild(listBlock)
 
-    caretIn(text, true)
+    caretAtOffset(text, 'Water the '.length)
     press(text, '/')
 
-    expect(menuElement()).toBeNull()
+    expect(itemLabels()).toEqual(['Date', 'Date and time', 'Pick date…'])
+    typeQuery('date', text)
+    press(text, 'Enter')
+    expect(text.textContent).toBe('Water the 2026-12-05plants')
   })
 
   it('offers every remaining toolbox block: math, attachment, PDF and command', () => {
@@ -408,17 +423,58 @@ describe('SlashMenu', () => {
     }
   })
 
-  it('only opens at the start of an empty block', () => {
+  it('offers only calendar commands when "/" is typed in text', () => {
     paragraph.textContent = 'Already writing'
     caretIn(paragraph, true)
     press(paragraph, '/')
 
-    expect(menuElement()).toBeNull()
+    expect(menuElement()).not.toBeNull()
+    expect(itemLabels()).toEqual(['Date', 'Date and time', 'Pick date…'])
 
+    press(paragraph, 'Escape')
     paragraph.textContent = ''
     caretIn(paragraph)
     press(paragraph, '/', { ctrlKey: true })
     expect(menuElement()).toBeNull()
+  })
+
+  it('inserts a date at the caret between existing words', () => {
+    paragraph.textContent = 'Meet on  please'
+    caretAtOffset(paragraph, 'Meet on '.length)
+    press(paragraph, '/')
+    typeQuery('date')
+    press(paragraph, 'Enter')
+
+    expect(paragraph.textContent).toBe('Meet on 2026-12-05 please')
+    const anchor = paragraph.querySelector<HTMLAnchorElement>('a')
+    expect(anchor?.textContent).toBe('2026-12-05')
+    expect(anchor?.getAttribute('href')).toContain('date=2026-12-05')
+    expect(anchor?.getAttribute('href')).toContain('entry=1')
+  })
+
+  it('inserts a date and time at the caret in the middle of a text node', () => {
+    paragraph.textContent = 'Start  end'
+    caretAtOffset(paragraph, 'Start '.length)
+    press(paragraph, '/')
+    typeQuery('time')
+    press(paragraph, 'Enter')
+
+    expect(paragraph.textContent).toBe('Start 2026-12-05 09:41 end')
+  })
+
+  it('passes the inline caret range to the host date picker', () => {
+    menu.destroy()
+    const onRequestDate = vi.fn()
+    menu = new SlashMenu(holder, { onRequestDate })
+
+    paragraph.textContent = 'Meet on  soon'
+    caretAtOffset(paragraph, 'Meet on '.length)
+    press(paragraph, '/')
+    typeQuery('pick')
+    press(paragraph, 'Enter')
+
+    expect(onRequestDate).toHaveBeenCalledWith(paragraph, expect.any(Range))
+    expect(paragraph.textContent).toBe('Meet on  soon')
   })
 
   it('ignores slashes typed outside the editor holder', () => {

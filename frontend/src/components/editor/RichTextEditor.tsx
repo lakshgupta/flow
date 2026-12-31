@@ -897,7 +897,7 @@ function withTrailingNewline(markdown: string): string {
     // `/` at the start of an empty block offers date inserts; the picker
     // command hands its block to the calendar dialog rendered below.
     const slashMenu = new SlashMenu(holder, {
-      onRequestDate: (target) => handleDateRequest(target),
+      onRequestDate: (target, range) => handleDateRequest(target, range),
       onInsertBlock: (block, target) => replaceEmptyBlockWith(target, block.type, block.data),
       onInsertImage: (target) => requestSlashImage(target),
     })
@@ -1749,6 +1749,9 @@ function withTrailingNewline(markdown: string): string {
    *  elsewhere. Insertion targets it, so the chosen day lands where the writer
    *  typed `/`, not in whichever block holds focus after the dialog closes. */
   const datePickerTargetRef = useRef<HTMLElement | null>(null)
+  // The caret saved when `/` was typed inside text, so an inline date lands
+  // between the words instead of replacing the block.
+  const datePickerRangeRef = useRef<Range | null>(null)
   // The dialog collects both halves before writing: choosing a day only
   // highlights it, and "Insert" commits the pair.
   const [datePickerDate, setDatePickerDate] = useState<Date | undefined>(undefined)
@@ -1795,8 +1798,9 @@ function withTrailingNewline(markdown: string): string {
     return () => { cancelled = true }
   }, [datePickerOpen])
 
-  function handleDateRequest(target?: HTMLElement) {
+  function handleDateRequest(target?: HTMLElement, range?: Range | null) {
     datePickerTargetRef.current = target ?? null
+    datePickerRangeRef.current = target === undefined ? null : (range ?? null)
     const now = new Date()
     setDatePickerDate(now)
     setDatePickerTime(formatClock(now))
@@ -1822,16 +1826,19 @@ function withTrailingNewline(markdown: string): string {
     }
     setDatePickerOpen(false)
     datePickerTargetRef.current = null
+    datePickerRangeRef.current = null
   }
 
   function handleDateConfirm(): void {
     const target = datePickerTargetRef.current
+    const range = datePickerRangeRef.current
     const date = datePickerDate
     setDatePickerOpen(false)
     datePickerTargetRef.current = null
+    datePickerRangeRef.current = null
     if (date === undefined || target === null || !target.isConnected) return
     const time = datePickerTime.trim()
-    writeDatedEntry(target, toISODateString(date), time === '' ? null : time)
+    writeDatedEntry(target, toISODateString(date), time === '' ? null : time, range)
   }
 
   // ---------------------------------------------------------------------------

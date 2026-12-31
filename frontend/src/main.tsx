@@ -36,6 +36,11 @@ import "@fontsource-variable/public-sans/wght-italic.css";
 
 import { App } from "./App";
 import { ThemeProvider } from "./lib/theme";
+import { preloadWailsRuntime } from "./lib/wailsBindings";
+
+// The desktop runtime must load before the first drag on the custom Linux
+// title strip; it is a no-op in the browser build.
+void preloadWailsRuntime();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

@@ -61,8 +61,12 @@ export const CANVAS_NODE_PREVIEW_H = 232;
 export const CANVAS_CIRCLE_NODE_SIZE = 176;
 
 const MIN_CANVAS_NODE_WIDTH = 132;
-const MIN_CANVAS_NODE_HEIGHT = 96;
+const MIN_CANVAS_NODE_HEIGHT = 144;
 const MIN_CANVAS_CIRCLE_NODE_SIZE = 96;
+// Older builds persisted every card at 130px tall. That is shorter than the
+// card content now needs, so treat it as the current default height instead of
+// rendering the card in the compact split state.
+const LEGACY_CANVAS_NODE_HEIGHT = 130;
 
 function normalizeCanvasNodeDimension(value: number | undefined, fallback: number, minimum: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -87,10 +91,14 @@ export function graphCanvasNodeBaseDimensions(shape?: string, previewKind?: stri
 function graphCanvasNodeDimensions(shape?: string, previewKind?: string, width?: number, height?: number): { width: number; height: number } {
   const fallback = graphCanvasNodeBaseDimensions(shape, previewKind);
   const isCircle = shape === "circle";
+  const hasPreview = previewKind === "image" || previewKind === "pdf" || previewKind === "file";
+  const legacyDefaultHeight = !isCircle && !hasPreview && height === LEGACY_CANVAS_NODE_HEIGHT;
 
   return {
     width: normalizeCanvasNodeDimension(width, fallback.width, isCircle ? MIN_CANVAS_CIRCLE_NODE_SIZE : MIN_CANVAS_NODE_WIDTH),
-    height: normalizeCanvasNodeDimension(height, fallback.height, isCircle ? MIN_CANVAS_CIRCLE_NODE_SIZE : MIN_CANVAS_NODE_HEIGHT),
+    height: legacyDefaultHeight
+      ? fallback.height
+      : normalizeCanvasNodeDimension(height, fallback.height, isCircle ? MIN_CANVAS_CIRCLE_NODE_SIZE : MIN_CANVAS_NODE_HEIGHT),
   };
 }
 

@@ -65,6 +65,16 @@ export function isLinuxWailsDesktop(): boolean {
   return /linux/i.test(window.navigator.userAgent || '')
 }
 
+/**
+ * Loads `/wails/runtime.js` as soon as the desktop app starts. The runtime
+ * attaches the `--wails-draggable` mouse listeners when it loads; loading it
+ * only on a window-button click leaves the custom header impossible to drag.
+ */
+export function preloadWailsRuntime(): Promise<WailsRuntime | null> {
+  if (runtimeOverride === null && !isWailsDesktop()) return Promise.resolve(null)
+  return loadRuntime()
+}
+
 /** Returns the Wails window-control object for this window, or null outside desktop. */
 export async function wailsCurrentWindow(): Promise<WailsWindow | null> {
   if (runtimeOverride === null && !isWailsDesktop()) return null

@@ -470,6 +470,34 @@ describe("buildGraphCanvasFlowNodes", () => {
     expect(nodes[0].data.isExpanded).toBe(true);
   });
 
+  it("upgrades legacy 130px persisted node heights to the default card height", () => {
+    const nodes = buildGraphCanvasFlowNodes(
+      { ...graphCanvasData, nodes: [{ ...graphCanvasData.nodes[0], width: 288, height: 130 }] },
+      {},
+      "",
+      "",
+      {},
+    );
+
+    expect(nodes[0].height).toBe(CANVAS_NODE_H);
+    expect(nodes[0].data.height).toBe(CANVAS_NODE_H);
+    expect(nodes[0].data.isExpanded).toBe(false);
+  });
+
+  it("keeps resized cards tall enough for their content", () => {
+    const nodes = buildGraphCanvasFlowNodes(
+      { ...graphCanvasData, nodes: [{ ...graphCanvasData.nodes[0], width: 200, height: 100 }] },
+      {},
+      "",
+      "",
+      {},
+    );
+
+    expect(nodes[0].height).toBe(144);
+    expect(nodes[0].data.height).toBe(144);
+    expect(nodes[0].data.isExpanded).toBe(true);
+  });
+
   it("labels unknown node types as notes", () => {
     expect(graphCanvasTypeLabel("mystery")).toBe("Note");
     expect(graphCanvasTypeLabel("command")).toBe("Cmd");

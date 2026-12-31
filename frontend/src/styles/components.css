@@ -3471,6 +3471,18 @@ body .ce-popover--inline .ce-popover-item__icon {
   height: auto;
 }
 
+/* Editor.js hardcodes --color-text-primary: black on its inline toolbar and
+   popover wrappers. Remap those local variables to the theme tokens so built-in
+   tools such as Bold and Italic match the other tools in dark and Solarized
+   themes. */
+body .ce-inline-toolbar,
+body .ce-popover--inline,
+body .ce-popover--inline .ce-popover {
+  --color-text-primary: var(--foreground);
+  --color-background-icon-active: color-mix(in srgb, var(--primary) 16%, transparent);
+  --color-text-icon-active: var(--primary);
+}
+
 /* One hit area for every inline tool, whatever its glyph. */
 body .ce-popover--inline .ce-inline-tool {
   display: inline-flex;
@@ -4850,10 +4862,11 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
   box-sizing: border-box;
   min-height: 11rem;
   position: relative;
-  display: grid;
-  align-content: start;
-  gap: 0.35rem;
-  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  padding: 0.65rem 0.875rem;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   overflow: hidden;
@@ -5009,10 +5022,11 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 
 .graph-canvas-node-core {
   min-height: var(--graph-node-core-height, 11rem);
-  display: grid;
-  align-content: start;
-  gap: 0.35rem;
-  padding: 0.6rem 0.9rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  padding: 0.55rem 0.875rem 0.45rem;
   background: var(--card);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--border) 36%, transparent);
@@ -5060,6 +5074,7 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 
 .graph-canvas-node-circle {
   border-radius: 50%;
+  display: grid;
   padding: 0.85rem;
   align-content: center;
   justify-items: center;
@@ -5107,6 +5122,7 @@ body .ce-popover--inline .ce-inline-tool.flow-text-style-button {
 
 .graph-canvas-node-topline {
   display: flex;
+  flex: 0 0 auto;
   justify-content: flex-start;
   align-items: center;
   gap: 0.4rem;
@@ -5244,11 +5260,13 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 
 .graph-canvas-node-footer {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   min-width: 0;
-  margin-top: 0.1rem;
+  margin-top: auto;
+  padding-top: 0.1rem;
 }
 
 .graph-canvas-node-footer .graph-canvas-node-graph {
@@ -5256,6 +5274,7 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 }
 
 .graph-canvas-node-title {
+  flex: 0 0 auto;
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.3;
@@ -5274,7 +5293,7 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 }
 
 .graph-canvas-node-title-input {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -5302,7 +5321,9 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 
 .graph-canvas-node-description-input {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
+  min-height: 0;
   margin: 0;
   padding: 0.08rem 0.4rem;
   border-radius: var(--radius-md);
@@ -5490,6 +5511,7 @@ select.graph-canvas-node-status.graph-canvas-node-status- {
 }
 
 .graph-canvas-node-preview {
+  flex: 0 0 auto;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;

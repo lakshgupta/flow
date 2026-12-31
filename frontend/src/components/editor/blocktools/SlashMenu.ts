@@ -8,6 +8,12 @@
  * taller than the viewport, and inserts the chosen value or block into the
  * document.
  *
+ * In a block that already has text, `/` still opens the menu but offers only
+ * the calendar commands (Date, Date and time, Pick date…). Those insert their
+ * entry link at the saved caret position, so a date can sit between words
+ * without replacing the block text. Block commands stay limited to an empty
+ * block, because they replace the block the writer is in.
+ *
  * The commands mirror the per-block `+` toolbox in `editorTools.ts`, plus the
  * heading levels, the list markers and the calendar entries: a block the `+`
  * menu can add must also be reachable by typing `/`.
@@ -107,6 +113,8 @@ type SlashCommand = {
   description?: string
   /** Extra words that should match the command while filtering. */
   keywords?: readonly string[]
+  /** Allowed when `/` is typed inside a block that already has text. */
+  inline?: boolean
   /** Hands the block to the host's calendar picker instead of inserting. */
   pickDate?: boolean
   /** Block to insert in place of the empty block. */
@@ -315,6 +323,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     label: 'Date',
     hint: 'Today',
     keywords: ['calendar', 'entry'],
+    inline: true,
     build: (now) => ({ date: toISODateString(now), time: null }),
   },
   {
@@ -323,6 +332,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     label: 'Date and time',
     hint: 'Now',
     keywords: ['calendar', 'entry', 'clock'],
+    inline: true,
     build: (now) => ({ date: toISODateString(now), time: formatClock(now) }),
   },
   {
@@ -331,6 +341,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     label: 'Pick date…',
     hint: 'From the calendar',
     keywords: ['calendar', 'choose', 'entry'],
+    inline: true,
     pickDate: true,
   },
 ]
@@ -341,7 +352,7 @@ export type SlashMenuOptions = {
   /** Called after a command inserted content, so the host can react. */
   onInsert?: (command: SlashCommandId) => void
   /** Opens the host's date picker for the block that asked for a date. */
-  onRequestDate?: (target: HTMLElement) => void
+  onRequestDate?: (target: HTMLElement, range?: Range | null) => void
   /** Replaces the empty block (paragraph or list item) with the command's block. */
   onInsertBlock?: (block: { type: string; data: Record<string, unknown> }, target: HTMLElement) => void
   /** Asks the host to pick an image file for that block. */
@@ -352,7 +363,7 @@ export class SlashMenu {
   private readonly holder: HTMLElement
   private readonly now: () => Date
   private readonly onInsert?: (command: SlashCommandId) => void
-  private readonly onRequestDate?: (target: HTMLElement) => void
+  private readonly onRequestDate?: (target: HTMLElement, range?: Range | null) => void
   private readonly onInsertBlock?: SlashMenuOptions['onInsertBlock']
   private readonly onInsertImage?: (target: HTMLElement) => void
   private menu: HTMLElement | null = null
@@ -361,6 +372,8 @@ export class SlashMenu {
   private activeIndex = 0
   private query = ''
   private target: HTMLElement | null = null
+  private inlineOnly = false
+  private savedRange: Range | null = null
 
   constructor(holder: HTMLElement, options: SlashMenuOptions = {}) {
     this.holder = holder
@@ -401,11 +414,16 @@ export class SlashMenu {
         return
       }
       const textBlock = this.caretTextBlock()
-      if (textBlock === null || (textBlock.textContent ?? '').trim() !== '') {
+      if (textBlock === null) {
         return
       }
+      const selection = window.getSelection()
+      const range = selection !== null && selection.rangeCount > 0
+        ? selection.getRangeAt(0).cloneRange()
+        : null
+      const inlineOnly = (textBlock.textContent ?? '').trim() !== ''
       claim(event)
-      this.open(textBlock)
+      this.open(textBlock, range, inlineOnly)
       return
     }
 
@@ -518,9 +536,11 @@ export class SlashMenu {
     return textBlock
   }
 
-  private open(textBlock: HTMLElement): void {
+  private open(textBlock: HTMLElement, range: Range | null, inlineOnly: boolean): void {
     this.close()
     this.target = textBlock
+    this.inlineOnly = inlineOnly
+    this.savedRange = range
     this.query = ''
     this.activeIndex = 0
 
@@ -538,6 +558,8 @@ export class SlashMenu {
     this.menu = null
     this.items = []
     this.target = null
+    this.inlineOnly = false
+    this.savedRange = null
     this.query = ''
     this.activeIndex = 0
     this.visibleCommands = SLASH_COMMANDS
@@ -550,12 +572,15 @@ export class SlashMenu {
     for (const child of Array.from(menu.children)) child.remove()
 
     const needle = this.query.trim().toLowerCase()
+    const commands = this.inlineOnly
+      ? SLASH_COMMANDS.filter((command) => command.inline === true)
+      : SLASH_COMMANDS
     // Naming a section (`/media`, `/lists`, `/dia`) offers that whole section,
     // so the writer does not have to know what a block is called to find it.
     const matchedSectionIds = new Set(
       SLASH_SECTIONS.filter((section) => sectionMatchesQuery(section, needle)).map((section) => section.id),
     )
-    this.visibleCommands = SLASH_COMMANDS.filter((command) => {
+    this.visibleCommands = commands.filter((command) => {
       if (needle === '') return true
       if (matchedSectionIds.has(command.section)) return true
       if (command.label.toLowerCase().includes(needle) || command.id.includes(needle)) return true
@@ -689,9 +714,13 @@ export class SlashMenu {
 
   private select(command: SlashCommand): void {
     const textBlock = this.target
+    const range = this.inlineOnly ? this.savedRange : null
     if (command.pickDate === true) {
       this.close()
-      if (textBlock !== null && textBlock.isConnected) this.onRequestDate?.(textBlock)
+      if (textBlock !== null && textBlock.isConnected) {
+        if (range !== null) this.onRequestDate?.(textBlock, range)
+        else this.onRequestDate?.(textBlock)
+      }
       return
     }
     if (command.image === true) {
@@ -716,16 +745,16 @@ export class SlashMenu {
       this.close()
       return
     }
-    this.insert(command, textBlock)
+    this.insert(command, textBlock, range)
   }
 
-  private insert(command: SlashCommand, target: HTMLElement | null): void {
+  private insert(command: SlashCommand, target: HTMLElement | null, range: Range | null): void {
     const now = this.now()
     this.close()
     if (target === null || !target.isConnected || command.build === undefined) return
 
     const value = command.build(now)
-    writeDatedEntry(target, value.date, value.time)
+    writeDatedEntry(target, value.date, value.time, range)
     this.onInsert?.(command.id)
   }
 }
@@ -744,12 +773,31 @@ function cloneBlockData(data: Record<string, unknown>): Record<string, unknown> 
  * `#flow-date` link whose text is the visible date (and time). The link form is
  * what the calendar reads, and what makes the entry a clickable chip.
  */
-export function writeDatedEntry(textBlock: HTMLElement, date: string, time: string | null = null): void {
-  textBlock.textContent = ''
+export function writeDatedEntry(
+  textBlock: HTMLElement,
+  date: string,
+  time: string | null = null,
+  range: Range | null = null,
+): void {
   const anchor = document.createElement('a')
   anchor.setAttribute('href', buildDateEntryHref(date, time))
   anchor.textContent = dateEntryLabel(date, time)
-  textBlock.appendChild(anchor)
+
+  const inline = range !== null && textBlock.contains(range.commonAncestorContainer)
+  if (inline && range !== null) {
+    // Keep the text on both sides of the caret and place the chip between them.
+    range.deleteContents()
+    range.insertNode(anchor)
+    range.setStartAfter(anchor)
+    range.collapse(true)
+  } else if (range === null) {
+    textBlock.textContent = ''
+    textBlock.appendChild(anchor)
+  } else {
+    // A saved range can go stale if the block changed while the menu was open.
+    // Append instead of deleting text the writer already had.
+    textBlock.appendChild(anchor)
+  }
   // Editor.js persists block data from DOM mutations; the input event is what
   // its own handlers observe (paragraphs and list items both listen for it), so
   // the insertion is saved like typed content.
@@ -758,10 +806,14 @@ export function writeDatedEntry(textBlock: HTMLElement, date: string, time: stri
   textBlock.focus({ preventScroll: true })
   const selection = window.getSelection()
   if (selection !== null) {
-    const range = document.createRange()
-    range.selectNodeContents(textBlock)
-    range.collapse(false)
     selection.removeAllRanges()
-    selection.addRange(range)
+    if (inline && range !== null) {
+      selection.addRange(range)
+    } else {
+      const caret = document.createRange()
+      caret.selectNodeContents(textBlock)
+      caret.collapse(false)
+      selection.addRange(caret)
+    }
   }
 }

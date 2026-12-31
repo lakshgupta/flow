@@ -91,7 +91,7 @@ const OverlayNodeRow = memo(function OverlayNodeRow({
     height: `${nodeHeight}px`,
     minHeight: `${nodeHeight}px`,
     ...(isEditingContent ? { height: "auto", maxHeight: "560px" } : {}),
-    ...(splitExpandedNode ? ({ "--graph-node-core-height": `${node.data.baseHeight}px` } as CSSProperties) : {}),
+    ...(splitExpandedNode ? ({ "--graph-node-core-height": `${Math.min(node.data.baseHeight, nodeHeight)}px` } as CSSProperties) : {}),
   } as CSSProperties;
   const draftDescriptionValue = draftDescription ?? node.data.description ?? "";
 
