@@ -71,6 +71,7 @@ func documentPatchFromCorePatch(patch core.UpdateDocumentPatch) DocumentPatch {
 		// BaseUpdatedAt survives the mapping so a stale save is rejected by the
 		// store rather than reverting a newer commit.
 		BaseUpdatedAt: patch.BaseUpdatedAt,
+		BaseRevision:  patch.BaseRevision,
 		Body:          patch.Body,
 		Blocks:        rawMessageStringPtr(patch.Blocks),
 		Status:        patch.Status,

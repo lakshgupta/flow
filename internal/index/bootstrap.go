@@ -210,7 +210,7 @@ func rebuildFromWorkspaceDocumentsLocked(indexPath string, flowPath string, work
 		})
 	}
 	if err := markdown.ValidateWorkspaceDocuments(validationTargets); err != nil {
-		return fmt.Errorf("validate markdown documents: %w", err)
+		return fmt.Errorf("validate workspace content: %w", err)
 	}
 	edgeViolations := markdown.ValidateEdgeTypeCompatibility(validationTargets)
 

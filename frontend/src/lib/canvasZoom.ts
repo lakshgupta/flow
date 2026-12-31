@@ -1,7 +1,7 @@
 // Zoom bounds for the graph canvas. Kept in sync with the ReactFlow
 // `minZoom`/`maxZoom` props so overlay-driven wheel zoom clamps identically
 // to React Flow's own zoom.
-export const CANVAS_MIN_ZOOM = 0.5;
+export const CANVAS_MIN_ZOOM = 0.05;
 export const CANVAS_MAX_ZOOM = 1.6;
 
 // Normalize the wheel delta the same way @xyflow/system's wheelDelta helper

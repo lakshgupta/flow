@@ -1034,7 +1034,7 @@ const ThreadPanelSection = memo(function ThreadPanelSection({
       if (
         target.closest("button") !== null ||
         target.closest("a") !== null ||
-        target.closest("input, textarea, select, [contenteditable]") !== null
+        target.closest("input, textarea, select") !== null
       ) {
         return;
       }
@@ -1215,8 +1215,6 @@ function ThreadPanelStackComponent({
       data-thread-expanded={threadExpanded ? "true" : "false"}
       data-right-rail-docked={isRightRailDocked ? "true" : "false"}
     >
-      {panelError !== "" ? <p className="status-line status-line-error">{panelError}</p> : null}
-      {mutationError !== "" ? <p className="status-line status-line-error">{mutationError}</p> : null}
       {mutationSuccess !== "" ? <p className="status-line status-line-success">{mutationSuccess}</p> : null}
 
       {threadPanels.length === 0 ? (

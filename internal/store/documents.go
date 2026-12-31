@@ -47,6 +47,10 @@ type StaleDocumentError struct {
 	Base time.Time
 	// Live is the document's updated_at at the moment the write was rejected.
 	Live time.Time
+	// BaseRevision and LiveRevision are the exact revision numbers compared
+	// when the caller declared a revision precondition.
+	BaseRevision int64
+	LiveRevision int64
 }
 
 // Error renders the conflict. It names the document and both timestamps so a
@@ -90,9 +94,17 @@ type Document struct {
 	// and the write always wins. The stored updated_at is always now(); this
 	// field is an input, never an output, and is not persisted.
 	BaseUpdatedAt time.Time
-	TaskStatus    string
-	CommandName   string
-	CommandRun    string
+	// BaseRevision, when non-zero, is the exact revision the caller read and
+	// based this write on. The store rejects the write when it differs from the
+	// live row's revision, even when both writes fall in the same second.
+	// Zero means the call declares no revision precondition.
+	BaseRevision int64
+	// Revision is the live document revision number, incremented on every real
+	// write (including metadata-only updates). It starts at 1 on create.
+	Revision    int64
+	TaskStatus  string
+	CommandName string
+	CommandRun  string
 	// Path is the document's original location relative to `.flow/data`
 	// (for example "home.md" or "content/design/…/design.md"). It is kept so
 	// markdown export reproduces the same tree.
@@ -122,7 +134,7 @@ type DocumentFilter struct {
 const selectDocumentColumns = `
 SELECT id, type, feature_slug, graph, title, description_text, body_json,
        content_format, tags_json, created_at, updated_at, task_status,
-       command_name, command_run, path, frontmatter_json
+       command_name, command_run, path, frontmatter_json, revision
 FROM documents`
 
 // CreateDocument inserts a document and records its initial revision in one
@@ -175,6 +187,7 @@ func createDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 	}
 	doc.UpdatedAt = now
 
+	doc.Revision = 1
 	tagsJSON, err := encodeTags(doc.Tags)
 	if err != nil {
 		return Document{}, err
@@ -184,12 +197,12 @@ func createDocumentTx(transaction *sql.Tx, doc Document) (Document, error) {
 		`INSERT INTO documents (
 			id, type, feature_slug, graph, title, description_text, body_json,
 			content_format, tags_json, created_at, updated_at, task_status,
-			command_name, command_run, path, frontmatter_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			command_name, command_run, path, frontmatter_json, revision
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		doc.ID, doc.Type, doc.FeatureSlug, doc.Graph, doc.Title, doc.Description,
 		doc.BodyJSON, doc.ContentFormat, tagsJSON, formatTime(doc.CreatedAt),
 		formatTime(doc.UpdatedAt), doc.TaskStatus, doc.CommandName, doc.CommandRun,
-		doc.Path, doc.FrontmatterJSON,
+		doc.Path, doc.FrontmatterJSON, doc.Revision,
 	); err != nil {
 		return Document{}, fmt.Errorf("store: insert document: %w", err)
 	}
@@ -312,16 +325,18 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error)
 	var existingType, existingFeatureSlug, existingGraph, existingTitle, existingDescription string
 	var existingBody, existingFormat, existingTagsJSON, existingCreated, existingUpdated string
 	var existingStatus, existingCommandName, existingCommandRun, existingPath, existingFrontmatter string
+	var existingRevision int64
 	err := transaction.QueryRow(
 		`SELECT type, feature_slug, graph, title, description_text, body_json,
 		       content_format, tags_json, created_at, updated_at, task_status,
-		       command_name, command_run, path, frontmatter_json
+		       command_name, command_run, path, frontmatter_json, revision
 		FROM documents WHERE id = ?`,
 		doc.ID,
 	).Scan(
 		&existingType, &existingFeatureSlug, &existingGraph, &existingTitle, &existingDescription,
 		&existingBody, &existingFormat, &existingTagsJSON, &existingCreated, &existingUpdated,
 		&existingStatus, &existingCommandName, &existingCommandRun, &existingPath, &existingFrontmatter,
+		&existingRevision,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Document{}, false, ErrNotFound
@@ -330,7 +345,7 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error)
 		return Document{}, false, fmt.Errorf("store: read document %s: %w", doc.ID, err)
 	}
 
-	if err := checkBaseSnapshot(doc.ID, doc.BaseUpdatedAt, existingUpdated); err != nil {
+	if err := checkBaseSnapshot(doc.ID, doc.BaseUpdatedAt, doc.BaseRevision, existingUpdated, existingRevision); err != nil {
 		return Document{}, false, err
 	}
 
@@ -358,10 +373,12 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error)
 		// Nothing differs from the stored row: leave it untouched. The base
 		// snapshot check above already ran, so conflict semantics are unchanged.
 		doc.UpdatedAt = parseTime(existingUpdated)
+		doc.Revision = existingRevision
 		return doc, false, nil
 	}
 
 	doc.UpdatedAt = time.Now().UTC()
+	doc.Revision = existingRevision + 1
 	bodyChanged := doc.BodyJSON != existingBody || doc.ContentFormat != existingFormat
 
 	result, err := transaction.Exec(
@@ -369,12 +386,12 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error)
 			type = ?, feature_slug = ?, graph = ?, title = ?, description_text = ?,
 			body_json = ?, content_format = ?, tags_json = ?, updated_at = ?,
 			task_status = ?, command_name = ?, command_run = ?, path = ?,
-			frontmatter_json = ?
+			frontmatter_json = ?, revision = ?
 		WHERE id = ?`,
 		doc.Type, doc.FeatureSlug, doc.Graph, doc.Title, doc.Description,
 		doc.BodyJSON, doc.ContentFormat, tagsJSON, formatTime(doc.UpdatedAt),
 		doc.TaskStatus, doc.CommandName, doc.CommandRun, doc.Path,
-		doc.FrontmatterJSON, doc.ID,
+		doc.FrontmatterJSON, doc.Revision, doc.ID,
 	)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("store: update document %s: %w", doc.ID, err)
@@ -434,10 +451,11 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 	defer func() { _ = transaction.Rollback() }()
 
 	var existingBody, existingFormat, existingCreated, existingUpdated string
+	var existingRevision int64
 	err = transaction.QueryRow(
-		`SELECT body_json, content_format, created_at, updated_at FROM documents WHERE id = ?`,
+		`SELECT body_json, content_format, created_at, updated_at, revision FROM documents WHERE id = ?`,
 		previousID,
-	).Scan(&existingBody, &existingFormat, &existingCreated, &existingUpdated)
+	).Scan(&existingBody, &existingFormat, &existingCreated, &existingUpdated, &existingRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
@@ -445,12 +463,13 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 		return Document{}, fmt.Errorf("store: read document %s: %w", previousID, err)
 	}
 
-	if err := checkBaseSnapshot(previousID, doc.BaseUpdatedAt, existingUpdated); err != nil {
+	if err := checkBaseSnapshot(previousID, doc.BaseUpdatedAt, doc.BaseRevision, existingUpdated, existingRevision); err != nil {
 		return Document{}, err
 	}
 
 	doc.CreatedAt = parseTime(existingCreated)
 	doc.UpdatedAt = time.Now().UTC()
+	doc.Revision = existingRevision + 1
 	bodyChanged := doc.BodyJSON != existingBody || doc.ContentFormat != existingFormat
 
 	tagsJSON, err := encodeTags(doc.Tags)
@@ -463,12 +482,12 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 			id = ?, type = ?, feature_slug = ?, graph = ?, title = ?, description_text = ?,
 			body_json = ?, content_format = ?, tags_json = ?, updated_at = ?,
 			task_status = ?, command_name = ?, command_run = ?, path = ?,
-			frontmatter_json = ?
+			frontmatter_json = ?, revision = ?
 		WHERE id = ?`,
 		doc.ID, doc.Type, doc.FeatureSlug, doc.Graph, doc.Title, doc.Description,
 		doc.BodyJSON, doc.ContentFormat, tagsJSON, formatTime(doc.UpdatedAt),
 		doc.TaskStatus, doc.CommandName, doc.CommandRun, doc.Path,
-		doc.FrontmatterJSON, previousID,
+		doc.FrontmatterJSON, doc.Revision, previousID,
 	)
 	if err != nil {
 		return Document{}, fmt.Errorf("store: rename document %s: %w", previousID, err)
@@ -717,6 +736,74 @@ func (s *Store) ListDocuments(filter DocumentFilter) ([]Document, error) {
 	return documents, nil
 }
 
+// DocumentSnapshot is the lightweight change-detection view of one document:
+// its existence, current revision number, and updated timestamp. It lets a
+// client watch open documents without loading their bodies.
+type DocumentSnapshot struct {
+	ID        string
+	Exists    bool
+	Revision  int64
+	UpdatedAt time.Time
+}
+
+// DocumentSnapshots returns one snapshot per requested id, in request order.
+// Missing documents are reported with Exists=false and Revision=0.
+func (s *Store) DocumentSnapshots(ids []string) ([]DocumentSnapshot, error) {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []DocumentSnapshot{}, nil
+	}
+
+	placeholders := make([]string, len(unique))
+	args := make([]any, len(unique))
+	for index, id := range unique {
+		placeholders[index] = "?"
+		args[index] = id
+	}
+
+	rows, err := s.db.Query(
+		`SELECT id, revision, updated_at FROM documents WHERE id IN (`+strings.Join(placeholders, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: list document snapshots: %w", err)
+	}
+	defer rows.Close()
+
+	byID := make(map[string]DocumentSnapshot, len(unique))
+	for rows.Next() {
+		var snapshot DocumentSnapshot
+		var updatedAt string
+		if err := rows.Scan(&snapshot.ID, &snapshot.Revision, &updatedAt); err != nil {
+			return nil, fmt.Errorf("store: scan document snapshot: %w", err)
+		}
+		snapshot.Exists = true
+		snapshot.UpdatedAt = parseTime(updatedAt)
+		byID[snapshot.ID] = snapshot
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list document snapshots: %w", err)
+	}
+
+	snapshots := make([]DocumentSnapshot, 0, len(ids))
+	for _, id := range ids {
+		if snapshot, ok := byID[id]; ok {
+			snapshots = append(snapshots, snapshot)
+			continue
+		}
+		snapshots = append(snapshots, DocumentSnapshot{ID: id})
+	}
+	return snapshots, nil
+}
+
 // ListRevisions returns a document's revision history, oldest first.
 func (s *Store) ListRevisions(documentID string) ([]Revision, error) {
 	rows, err := s.db.Query(
@@ -770,7 +857,7 @@ func scanDocument(row rowScanner) (Document, error) {
 		&doc.ID, &doc.Type, &doc.FeatureSlug, &doc.Graph, &doc.Title,
 		&doc.Description, &doc.BodyJSON, &doc.ContentFormat, &tagsJSON,
 		&createdAt, &updatedAt, &doc.TaskStatus, &doc.CommandName, &doc.CommandRun,
-		&doc.Path, &doc.FrontmatterJSON,
+		&doc.Path, &doc.FrontmatterJSON, &doc.Revision,
 	); err != nil {
 		return Document{}, err
 	}
@@ -863,20 +950,35 @@ func parseTime(value string) time.Time {
 // caller that mints its own timestamps must never be blocked by clock skew, so
 // only a strictly older base is a conflict.
 //
-// The comparison is done at second granularity: documents expose their
-// updated_at to clients with second precision (internal/core formats frontmatter
-// timestamps as RFC3339), so a base echoed back from a read is at most a
-// fraction of a second below the live value and must not read as stale.
-func checkBaseSnapshot(id string, base time.Time, liveUpdated string) error {
+// When the caller declares a base revision, the exact revision number is the
+// precondition and the timestamp is only reported in the error. Without a
+// revision, the comparison falls back to updated_at at second granularity:
+// documents expose their updated_at to clients with second precision
+// (internal/core formats frontmatter timestamps as RFC3339), so a base echoed
+// back from a read is at most a fraction of a second below the live value and
+// must not read as stale.
+func checkBaseSnapshot(id string, base time.Time, baseRevision int64, liveUpdated string, liveRevision int64) error {
+	live := parseTime(liveUpdated)
+	if baseRevision > 0 {
+		if baseRevision == liveRevision {
+			return nil
+		}
+		return StaleDocumentError{
+			ID:           id,
+			Base:         base,
+			Live:         live,
+			BaseRevision: baseRevision,
+			LiveRevision: liveRevision,
+		}
+	}
 	if base.IsZero() {
 		return nil
 	}
-	live := parseTime(liveUpdated)
 	if live.IsZero() {
 		return nil
 	}
 	if !base.Truncate(time.Second).Before(live.Truncate(time.Second)) {
 		return nil
 	}
-	return StaleDocumentError{ID: id, Base: base, Live: live}
+	return StaleDocumentError{ID: id, Base: base, Live: live, LiveRevision: liveRevision}
 }

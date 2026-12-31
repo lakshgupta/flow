@@ -187,13 +187,20 @@ function installFetchMock(handler: MockFetchHandler) {
       return jsonResponse([]);
     }
 
-    const result = await handler(url, init);
+    try {
+      const result = await handler(url, init);
 
-    if (result instanceof Response) {
-      return result;
+      if (result instanceof Response) {
+        return result;
+      }
+
+      return jsonResponse(result);
+    } catch (error) {
+      if (url.startsWith("/api/document-snapshots") && error instanceof Error && error.message.startsWith("Unhandled request:")) {
+        return jsonResponse([]);
+      }
+      throw error;
     }
-
-    return jsonResponse(result);
   });
 
   vi.stubGlobal("fetch", fetchMock);
@@ -282,6 +289,7 @@ describe("App graph canvas flows", () => {
     resetWailsBindings();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("opens graph documents as thread roots in the center view and persists the full drag-end arrangement", async () => {
@@ -417,6 +425,11 @@ describe("App graph canvas flows", () => {
     const documentLayout = await screen.findByLabelText("Document content layout");
     expect(within(documentLayout).getByText("Overview body")).toBeInTheDocument();
     expect(screen.queryByLabelText("Graph node document")).not.toBeInTheDocument();
+
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const currentCrumb = breadcrumb.querySelector('[aria-current="page"]');
+    expect(currentCrumb).toHaveTextContent("overview.md");
+    expect(within(breadcrumb).queryByText("Overview")).not.toBeInTheDocument();
   });
 
   it("opens the command palette and quick switcher from the keyboard", async () => {
@@ -1849,9 +1862,9 @@ describe("App graph canvas flows", () => {
     expect(titleInput).toHaveValue("Overview updated");
   });
 
-  it("reloads a document whose save was rejected as a stale-base conflict", async () => {
-    // The copy the editor holds, as the API handed it over: updatedAt is the
-    // base every save declares.
+  it("keeps the local draft and queues a conflict when a save is rejected as stale-base", async () => {
+    // The copy the editor holds, as the API handed it over: updatedAt and
+    // revision are the base every save declares.
     const documentResponse = {
       id: "note-1",
       type: "note",
@@ -1865,19 +1878,17 @@ describe("App graph canvas flows", () => {
       links: [],
       relatedNoteIds: [],
       updatedAt: "2026-09-27T21:09:33Z",
+      revision: 1,
     };
 
-    // What another writer committed in the meantime: the save is refused and this
-    // is what the editor must end up showing.
+    // What another writer committed in the meantime: the save is refused.
     const committedElsewhere = {
       ...documentResponse,
       title: "Overview changed elsewhere",
       updatedAt: "2026-09-27T21:10:12Z",
+      revision: 2,
     };
 
-    // The document is loaded as the stale copy; once a save is refused the next
-    // read returns what the other writer committed. That is exactly the
-    // sequence a real desktop app goes through.
     let saveRejected = false;
     const fetchMock = installFetchMock((url, init) => {
       if (url === "/api/workspace") {
@@ -1886,6 +1897,14 @@ describe("App graph canvas flows", () => {
 
       if (url === "/api/graphs") {
         return graphTreeResponse;
+      }
+
+      if (url.startsWith("/api/document-snapshots")) {
+        return jsonResponse([{ id: "note-1", exists: true, revision: 1, updatedAt: documentResponse.updatedAt }]);
+      }
+
+      if (url === "/api/home") {
+        return homeResponse;
       }
 
       if (url === "/api/documents/note-1") {
@@ -1925,39 +1944,32 @@ describe("App graph canvas flows", () => {
       fireEvent.change(titleInput, { target: { value: "Overview updated" } });
       await vi.advanceTimersByTimeAsync(800);
     });
+    vi.useRealTimers();
 
     // The save declared the version it was based on, which is what makes the
     // store able to reject it instead of silently reverting the newer commit.
     expect(getRequestBody(fetchMock, "/api/documents/note-1", "PUT")).toMatchObject({
       title: "Overview updated",
       baseUpdatedAt: "2026-09-27T21:09:33Z",
+      baseRevision: 1,
     });
 
-    // Back to real timers: the conflict reload is a promise chain, so its
-    // assertions poll rather than advance the autosave clock.
-    vi.useRealTimers();
-
-    // The rejection is surfaced, not swallowed, and the editor is reloaded onto
-    // the version that won so the next save is based on it.
+    // The rejection is surfaced, the local draft is kept, and autosave is paused
+    // until the user chooses which version to keep.
     expect(await screen.findByText(/changed by another writer/)).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview changed elsewhere");
-    });
+    expect(await screen.findByText("Review conflict: Overview changed elsewhere")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep my version" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview updated");
 
-    // Nothing is pushed back with the stale copy: every later save (if any) is
-    // based on the reloaded version, which is what keeps the rejected save from
-    // reverting the commit the guard just protected.
+    await user.type(screen.getByRole("textbox", { name: "Document title" }), " more");
+    await new Promise((resolve) => setTimeout(resolve, 500));
     const savedBodies = fetchMock.mock.calls
       .filter(([url, init]) => {
         const requestURL = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
         return requestURL === "/api/documents/note-1" && (init?.method ?? "GET") === "PUT";
-      })
-      .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body ?? "{}")) as Record<string, unknown>);
-    expect(savedBodies.length).toBeGreaterThan(0);
-    for (const body of savedBodies.slice(1)) {
-      expect(body.baseUpdatedAt).toBe("2026-09-27T21:10:12Z");
-    }
-    expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview changed elsewhere");
+      });
+    expect(savedBodies).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Overview updated more");
   });
 
   it("persists the first edit after an idle gap immediately instead of waiting for the debounce", async () => {
@@ -3500,6 +3512,63 @@ describe("App graph canvas flows", () => {
     expect(screen.queryByRole("button", { name: "Document" })).not.toBeInTheDocument();
   });
 
+  it("shows Home after closing a node whose graph has canvas view disabled", async () => {
+    const disabledGraphTree = {
+      ...graphTreeResponse,
+      graphs: graphTreeResponse.graphs.map((graph) => ({ ...graph, canvasDisabled: true })),
+    };
+    const documentResponse = {
+      id: "note-1",
+      type: "note",
+      featureSlug: "execution",
+      graph: "execution",
+      title: "Overview",
+      description: "Execution overview",
+      path: "data/graphs/execution/overview.md",
+      tags: [],
+      body: "Overview body\n",
+      links: [],
+      relatedNoteIds: [],
+    };
+
+    installFetchMock((url) => {
+      if (url === "/api/workspace") return workspaceResponse;
+      if (url === "/api/graphs") return disabledGraphTree;
+      if (url === "/api/graphs/note") return noteGraphs("execution");
+      if (url === "/api/graphs/task") return emptyGraphLists.tasks;
+      if (url === "/api/graphs/command") return emptyGraphLists.commands;
+      if (url === "/api/graph-canvas?graph=execution") {
+        return {
+          selectedGraph: "execution",
+          availableGraphs: ["execution"],
+          layerGuidance: { magneticThresholdPx: 18, guides: [] },
+          nodes: [],
+          edges: [],
+        };
+      }
+      if (url === "/api/documents/note-1") return documentResponse;
+      throw new Error(`Unhandled request: GET ${url}`);
+    });
+
+    const user = userEvent.setup();
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    await screen.findByText("Content");
+    await expandSidebarGraph("Execution");
+    const fileButton = (await screen.findByText("overview.md")).closest('[data-sidebar="menu-sub-button"]') as HTMLElement | null;
+    if (fileButton === null) {
+      throw new Error("missing overview file button");
+    }
+    await user.click(fileButton);
+    expect(await screen.findByLabelText("Document content layout")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close thread from Overview" }));
+
+    expect(await screen.findByLabelText("Home body editor")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Document thread")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("flow-node-note-1")).not.toBeInTheDocument();
+  });
+
   it("switches workspaces from the sidebar selector and refreshes the graph tree", async () => {
     const globalPath = "/tmp/flow-global";
     const localPath = "/tmp/flow-local";
@@ -3677,6 +3746,98 @@ describe("App graph canvas flows", () => {
     await user.click(operationsButton);
     expect(await screen.findByTestId("flow-node-note-local-1")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/graph-canvas?graph=operations", expect.anything());
+  });
+
+  it("waits for an in-flight Home autosave before switching workspaces", async () => {
+    const globalPath = "/tmp/flow-global";
+    const localPath = "/tmp/flow-local";
+    const globalHomeResponse = { ...homeResponse, body: "# Global home\n" };
+    const localHomeResponse = { ...homeResponse, body: "# Local home\n" };
+    const editedGlobalHomeResponse = { ...globalHomeResponse, body: "Edited global home\n" };
+    let persistedWorkspace = {
+      ...workspaceResponse,
+      scope: "global",
+      workspacePath: globalPath,
+      workspaceSelectionEnabled: true,
+      workspaces: [
+        { scope: "global", workspacePath: globalPath },
+        { scope: "local", workspacePath: localPath },
+      ],
+    };
+    const homeSaveDeferred = createDeferredValue<typeof editedGlobalHomeResponse>();
+
+    const fetchMock = installFetchMock((url, init) => {
+      if (url === "/api/workspace") {
+        return persistedWorkspace;
+      }
+
+      if (url === "/api/graphs") {
+        return {
+          ...graphTreeResponse,
+          home: persistedWorkspace.workspacePath === localPath ? localHomeResponse : globalHomeResponse,
+        };
+      }
+
+      if (url === "/api/home" && init?.method === "PUT") {
+        return homeSaveDeferred.promise;
+      }
+
+      if (url === "/api/workspace/select" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { workspacePath?: string };
+        if (body.workspacePath === localPath) {
+          persistedWorkspace = {
+            ...persistedWorkspace,
+            scope: "local",
+            workspacePath: localPath,
+          };
+        }
+        return persistedWorkspace;
+      }
+
+      throw new Error(`Unhandled request: ${(init?.method ?? "GET")} ${url}`);
+    });
+
+    render(<ThemeProvider><App /></ThemeProvider>);
+
+    const workspaceSelect = await screen.findByLabelText("Workspace");
+    const homeEditor = await screen.findByLabelText("Home body editor");
+    expect(homeEditor.textContent ?? "").toContain("Global home");
+
+    homeEditor.textContent = "Edited global home";
+    fireEvent.input(homeEditor);
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([requestURL, requestInit]) => {
+        const value = String(requestURL);
+        return value === "/api/home" && (requestInit?.method ?? "GET") === "PUT";
+      })).toBe(true);
+    }, { timeout: 2000 });
+
+    fireEvent.change(workspaceSelect, { target: { value: localPath } });
+
+    // The switch must wait for the old workspace's Home save to settle before
+    // asking the server to swap roots; otherwise that save lands in the new
+    // workspace and replaces its Home content.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchMock.mock.calls.some(([requestURL, requestInit]) => {
+      const value = String(requestURL);
+      return value === "/api/workspace/select" && (requestInit?.method ?? "GET") === "PUT";
+    })).toBe(false);
+
+    await act(async () => {
+      homeSaveDeferred.resolve(editedGlobalHomeResponse);
+    });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe(localPath);
+    });
+    await waitFor(() => {
+      const text = screen.getByLabelText("Home body editor").textContent ?? "";
+      expect(text).toContain("Local home");
+      expect(text).not.toContain("Edited global home");
+    });
   });
 
   it("lets a graph with direct files collapse and expand its file list", async () => {

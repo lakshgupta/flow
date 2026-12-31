@@ -154,6 +154,7 @@ func loadStoreDocuments(flowPath string) ([]markdown.WorkspaceDocument, []Docume
 		if !record.UpdatedAt.IsZero() {
 			item.StoreUpdatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
 		}
+		item.StoreRevision = record.Revision
 
 		results[i].item = item
 	})
@@ -232,6 +233,7 @@ func LoadDocumentReadModel(flowPath string, documentID string) (markdown.Workspa
 			if !record.UpdatedAt.IsZero() {
 				item.StoreUpdatedAt = record.UpdatedAt.UTC().Format(time.RFC3339)
 			}
+			item.StoreRevision = record.Revision
 		}
 		results[i].item = item
 	})
@@ -320,7 +322,7 @@ func LoadHomeDocument(root Root) (markdown.HomeDocument, error) {
 // payload matches the stored row is a store-level no-op, and a caller that
 // refreshes a projection derived from the store can skip that work entirely.
 func persistDocument(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool) (bool, error) {
-	return persistDocumentWithBase(flowPath, relativePath, previousID, document, blocksJSON, failIfExists, time.Time{})
+	return persistDocumentWithBase(flowPath, relativePath, previousID, document, blocksJSON, failIfExists, time.Time{}, 0)
 }
 
 // persistDocumentWithBase is persistDocument plus the optimistic-concurrency
@@ -337,13 +339,14 @@ func persistDocument(flowPath string, relativePath string, previousID string, do
 // store.UpdateDocumentReportingChange), while a rename or a create always does.
 // That signal is what lets the mutation path skip rebuilding the derived index
 // for a save that changed nothing.
-func persistDocumentWithBase(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool, baseUpdatedAt time.Time) (bool, error) {
+func persistDocumentWithBase(flowPath string, relativePath string, previousID string, document markdown.Document, blocksJSON string, failIfExists bool, baseUpdatedAt time.Time, baseRevision int64) (bool, error) {
 	storePath := storePathFromWorkspacePath(relativePath)
 	record, err := storeRecordFromDocument(storePath, document, blocksJSON)
 	if err != nil {
 		return false, err
 	}
 	record.BaseUpdatedAt = baseUpdatedAt
+	record.BaseRevision = baseRevision
 
 	database, err := openFlowStore(flowPath)
 	if err != nil {
@@ -413,6 +416,31 @@ func declaredBaseUpdatedAt(value *string) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	return parseDeclaredBase(*value)
+}
+
+// declaredBaseRevision converts the optional revision precondition. Nil means
+// no precondition; a negative value is rejected rather than silently ignored.
+func declaredBaseRevision(value *int64) (int64, error) {
+	if value == nil {
+		return 0, nil
+	}
+	if *value < 0 {
+		return 0, InvalidMutationError{Err: fmt.Errorf("baseRevision %d must not be negative", *value)}
+	}
+	return *value, nil
+}
+
+// LoadDocumentSnapshots returns lightweight revision snapshots for the given
+// document ids, in request order. The store is opened and closed per call so
+// polling readers share the same bootstrap and migration path as other reads.
+func LoadDocumentSnapshots(flowPath string, ids []string) ([]store.DocumentSnapshot, error) {
+	database, err := openFlowStore(flowPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = database.Close() }()
+
+	return database.DocumentSnapshots(ids)
 }
 
 // deleteStoreDocumentByPath removes the stored document at relativePath together

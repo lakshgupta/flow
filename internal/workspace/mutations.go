@@ -78,7 +78,10 @@ type DocumentPatch struct {
 	// precondition and the write always wins, which creates, imports, migrations,
 	// and repairs rely on.
 	BaseUpdatedAt *string
-	Body          *string
+	// BaseRevision is the exact revision the caller read before making this
+	// change. When set, a mismatch with the live revision rejects the save.
+	BaseRevision *int64
+	Body         *string
 	// Blocks, when set, is Editor.js block JSON stored verbatim as the body
 	// instead of round-tripping through markdown.
 	Blocks *string
@@ -219,7 +222,7 @@ func RenameGraph(root Root, currentName string, nextName string) error {
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(mutated); err != nil {
-		return InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	// The rename is only attempted when it can succeed on disk, so a taken name
@@ -382,7 +385,7 @@ func DeleteGraph(root Root, name string) error {
 		}
 	}
 	if err := markdown.ValidateWorkspaceDocuments(updated); err != nil {
-		return InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	// The reference stripping and the deletions are one store transaction, so a
@@ -571,6 +574,9 @@ type HomeUpdateInput struct {
 	// is rejected instead of silently reverting it. Empty declares no
 	// precondition.
 	BaseUpdatedAt string
+	// BaseRevision is the exact revision the caller read before making this
+	// change. Zero declares no revision precondition.
+	BaseRevision int64
 }
 
 // SaveHomeDocument upserts the canonical home document in the store and
@@ -599,7 +605,7 @@ func SaveHomeDocument(root Root, input HomeUpdateInput) (markdown.WorkspaceDocum
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
-	written, err := persistDocumentWithBase(root.FlowPath, relativePath, "home", home, input.Blocks, false, baseUpdatedAt)
+	written, err := persistDocumentWithBase(root.FlowPath, relativePath, "home", home, input.Blocks, false, baseUpdatedAt, input.BaseRevision)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
@@ -628,6 +634,10 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	// declaration is resolved before any work so a malformed timestamp fails
 	// fast and nothing is written.
 	baseUpdatedAt, err := declaredBaseUpdatedAt(patch.BaseUpdatedAt)
+	if err != nil {
+		return markdown.WorkspaceDocument{}, err
+	}
+	baseRevision, err := declaredBaseRevision(patch.BaseRevision)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
@@ -695,7 +705,7 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	}
 
 	failIfExists := targetRelativePath != relativePath
-	written, err := persistDocumentWithBase(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists, baseUpdatedAt)
+	written, err := persistDocumentWithBase(root.FlowPath, targetRelativePath, previousID, updatedDocument, blocksOverride, failIfExists, baseUpdatedAt, baseRevision)
 	if err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
@@ -1310,7 +1320,7 @@ func applyDocumentPatch(document markdown.Document, patch DocumentPatch) (markdo
 }
 
 func (patch DocumentPatch) isEmpty() bool {
-	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.Body == nil && patch.Blocks == nil && patch.Status == nil && patch.Start == nil && patch.Due == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
+	return patch.ID == nil && patch.Graph == nil && patch.FileName == nil && patch.Title == nil && patch.Description == nil && patch.Tags == nil && patch.CreatedAt == nil && patch.UpdatedAt == nil && patch.BaseRevision == nil && patch.Body == nil && patch.Blocks == nil && patch.Status == nil && patch.Start == nil && patch.Due == nil && patch.Session == nil && patch.SessionAt == nil && patch.Links == nil && patch.Name == nil && patch.Env == nil && patch.Run == nil && patch.Color == nil
 }
 
 func patchCommonFields(fields *markdown.CommonFields, patch DocumentPatch) {
@@ -1405,7 +1415,7 @@ func validateWorkspaceMutationDocuments(currentRelativePath string, targetRelati
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(targets); err != nil {
-		return InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	return nil
@@ -1471,7 +1481,7 @@ func prepareDeletionDocuments(relativePath string, document markdown.Document, w
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(targets); err != nil {
-		return nil, nil, InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return nil, nil, InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	return targets, strippedReferencers, nil
@@ -1733,7 +1743,7 @@ func planDocumentReferenceRewriteWrites(flowPath string, currentRelativePath str
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(mutatedDocuments); err != nil {
-		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	return writes, nil
@@ -1789,7 +1799,7 @@ func planDocumentUpdateSideEffectWrites(flowPath string, currentRelativePath str
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(mutatedDocuments); err != nil {
-		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 	if len(writes) == 0 {
 		return nil, nil
@@ -1862,7 +1872,7 @@ func planGraphReferenceRewriteWrites(flowPath string, currentGraph string, nextG
 	}
 
 	if err := markdown.ValidateWorkspaceDocuments(mutatedDocuments); err != nil {
-		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace documents: %w", err)}
+		return nil, InvalidMutationError{Err: fmt.Errorf("validate workspace content: %w", err)}
 	}
 
 	return writes, nil

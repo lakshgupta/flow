@@ -114,6 +114,38 @@ func TestValidateWorkspaceDocumentsRejectsMissingInlineReference(t *testing.T) {
 	}
 }
 
+func TestValidateWorkspaceDocumentsNamesSourceDocumentForMissingReference(t *testing.T) {
+	t.Parallel()
+
+	err := ValidateWorkspaceDocuments([]WorkspaceDocument{
+		{
+			Path: "data/content/agent-features/vss-agent-overview.md",
+			Document: NoteDocument{
+				Metadata: NoteMetadata{
+					CommonFields: CommonFields{
+						ID:    "vss-agent-overview",
+						Type:  NoteType,
+						Graph: "agent-features",
+						Title: "VSS Agent Overview",
+					},
+				},
+				Body: "See [[agent-features/platform/tool-backend]] for details.\n",
+			},
+		},
+	})
+	if err == nil {
+		t.Fatal("ValidateWorkspaceDocuments() error = nil, want missing inline reference error")
+	}
+
+	message := err.Error()
+	if !strings.Contains(message, "note \"VSS Agent Overview\" (id \"vss-agent-overview\")") {
+		t.Fatalf("ValidateWorkspaceDocuments() error = %v, want source document title and id", err)
+	}
+	if strings.Contains(message, ".md") {
+		t.Fatalf("ValidateWorkspaceDocuments() error = %v, must not mention the intermediate Markdown path", err)
+	}
+}
+
 func TestValidateWorkspaceDocumentsAllowsBreadcrumbInlineReference(t *testing.T) {
 	t.Parallel()
 

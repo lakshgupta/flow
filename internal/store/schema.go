@@ -46,7 +46,10 @@ import (
 //	9 — one `list-item` block per list, checklist and toggle item.
 //	10 — added graph_canvas_sections for manual canvas sections: a named group
 //	     of node ids whose container rectangle is derived from its members.
-const schemaVersion = 10
+//	11 — added documents.revision, an integer version that increments on every
+//	     real write so clients can detect external updates and declare an exact
+//	     base revision on save.
+const schemaVersion = 11
 
 // schemaMigration is one ordered schema step. Steps run inside a single
 // transaction and each applied version is recorded, so the bookkeeping shows
@@ -68,6 +71,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 8, apply: migrateToVersion8},
 	{version: 9, apply: migrateToVersion9},
 	{version: 10, apply: migrateToVersion10},
+	{version: 11, apply: migrateToVersion11},
 }
 
 // migrateToVersion2 adds the document path and preserved frontmatter columns.
@@ -290,6 +294,22 @@ func migrateToVersion10(transaction *sql.Tx) error {
 	return nil
 }
 
+// migrateToVersion11 adds the durable document revision number. Existing rows
+// start at revision 1, matching the first revision of a fresh document.
+func migrateToVersion11(transaction *sql.Tx) error {
+	var count int
+	if err := transaction.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name = 'revision'`).Scan(&count); err != nil {
+		return fmt.Errorf("check documents.revision: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := transaction.Exec(`ALTER TABLE documents ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return fmt.Errorf("add documents.revision: %w", err)
+	}
+	return nil
+}
+
 // graphCanvasSectionsTableSQL creates the manual canvas sections table. Shared
 // by the initial schema and the v10 migration so a fresh database and a
 // migrated one agree.
@@ -381,7 +401,8 @@ CREATE TABLE IF NOT EXISTS documents (
 	command_name TEXT NOT NULL,
 	command_run TEXT NOT NULL,
 	path TEXT NOT NULL DEFAULT '',
-	frontmatter_json TEXT NOT NULL DEFAULT '{}'
+	frontmatter_json TEXT NOT NULL DEFAULT '{}',
+	revision INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS documents_type_graph_idx ON documents(type, graph);

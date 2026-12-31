@@ -1,4 +1,4 @@
-import type { Backlink, CalendarDocumentResponse, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, PinnedPage, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
+import type { Backlink, CalendarDocumentResponse, DocumentSnapshot, GraphFileUploadResponse, GraphTreeResponse, GraphValidationResponse, PinnedPage, ReferenceTargetResponse, WorkspaceResponse, WorkspaceSnapshot } from "../types";
 
 function normalizeGraphTreeResponse(response: GraphTreeResponse): GraphTreeResponse {
   return {
@@ -117,6 +117,17 @@ export async function loadWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
 
 export async function loadCalendarDocuments(): Promise<CalendarDocumentResponse[]> {
   return requestJSON<CalendarDocumentResponse[]>("/api/calendar-documents");
+}
+
+/** Lightweight revision snapshots for open documents, used by the external
+ *  change watcher without loading document bodies. */
+export async function loadDocumentSnapshots(ids: string[]): Promise<DocumentSnapshot[]> {
+  const unique = Array.from(new Set(ids.filter((id) => id.trim() !== "")));
+  if (unique.length === 0) {
+    return [];
+  }
+  const params = new URLSearchParams({ ids: unique.join(",") });
+  return requestJSON<DocumentSnapshot[]>(`/api/document-snapshots?${params.toString()}`);
 }
 
 export async function selectWorkspace(workspacePath: string): Promise<WorkspaceResponse> {

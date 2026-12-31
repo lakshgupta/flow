@@ -211,6 +211,59 @@ func TestBuildGraphCanvasViewUsesStablePseudoTopologicalOrderingForCycles(t *tes
 	assertGraphCanvasGuides(t, view.LayerGuidance.Guides, []GraphCanvasLayerGuide{{Layer: 0, X: 140}, {Layer: 1, X: 460}})
 }
 
+func TestBuildGraphCanvasViewCollapsesMultipleRelationshipsBetweenSameNodes(t *testing.T) {
+	t.Parallel()
+
+	view, err := BuildGraphCanvasView([]markdown.WorkspaceDocument{
+		{
+			Path: "data/content/execution/alpha.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "note-a", Type: markdown.NoteType, Graph: "execution", Title: "Alpha"},
+					Links:        []markdown.NodeLink{{Node: "note-b"}},
+				},
+				Body: "Alpha references [[execution > Beta]].\n",
+			},
+		},
+		{
+			Path: "data/content/execution/beta.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "note-b", Type: markdown.NoteType, Graph: "execution", Title: "Beta"},
+					Links:        []markdown.NodeLink{{Node: "note-a"}},
+				},
+				Body: "Beta references [[execution > Alpha]].\n",
+			},
+		},
+		{
+			Path: "data/content/execution/gamma.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "note-c", Type: markdown.NoteType, Graph: "execution", Title: "Gamma"},
+				},
+				Body: "Gamma references [[execution > Zeta]].\n",
+			},
+		},
+		{
+			Path: "data/content/execution/zeta.md",
+			Document: markdown.NoteDocument{
+				Metadata: markdown.NoteMetadata{
+					CommonFields: markdown.CommonFields{ID: "note-d", Type: markdown.NoteType, Graph: "execution", Title: "Zeta"},
+				},
+				Body: "Zeta references [[execution > Gamma]].\n",
+			},
+		},
+	}, "execution", nil)
+	if err != nil {
+		t.Fatalf("BuildGraphCanvasView() error = %v", err)
+	}
+
+	assertGraphCanvasEdges(t, view.Edges, []GraphCanvasEdge{
+		{ID: "link:note-a:note-b", Source: "note-a", Target: "note-b", Kind: "link"},
+		{ID: "reference:note-c:note-d", Source: "note-c", Target: "note-d", Kind: "reference", Context: "execution > Zeta"},
+	})
+}
+
 func TestBuildGraphCanvasViewRejectsUnknownGraph(t *testing.T) {
 	t.Parallel()
 

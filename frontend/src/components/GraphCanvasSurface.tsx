@@ -14,7 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Boxes, CalendarDays, ChevronLeft, ChevronRight, Clock, GitBranch, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
 import { printNodesAsPdf } from "../lib/exportPdf";
-import { memo, useEffect, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
 
 import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
 import { GraphCanvasOverlayFrames } from "./GraphCanvasOverlayFrames";
@@ -184,6 +184,64 @@ function GraphCanvasSurfaceComponent({
 }: GraphCanvasSurfaceProps & { onApplyNodeChanges: (positions: Record<string, GraphCanvasPosition>) => void }) {
   const [showComponentFrames, setShowComponentFrames] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
+  const flowInstanceRef = useRef<ReactFlowInstance<Node<GraphCanvasFlowNodeData>, Edge<GraphCanvasFlowEdgeData>> | null>(null);
+  const fittedGraphPathRef = useRef("");
+
+  // A graph opened for the first time has no saved viewport. Its seeded layout
+  // can start far from the origin, so frame the whole graph once it renders
+  // instead of leaving the user on an empty corner of the canvas.
+  useEffect(() => {
+    if (graphCanvasData.selectedGraph !== selectedGraphPath) {
+      return;
+    }
+    if (graphCanvasData.viewport != null || graphCanvasData.nodes.length === 0) {
+      return;
+    }
+    if (fittedGraphPathRef.current === selectedGraphPath) {
+      return;
+    }
+    let cancelled = false;
+    let attempts = 0;
+    let timer: number | undefined;
+    const fitWhenReady = () => {
+      if (cancelled) {
+        return;
+      }
+      attempts += 1;
+      const instance = flowInstanceRef.current;
+      if (instance === null) {
+        if (attempts < 20) {
+          timer = window.setTimeout(fitWhenReady, 50);
+        }
+        return;
+      }
+      if (typeof instance.fitView !== "function") {
+        return;
+      }
+      void instance.fitView({ padding: 0.12, maxZoom: 1 }).then((fitted) => {
+        // The pane may not have measured its size yet on the first frame, and
+        // nodes may still be missing from the store. Retry briefly until the
+        // fit is applied.
+        if (fitted) {
+          if (!cancelled) {
+            fittedGraphPathRef.current = selectedGraphPath;
+          }
+          return;
+        }
+        if (!cancelled && attempts < 20) {
+          timer = window.setTimeout(fitWhenReady, 50);
+        }
+      });
+    };
+    const frame = window.requestAnimationFrame(fitWhenReady);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [graphCanvasData, selectedGraphPath]);
   const dateLayoutMode = graphCanvasLayoutMode === "timeline" || graphCanvasLayoutMode === "calendar"
     ? graphCanvasLayoutMode
     : null;
@@ -435,7 +493,10 @@ function GraphCanvasSurfaceComponent({
       <EdgeEditContext.Provider value={edgeDoubleClickAction}>
         <ReactFlow
           key={selectedGraphPath}
-          onInit={actions.setFlowInstance}
+          onInit={(instance) => {
+            flowInstanceRef.current = instance;
+            actions.setFlowInstance(instance);
+          }}
           defaultViewport={graphCanvasData.viewport ?? { x: 0, y: 0, zoom: 1 }}
           minZoom={CANVAS_MIN_ZOOM}
           maxZoom={CANVAS_MAX_ZOOM}

@@ -393,7 +393,7 @@ describe("App thread and reference flows", () => {
       description: "Execution overview",
       path: "data/graphs/execution/overview.md",
       tags: [],
-      body: "See [[note-2]]\n",
+      body: "# Overview Heading\n\nOverview body\n\nSee [[note-2]]\n",
       links: [],
       relatedNoteIds: [],
       inlineReferences: [
@@ -419,7 +419,7 @@ describe("App thread and reference flows", () => {
       description: "Follow up thread",
       path: "data/graphs/execution/follow-up.md",
       tags: [],
-      body: "Follow up body\n",
+      body: "# Follow-up Heading\n\nFollow up body\n",
       links: [],
       relatedNoteIds: [],
       inlineReferences: [],
@@ -493,11 +493,20 @@ describe("App thread and reference flows", () => {
       expect(activeTitleInput(thread)).toHaveValue("Follow-up");
     });
 
-    await user.click(screen.getByLabelText("Thread document Overview"));
+    const sidebarIndex = await screen.findByTestId("sidebar-toc-view");
+    expect(within(sidebarIndex).getByText("Follow-up Heading")).toBeInTheDocument();
+
+    // Clicking the node's rendered content (not just its header) must focus it
+    // and update the sidebar index to that node's headings.
+    await user.click(within(thread).getByText("Overview body"));
 
     await waitFor(() => {
       expect(activeTitleInput(thread)).toHaveValue("Overview");
     });
+    await waitFor(() => {
+      expect(within(sidebarIndex).getByText("Overview Heading")).toBeInTheDocument();
+    });
+    expect(within(sidebarIndex).queryByText("Follow-up Heading")).not.toBeInTheDocument();
 
     vi.useFakeTimers();
     await act(async () => {

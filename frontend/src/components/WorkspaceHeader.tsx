@@ -10,6 +10,8 @@ import type { GraphTreeResponse, SurfaceState } from "../types";
 export type WorkspaceHeaderProps = {
   workspaceSurfaceSection: string;
   selectedGraphPath: string;
+  /** File name of the open document, shown as the final breadcrumb item. */
+  selectedDocumentFileName?: string;
   graphTree: GraphTreeResponse | null;
   onNavigateGraph: (graphPath: string) => void;
   rightPanelTab: string;
@@ -47,6 +49,7 @@ function graphPathSegments(graphPath: string): string[] {
 function WorkspaceHeaderComponent({
   workspaceSurfaceSection,
   selectedGraphPath,
+  selectedDocumentFileName = "",
   graphTree,
   onNavigateGraph,
   rightPanelTab,
@@ -66,6 +69,7 @@ function WorkspaceHeaderComponent({
   mutationSuccess = "",
 }: WorkspaceHeaderProps) {
   const pathSegments = graphPathSegments(selectedGraphPath);
+  const documentFileName = selectedDocumentFileName.trim();
 
   const displayNames = useMemo(() => {
     if (pathSegments.length === 0) {
@@ -122,29 +126,39 @@ function WorkspaceHeaderComponent({
           <BreadcrumbList>
             <BreadcrumbItem>Workspace</BreadcrumbItem>
             <BreadcrumbSeparator />
-            {pathSegments.length === 0 ? (
+            {pathSegments.length === 0 && documentFileName === "" ? (
               <BreadcrumbItem>
                 <BreadcrumbPage>{workspaceSurfaceSection}</BreadcrumbPage>
               </BreadcrumbItem>
             ) : (
-              pathSegments.map((segment, index) => {
-                const isLast = index === pathSegments.length - 1;
-                const builtPath = pathSegments.slice(0, index + 1).join("/");
-                return (
-                  <span key={builtPath} style={{ display: "contents" }}>
-                    {index > 0 && <BreadcrumbSeparator />}
+              <>
+                {pathSegments.map((segment, index) => {
+                  const isLast = index === pathSegments.length - 1;
+                  const builtPath = pathSegments.slice(0, index + 1).join("/");
+                  return (
+                    <span key={builtPath} style={{ display: "contents" }}>
+                      {index > 0 && <BreadcrumbSeparator />}
+                      <BreadcrumbItem>
+                        {isLast && documentFileName === "" ? (
+                          <BreadcrumbPage>{displayNames[index]}</BreadcrumbPage>
+                        ) : (
+                          <BreadcrumbLink onClick={() => onNavigateGraph(builtPath)}>
+                            {displayNames[index]}
+                          </BreadcrumbLink>
+                        )}
+                      </BreadcrumbItem>
+                    </span>
+                  );
+                })}
+                {documentFileName !== "" && (
+                  <span style={{ display: "contents" }}>
+                    {pathSegments.length > 0 && <BreadcrumbSeparator />}
                     <BreadcrumbItem>
-                      {isLast ? (
-                        <BreadcrumbPage>{displayNames[index]}</BreadcrumbPage>
-                      ) : (
-                        <BreadcrumbLink onClick={() => onNavigateGraph(builtPath)}>
-                          {displayNames[index]}
-                        </BreadcrumbLink>
-                      )}
+                      <BreadcrumbPage>{documentFileName}</BreadcrumbPage>
                     </BreadcrumbItem>
                   </span>
-                );
-              })
+                )}
+              </>
             )}
           </BreadcrumbList>
         </Breadcrumb>

@@ -40,7 +40,6 @@ function HomeSurfaceComponent({
 }: HomeSurfaceProps) {
   return (
     <div className="home-surface">
-      {homeMutationError !== "" && <p className="status-line status-line-error home-status-message">{homeMutationError}</p>}
       {showFreshStartGuide && (
         <section className="fresh-start-panel shell-inner-card" aria-label="Fresh workspace guide">
           <div className="fresh-start-copy">

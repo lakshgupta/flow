@@ -27,6 +27,10 @@ type WorkspaceDocument struct {
 	// timestamp or an older one from a markdown import. The document body itself
 	// keeps the frontmatter value so export stays byte-faithful.
 	StoreUpdatedAt string
+	// StoreRevision is the store row's revision number, populated only by
+	// store-backed readers. It lets the API report an exact version that
+	// clients can compare for external changes and declare back as baseRevision.
+	StoreRevision int64
 }
 
 // ValidateCommandDocument applies command-specific validation rules that do not require workspace context.
@@ -85,6 +89,29 @@ func ValidateTaskDates(start, due string) error {
 	return nil
 }
 
+// sourceDocumentLabel names a stored document by its own identity (type, title,
+// and ID) so validation errors point at the source content instead of the
+// temporary Markdown path used for checking.
+func sourceDocumentLabel(item WorkspaceDocument) string {
+	kind := strings.TrimSpace(string(item.Document.Kind()))
+	if kind == "" {
+		kind = "document"
+	}
+	title := strings.TrimSpace(item.Document.Title())
+	id := strings.TrimSpace(item.Document.ID())
+
+	switch {
+	case title != "" && id != "":
+		return fmt.Sprintf("%s %q (id %q)", kind, title, id)
+	case title != "":
+		return fmt.Sprintf("%s %q", kind, title)
+	case id != "":
+		return fmt.Sprintf("%s %q", kind, id)
+	default:
+		return fmt.Sprintf("%s at %q", kind, item.Path)
+	}
+}
+
 // ValidateWorkspaceDocuments applies workspace-wide document validation rules.
 func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 	normalizedDocuments := make([]WorkspaceDocument, 0, len(documents))
@@ -97,7 +124,7 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 		normalizedDocuments = append(normalizedDocuments, normalizedItem)
 	}
 
-	commandNames := map[string]string{}
+	commandNames := map[string]WorkspaceDocument{}
 	documentKindsByID := map[string]DocumentType{}
 	documentsByID := map[string]WorkspaceDocument{}
 
@@ -105,49 +132,49 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 		switch document := item.Document.(type) {
 		case NoteDocument:
 			if strings.TrimSpace(document.Metadata.ID) == "" {
-				return fmt.Errorf("%s: note id must not be empty", item.Path)
+				return fmt.Errorf("%s: note id must not be empty", sourceDocumentLabel(item))
 			}
 
 			if previous, exists := documentsByID[document.Metadata.ID]; exists {
-				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, previous.Path, item.Path)
+				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, sourceDocumentLabel(previous), sourceDocumentLabel(item))
 			}
 
 			documentsByID[document.Metadata.ID] = item
 			documentKindsByID[document.Metadata.ID] = document.Metadata.Type
 		case TaskDocument:
 			if strings.TrimSpace(document.Metadata.ID) == "" {
-				return fmt.Errorf("%s: task id must not be empty", item.Path)
+				return fmt.Errorf("%s: task id must not be empty", sourceDocumentLabel(item))
 			}
 
 			if !IsAllowedTaskStatus(document.Metadata.Status) {
-				return fmt.Errorf("%s: task status %q is invalid; allowed values: %s", item.Path, document.Metadata.Status, strings.Join(AllowedTaskStatuses(), ", "))
+				return fmt.Errorf("%s: task status %q is invalid; allowed values: %s", sourceDocumentLabel(item), document.Metadata.Status, strings.Join(AllowedTaskStatuses(), ", "))
 			}
 
 			if err := ValidateTaskDates(document.Metadata.Start, document.Metadata.Due); err != nil {
-				return fmt.Errorf("%s: %w", item.Path, err)
+				return fmt.Errorf("%s: %w", sourceDocumentLabel(item), err)
 			}
 
 			if previous, exists := documentsByID[document.Metadata.ID]; exists {
-				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, previous.Path, item.Path)
+				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, sourceDocumentLabel(previous), sourceDocumentLabel(item))
 			}
 
 			documentsByID[document.Metadata.ID] = item
 			documentKindsByID[document.Metadata.ID] = document.Metadata.Type
 		case CommandDocument:
 			if err := ValidateCommandDocument(document); err != nil {
-				return fmt.Errorf("%s: %w", item.Path, err)
+				return fmt.Errorf("%s: %w", sourceDocumentLabel(item), err)
 			}
 
 			if previous, exists := documentsByID[document.Metadata.ID]; exists {
-				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, previous.Path, item.Path)
+				return fmt.Errorf("duplicate document id %q in %s and %s", document.Metadata.ID, sourceDocumentLabel(previous), sourceDocumentLabel(item))
 			}
 
-			if previousPath, exists := commandNames[document.Metadata.Name]; exists {
-				return fmt.Errorf("duplicate command short name %q in %s and %s", document.Metadata.Name, previousPath, item.Path)
+			if previousItem, exists := commandNames[document.Metadata.Name]; exists {
+				return fmt.Errorf("duplicate command short name %q in %s and %s", document.Metadata.Name, sourceDocumentLabel(previousItem), sourceDocumentLabel(item))
 			}
 
 			documentsByID[document.Metadata.ID] = item
-			commandNames[document.Metadata.Name] = item.Path
+			commandNames[document.Metadata.Name] = item
 			documentKindsByID[document.Metadata.ID] = document.Metadata.Type
 		}
 	}
@@ -163,13 +190,13 @@ func ValidateWorkspaceDocuments(documents []WorkspaceDocument) error {
 
 		for _, linkID := range linkIDs {
 			if _, exists := documentKindsByID[linkID]; !exists {
-				return fmt.Errorf("%s: reference %q does not exist", item.Path, linkID)
+				return fmt.Errorf("%s: reference %q does not exist", sourceDocumentLabel(item), linkID)
 			}
 		}
 
 		for _, referenceID := range referenceIDs {
 			if _, ok := referenceIndex.ResolveTarget(referenceID, sourceGraph); !ok {
-				return fmt.Errorf("%s: reference %q does not exist", item.Path, referenceID)
+				return fmt.Errorf("%s: reference %q does not exist", sourceDocumentLabel(item), referenceID)
 			}
 		}
 	}

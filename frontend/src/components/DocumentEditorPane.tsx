@@ -150,8 +150,6 @@ function DocumentEditorPaneComponent({
 				</div>
 			</div>
 
-			{panelError !== "" ? <p className="status-line status-line-error">{panelError}</p> : null}
-			{mutationError !== "" ? <p className="status-line status-line-error">{mutationError}</p> : null}
 			{mutationSuccess !== "" ? <p className="status-line status-line-success">{mutationSuccess}</p> : null}
 
 			{selectedDocument === null ? (

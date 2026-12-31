@@ -32,6 +32,9 @@ export type HomeResponse = {
   /** Last-updated timestamp, echoed back as `baseUpdatedAt` when saving so a
    * stale home copy cannot silently revert a newer commit. */
   updatedAt?: string;
+  /** Durable document revision, used to detect external changes and as the
+   * exact base precondition on save. */
+  revision?: number;
   /** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
   blocks?: FlowBlock[];
   inlineReferences?: InlineReference[];
@@ -133,6 +136,9 @@ export type DocumentResponse = {
   path: string;
   tags?: string[];
   createdAt?: string;	updatedAt?: string;
+  /** Durable document revision, used to detect external changes and as the
+   * exact base precondition on save. */
+  revision?: number;
 	body: string;
 	/** Editor.js block JSON as stored; the editor loads it directly instead of parsing body. */
 	blocks?: FlowBlock[];
@@ -189,6 +195,37 @@ export type HomeFormState = {
   /** Canonical Editor.js block JSON for the home document. */
   blocks?: FlowBlock[];
 };
+
+export type DocumentSnapshot = {
+  id: string;
+  exists: boolean;
+  revision: number;
+  updatedAt?: string;
+};
+
+/** A queued external update that overlaps local unsaved edits. The user must
+ *  choose between the local draft and the server copy before autosave resumes. */
+export type PendingDocumentConflict = {
+  kind: "document";
+  documentId: string;
+  title: string;
+  externalRevision: number;
+  externalUpdatedAt?: string;
+  serverDocument?: DocumentResponse;
+  localState: DocumentFormState;
+};
+
+export type PendingHomeConflict = {
+  kind: "home";
+  documentId: "home";
+  title: string;
+  externalRevision: number;
+  externalUpdatedAt?: string;
+  serverDocument?: HomeResponse;
+  localState: HomeFormState;
+};
+
+export type PendingConflict = PendingDocumentConflict | PendingHomeConflict;
 
 export type DeleteDocumentResponse = {
   deleted: boolean;

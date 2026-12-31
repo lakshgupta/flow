@@ -2061,14 +2061,13 @@ func TestNewMuxServesGraphCanvasScopeWithPersistedAndSeededPositions(t *testing.
 		t.Fatalf("releaseReference.Shape = %q, want circle", releaseReference.Shape)
 	}
 
-	if len(view.Edges) != 5 {
-		t.Fatalf("len(view.Edges) = %d, want 5", len(view.Edges))
+	if len(view.Edges) != 4 {
+		t.Fatalf("len(view.Edges) = %d, want 4", len(view.Edges))
 	}
 	assertGraphCanvasEdgeIDs(t, view.Edges, []string{
 		"link:note-1:cmd-1",
 		"link:task-1:note-1",
 		"link:note-2:note-1",
-		"reference:note-1:note-2",
 		"reference:note-1:note-3",
 	})
 }

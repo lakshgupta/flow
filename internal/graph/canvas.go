@@ -185,8 +185,6 @@ func BuildGraphCanvasView(documents []markdown.WorkspaceDocument, selectedGraph 
 				targetNode.orderIndex = len(orderedIDs)
 				nodesByID[targetNode.ID] = targetNode
 				orderedIDs = append(orderedIDs, targetNode.ID)
-			} else {
-				nodesByID[targetNode.ID] = targetNode
 			}
 
 			sourceNode.references = appendGraphCanvasReference(sourceNode.references, targetNode.ID, reference.Target.Breadcrumb)
@@ -554,42 +552,14 @@ func seedGraphCanvasPositions(nodesByID map[string]GraphCanvasNode, orderedIDs [
 func buildGraphCanvasAdjacency(nodesByID map[string]GraphCanvasNode) (map[string][]string, map[string]int) {
 	adjacency := make(map[string][]string, len(nodesByID))
 	indegree := make(map[string]int, len(nodesByID))
-	edgeSeen := map[string]struct{}{}
 
 	for id := range nodesByID {
 		indegree[id] = 0
 	}
 
-	for _, node := range nodesByID {
-		for _, link := range node.links {
-			if _, ok := nodesByID[link.Node]; !ok {
-				continue
-			}
-
-			edgeID := graphCanvasEdgeID("link", node.ID, link.Node)
-			if _, ok := edgeSeen[edgeID]; ok {
-				continue
-			}
-
-			edgeSeen[edgeID] = struct{}{}
-			adjacency[node.ID] = append(adjacency[node.ID], link.Node)
-			indegree[link.Node]++
-		}
-
-		for _, reference := range node.references {
-			if _, ok := nodesByID[reference.TargetID]; !ok {
-				continue
-			}
-
-			edgeID := graphCanvasEdgeID("reference", node.ID, reference.TargetID)
-			if _, ok := edgeSeen[edgeID]; ok {
-				continue
-			}
-
-			edgeSeen[edgeID] = struct{}{}
-			adjacency[node.ID] = append(adjacency[node.ID], reference.TargetID)
-			indegree[reference.TargetID]++
-		}
+	for _, edge := range graphCanvasEdgesByPair(nodesByID) {
+		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)
+		indegree[edge.Target]++
 	}
 
 	for id, targets := range adjacency {
@@ -680,40 +650,91 @@ func earliestGraphCanvasSeedNode(nodesByID map[string]GraphCanvasNode, unresolve
 	return ids[0]
 }
 
-func buildGraphCanvasEdges(nodesByID map[string]GraphCanvasNode) []GraphCanvasEdge {
-	edgeByID := map[string]GraphCanvasEdge{}
+func graphCanvasEdgeKindRank(kind string) int {
+	if kind == "link" {
+		return 0
+	}
+	return 1
+}
+
+// graphCanvasPairKey returns an order-independent key so forward and backward
+// links or references between the same two nodes collapse into one canvas line.
+func graphCanvasPairKey(source string, target string) string {
+	if source <= target {
+		return source + "\x00" + target
+	}
+	return target + "\x00" + source
+}
+
+func preferGraphCanvasEdge(candidate GraphCanvasEdge, existing GraphCanvasEdge, nodesByID map[string]GraphCanvasNode) bool {
+	candidateRank := graphCanvasEdgeKindRank(candidate.Kind)
+	existingRank := graphCanvasEdgeKindRank(existing.Kind)
+	if candidateRank != existingRank {
+		return candidateRank < existingRank
+	}
+
+	if compared := compareGraphCanvasNodes(nodesByID[candidate.Source], nodesByID[existing.Source]); compared != 0 {
+		return compared < 0
+	}
+
+	if compared := compareGraphCanvasNodes(nodesByID[candidate.Target], nodesByID[existing.Target]); compared != 0 {
+		return compared < 0
+	}
+
+	return candidate.ID < existing.ID
+}
+
+// graphCanvasEdgesByPair keeps one relationship per unordered node pair. A hard
+// link wins over an inline reference, and ties resolve in stable node order.
+func graphCanvasEdgesByPair(nodesByID map[string]GraphCanvasNode) map[string]GraphCanvasEdge {
+	chosen := map[string]GraphCanvasEdge{}
+
+	consider := func(candidate GraphCanvasEdge) {
+		if _, ok := nodesByID[candidate.Source]; !ok {
+			return
+		}
+		if _, ok := nodesByID[candidate.Target]; !ok {
+			return
+		}
+
+		key := graphCanvasPairKey(candidate.Source, candidate.Target)
+		existing, ok := chosen[key]
+		if !ok || preferGraphCanvasEdge(candidate, existing, nodesByID) {
+			chosen[key] = candidate
+		}
+	}
 
 	for _, node := range nodesByID {
 		for _, link := range node.links {
-			if _, ok := nodesByID[link.Node]; !ok {
-				continue
-			}
-
-			edge := GraphCanvasEdge{
+			consider(GraphCanvasEdge{
 				ID:            graphCanvasEdgeID("link", node.ID, link.Node),
 				Source:        node.ID,
 				Target:        link.Node,
 				Kind:          "link",
 				Context:       link.Context,
 				Relationships: slices.Clone(link.Relationships),
-			}
-			edgeByID[edge.ID] = edge
+			})
 		}
 
 		for _, reference := range node.references {
-			if _, ok := nodesByID[reference.TargetID]; !ok {
-				continue
-			}
-
-			edge := GraphCanvasEdge{
+			consider(GraphCanvasEdge{
 				ID:      graphCanvasEdgeID("reference", node.ID, reference.TargetID),
 				Source:  node.ID,
 				Target:  reference.TargetID,
 				Kind:    "reference",
 				Context: reference.Context,
-			}
-			edgeByID[edge.ID] = edge
+			})
 		}
+	}
+
+	return chosen
+}
+
+func buildGraphCanvasEdges(nodesByID map[string]GraphCanvasNode) []GraphCanvasEdge {
+	chosen := graphCanvasEdgesByPair(nodesByID)
+	edgeByID := make(map[string]GraphCanvasEdge, len(chosen))
+	for _, edge := range chosen {
+		edgeByID[edge.ID] = edge
 	}
 
 	ids := make([]string, 0, len(edgeByID))

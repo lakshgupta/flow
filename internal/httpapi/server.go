@@ -129,6 +129,9 @@ type HomeResponse struct {
 	// back as `baseUpdatedAt` on save so an editor left open across another
 	// writer's commit is rejected instead of reverting that commit.
 	UpdatedAt string `json:"updatedAt,omitempty"`
+	// Revision is the durable document revision number, used to detect external
+	// changes and as an exact base precondition on save.
+	Revision int64 `json:"revision"`
 	// Blocks is the home body as stored Editor.js block JSON. The editor loads
 	// it directly instead of parsing Body.
 	Blocks           json.RawMessage           `json:"blocks,omitempty"`
@@ -251,7 +254,10 @@ type DocumentResponse struct {
 	Tags        []string `json:"tags,omitempty"`
 	CreatedAt   string   `json:"createdAt,omitempty"`
 	UpdatedAt   string   `json:"updatedAt,omitempty"`
-	Body        string   `json:"body"`
+	// Revision is the durable document revision number, used to detect external
+	// changes and as an exact base precondition on save.
+	Revision int64  `json:"revision"`
+	Body     string `json:"body"`
 	// Blocks is the document body as stored Editor.js block JSON. The editor
 	// loads it directly instead of parsing Body.
 	Blocks json.RawMessage         `json:"blocks,omitempty"`
@@ -298,6 +304,13 @@ type backlinkResponse struct {
 	Path  string `json:"path"`
 }
 
+type documentSnapshotResponse struct {
+	ID        string `json:"id"`
+	Exists    bool   `json:"exists"`
+	Revision  int64  `json:"revision"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
 type errorResponse struct {
 	Error string `json:"error"`
 }
@@ -336,16 +349,19 @@ type updateDocumentRequest struct {
 	// BaseUpdatedAt is the updatedAt the client read before this change. When set
 	// the save is rejected with 409 if another writer has updated the document
 	// since, so a client holding a stale copy cannot revert a newer commit.
-	BaseUpdatedAt *string                  `json:"baseUpdatedAt"`
-	Body          *string                  `json:"body"`
-	Blocks        json.RawMessage          `json:"blocks"`
-	Status        *string                  `json:"status"`
-	Start         *string                  `json:"start"`
-	Due           *string                  `json:"due"`
-	Links         *[]nodeReferenceResponse `json:"links"`
-	Name          *string                  `json:"name"`
-	Env           *map[string]string       `json:"env"`
-	Run           *string                  `json:"run"`
+	BaseUpdatedAt *string `json:"baseUpdatedAt"`
+	// BaseRevision is the exact revision the client read before this change.
+	// When set, a mismatch with the live revision returns 409 conflict.
+	BaseRevision *int64                   `json:"baseRevision"`
+	Body         *string                  `json:"body"`
+	Blocks       json.RawMessage          `json:"blocks"`
+	Status       *string                  `json:"status"`
+	Start        *string                  `json:"start"`
+	Due          *string                  `json:"due"`
+	Links        *[]nodeReferenceResponse `json:"links"`
+	Name         *string                  `json:"name"`
+	Env          *map[string]string       `json:"env"`
+	Run          *string                  `json:"run"`
 	// Color is a pointer so that a missing JSON field leaves the color unchanged,
 	// while an explicit null or empty string clears the per-node color override.
 	Color *string `json:"color"`
@@ -360,6 +376,8 @@ type HomeUpdateRequest struct {
 	// it. The save is rejected with 409 when another writer has updated home
 	// since, so an editor left open cannot silently revert a newer commit.
 	BaseUpdatedAt *string `json:"baseUpdatedAt"`
+	// BaseRevision is the exact revision the client read before this change.
+	BaseRevision *int64 `json:"baseRevision"`
 }
 
 type updateWorkspaceRequest struct {
@@ -538,6 +556,8 @@ func (handler *apiHandler) ServeHTTP(writer http.ResponseWriter, request *http.R
 		handler.handleRemoveReference(writer, request)
 	case request.URL.Path == "/api/documents/merge" && request.Method == http.MethodPost:
 		handler.handleMergeDocuments(writer, request)
+	case request.URL.Path == "/api/document-snapshots" && request.Method == http.MethodGet:
+		handler.handleDocumentSnapshots(writer, request)
 	case request.URL.Path == "/api/home" && request.Method == http.MethodGet:
 		handler.handleHome(writer, request)
 	case request.URL.Path == "/api/home" && request.Method == http.MethodPut:
@@ -903,6 +923,53 @@ func (handler *apiHandler) handleRebuildIndex(writer http.ResponseWriter, _ *htt
 	writeJSON(writer, http.StatusOK, rebuildIndexResponse{Rebuilt: true})
 }
 
+func (handler *apiHandler) handleDocumentSnapshots(writer http.ResponseWriter, request *http.Request) {
+	ids := make([]string, 0, 8)
+	seen := map[string]struct{}{}
+	for _, value := range request.URL.Query()["ids"] {
+		for _, part := range strings.Split(value, ",") {
+			id := strings.TrimSpace(part)
+			if id == "" {
+				continue
+			}
+			if _, duplicate := seen[id]; duplicate {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		writeError(writer, http.StatusBadRequest, "ids must not be empty")
+		return
+	}
+	if len(ids) > 200 {
+		writeError(writer, http.StatusBadRequest, "too many document ids")
+		return
+	}
+
+	snapshots, err := workspace.LoadDocumentSnapshots(handler.resolvedRoot().FlowPath, ids)
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	response := make([]documentSnapshotResponse, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		item := documentSnapshotResponse{
+			ID:       snapshot.ID,
+			Exists:   snapshot.Exists,
+			Revision: snapshot.Revision,
+		}
+		if !snapshot.UpdatedAt.IsZero() {
+			item.UpdatedAt = snapshot.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		response = append(response, item)
+	}
+
+	writeJSON(writer, http.StatusOK, response)
+}
+
 func (handler *apiHandler) handleHome(writer http.ResponseWriter, _ *http.Request) {
 	home, err := LoadHomeResponse(handler.resolvedRoot())
 	if err != nil {
@@ -920,14 +987,15 @@ func (handler *apiHandler) handleUpdateHome(writer http.ResponseWriter, request 
 		return
 	}
 
-	if err := WriteHomeDocument(handler.resolvedRoot(), payload); err != nil {
+	root := handler.resolvedRoot()
+	if err := WriteHomeDocument(root, payload); err != nil {
 		// writeMutationError so a stale-base save is a 409 conflict the client
 		// can reload-and-retry, not a 500 it would retry blindly.
 		writeMutationError(writer, err)
 		return
 	}
 
-	home, err := LoadHomeResponse(handler.resolvedRoot())
+	home, err := LoadHomeResponse(root)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
 		return
@@ -2121,6 +2189,7 @@ func updateDocumentPatchFromPayload(payload updateDocumentRequest) core.UpdateDo
 		// The declared base is carried through unchanged so the store can reject a
 		// stale whole-document save instead of reverting a newer commit.
 		BaseUpdatedAt: payload.BaseUpdatedAt,
+		BaseRevision:  payload.BaseRevision,
 		Body:          payload.Body,
 		Blocks:        payload.Blocks,
 		Status:        payload.Status,
@@ -3098,6 +3167,7 @@ func buildDocumentResponse(item markdown.WorkspaceDocument, noteView graph.NoteG
 		Tags:             slices.Clone(d.Tags()),
 		CreatedAt:        d.CreatedAt(),
 		UpdatedAt:        updatedAt,
+		Revision:         item.StoreRevision,
 		Body:             d.BodyContent(),
 		Blocks:           rawBlockJSON(item.BlocksJSON),
 		Links:            convertLinks(d.Links()),
@@ -3482,6 +3552,7 @@ func LoadHomeResponse(root workspace.Root) (HomeResponse, error) {
 		Path:        relativePath,
 		Body:        markdown.NormalizeMarkdownText(homeDocument.Body),
 		UpdatedAt:   updatedAt,
+		Revision:    homeItem.StoreRevision,
 		Blocks:      rawBlockJSON(homeItem.BlocksJSON),
 	}
 
@@ -3519,6 +3590,10 @@ func WriteHomeDocument(root workspace.Root, payload HomeUpdateRequest) error {
 	if payload.BaseUpdatedAt != nil {
 		baseUpdatedAt = *payload.BaseUpdatedAt
 	}
+	baseRevision := int64(0)
+	if payload.BaseRevision != nil {
+		baseRevision = *payload.BaseRevision
+	}
 
 	if _, err := workspace.SaveHomeDocument(root, workspace.HomeUpdateInput{
 		Title:         title,
@@ -3526,6 +3601,7 @@ func WriteHomeDocument(root workspace.Root, payload HomeUpdateRequest) error {
 		Body:          body,
 		Blocks:        blocks,
 		BaseUpdatedAt: baseUpdatedAt,
+		BaseRevision:  baseRevision,
 	}); err != nil {
 		return fmt.Errorf("save home document: %w", err)
 	}

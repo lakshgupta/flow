@@ -186,13 +186,20 @@ export function installFetchMock(handler: MockFetchHandler) {
       return jsonResponse([]);
     }
 
-    const result = await handler(url, init);
+    try {
+      const result = await handler(url, init);
 
-    if (result instanceof Response) {
-      return result;
+      if (result instanceof Response) {
+        return result;
+      }
+
+      return jsonResponse(result);
+    } catch (error) {
+      if (url.startsWith("/api/document-snapshots") && error instanceof Error && error.message.startsWith("Unhandled request:")) {
+        return jsonResponse([]);
+      }
+      throw error;
     }
-
-    return jsonResponse(result);
   });
 
   vi.stubGlobal("fetch", fetchMock);

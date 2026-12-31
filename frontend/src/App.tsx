@@ -19,6 +19,8 @@ import { PinnedSurface } from "./components/PinnedSurface";
 import { RightRailControls } from "./components/RightRailControls";
 import { RightSidebarPanel } from "./components/RightSidebarPanel";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
+import { ErrorNotificationStack, type ErrorNotification } from "./components/ErrorNotificationStack";
+import { ConflictReviewPanel } from "./components/ConflictReviewPanel";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { GraphTreePanel, WorkspaceSelectorPanel, type SidebarView } from "./components/WorkspaceSidebarPanels";
 import { CreateNodeDialog, DeleteDocumentDialog, RenameDialog } from "./components/WorkflowDialogs";
@@ -44,7 +46,7 @@ import { Separator } from "./components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "./components/ui/sidebar";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
-import { buildSearchRequestPath, requestJSON, isDocumentConflict, deregisterLocalWorkspace, loadCalendarDocuments, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
+import { buildSearchRequestPath, requestJSON, isDocumentConflict, deregisterLocalWorkspace, loadCalendarDocuments, loadDocumentSnapshots, loadGraphValidation, loadWorkspaceSnapshot, selectWorkspace, startCommandRun, uploadGraphFiles } from "./lib/api";
 import { getWailsCreate, getWailsCreateGraph, getWailsDelete, getWailsDeleteGraph, getWailsMerge, getWailsRenameGraph, getWailsUpdate, getWailsUpdateGraphCanvasDisabled, getWailsUpdateGraphColor, getWailsUpdateHome, type WailsUpdateDocumentPatch } from "./lib/imageUploader";
 import { useGraphCanvasSurfaceActions } from "./hooks/useGraphCanvasSurfaceActions";
 import { useHomeSurfaceActions } from "./hooks/useHomeSurfaceActions";
@@ -66,6 +68,7 @@ import {
   splitList,
 } from "./lib/docUtils";
 import { documentBlocksContentKey, documentBlocksDiffer, documentBlocksKey, documentPayloadDiffers, homePayloadDiffers } from "./lib/saveGate";
+import { clearPendingConflictsForWorkspace, loadPendingConflicts, savePendingConflicts } from "./lib/conflictStorage";
 import {
   applyEdgeTypeFixTags,
   applyEdgeTypeFixTagsAll,
@@ -107,6 +110,7 @@ import type {
   DeleteDocumentResponse,
   DocumentFormState,
   DocumentResponse,
+  DocumentSnapshot,
   EdgeTypeViolation,
   GraphCanvasFlowNodeData,
   GraphCanvasPosition,
@@ -123,6 +127,8 @@ import type {
   HomeFormState,
   HomeResponse,
   NodeLink,
+  PendingConflict,
+  PendingDocumentConflict,
   GraphCanvasLayoutMode,
   SearchResult,
   SurfaceState,
@@ -188,6 +194,8 @@ const DOCUMENT_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const AUTO_SAVE_DEBOUNCE_MS = 400;
 const AUTO_SAVE_MAX_GAP_MS = 4000;
 const MUTATION_FEEDBACK_TIMEOUT_MS = 2000;
+// How often the UI checks open document revisions for external changes.
+const DOCUMENT_WATCH_INTERVAL_MS = 1500;
 // fetch keepalive bodies are limited to 64KB; stay safely under it.
 const KEEPALIVE_MAX_BODY_BYTES = 60_000;
 
@@ -196,9 +204,9 @@ const KEEPALIVE_MAX_BODY_BYTES = 60_000;
 // copy with the newer one, so the message says both things plainly rather than
 // reporting a generic failure the user would retry into the same conflict.
 const DOCUMENT_CONFLICT_MESSAGE =
-  "This document was changed by another writer, so this save was rejected. The latest version has been reloaded — re-apply your changes.";
+  "This document was changed by another writer. Your unsaved changes are kept. Choose which version to keep.";
 const HOME_CONFLICT_MESSAGE =
-  "Home was changed by another writer, so this save was rejected. The latest version has been reloaded — re-apply your changes.";
+  "Home was changed by another writer. Your unsaved changes are kept. Choose which version to keep.";
 
 function clampThreadPanelWidth(width: number): number {
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
@@ -386,6 +394,8 @@ function FlowApp() {
   const [settingsDialogOpen, setSettingsDialogOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [formState, setFormState] = useState<DocumentFormState>(emptyDocumentFormState);
+  const [pendingConflicts, setPendingConflicts] = useState<Record<string, PendingConflict>>({});
+  const [resolvingConflictIds, setResolvingConflictIds] = useState<Record<string, boolean>>({});
   const [editableLinkDetails, setEditableLinkDetails] = useState<Record<string, { context: string; linkType: string }>>({});
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
   const [deleteDialogTarget, setDeleteDialogTarget] = useState<DeleteDialogState | null>(null);
@@ -481,9 +491,15 @@ function FlowApp() {
    * instead of a stale one — a needless conflict would otherwise reload the
    * editor out from under the user. */
   const homeUpdatedAtRef = useRef("");
+  const homeRevisionRef = useRef(0);
+  const homeAcknowledgedRef = useRef<HomeResponse | undefined>(undefined);
   const homeFormWorkspacePathRef = useRef<string>("");
+  const workspacePathRef = useRef<string>(workspace?.workspacePath ?? "");
+  workspacePathRef.current = workspace?.workspacePath ?? "";
   const homeAutoSaveTimerRef = useRef<number | undefined>(undefined);
   const documentAutoSaveTimerRef = useRef<number | undefined>(undefined);
+  const homeAutoSaveWorkRef = useRef<Promise<void> | null>(null);
+  const documentAutoSaveWorkRef = useRef<Promise<void> | null>(null);
   const homeSavePromiseRef = useRef<Promise<void> | null>(null);
   const documentSavePromiseRef = useRef<Promise<void> | null>(null);
   const lastDocumentSaveAtRef = useRef<number>(Date.now());
@@ -500,6 +516,9 @@ function FlowApp() {
   const editableLinkDetailsRef = useRef<Record<string, { context: string; linkType: string }>>({});
   const selectedDocumentRef = useRef<DocumentResponse | null>(null);
   const selectedDocumentIdRef = useRef<string>("");
+  const pendingConflictsRef = useRef<Record<string, PendingConflict>>({});
+  const knownDocumentRevisionsRef = useRef<Map<string, number>>(new Map());
+  const watchedWorkspacePathRef = useRef("");
   const graphCanvasDragRef = useRef<{
     documentId: string;
     offsetX: number;
@@ -1283,7 +1302,127 @@ function FlowApp() {
   useEffect(() => {
     threadDocumentsByIdRef.current = threadDocumentsById;
     threadFormStatesRef.current = threadFormStates;
+    for (const doc of Object.values(threadDocumentsById)) {
+      const revision = doc.revision ?? 0;
+      if (revision > (knownDocumentRevisionsRef.current.get(doc.id) ?? 0)) {
+        knownDocumentRevisionsRef.current.set(doc.id, revision);
+      }
+    }
   }, [threadDocumentsById, threadFormStates]);
+
+  useEffect(() => {
+    const workspacePath = workspace?.workspacePath ?? "";
+    const previousWorkspacePath = watchedWorkspacePathRef.current;
+    watchedWorkspacePathRef.current = workspacePath;
+    if (previousWorkspacePath !== "" && previousWorkspacePath !== workspacePath) {
+      clearPendingConflictsForWorkspace(previousWorkspacePath);
+    }
+    knownDocumentRevisionsRef.current = new Map();
+    homeRevisionRef.current = 0;
+    homeAcknowledgedRef.current = undefined;
+    const restoredConflicts = loadPendingConflicts(workspacePath);
+    pendingConflictsRef.current = restoredConflicts;
+    setPendingConflicts(restoredConflicts);
+    for (const conflict of Object.values(restoredConflicts)) {
+      if (conflict.kind === "document" && conflict.serverDocument !== undefined) {
+        const revision = conflict.serverDocument.revision ?? conflict.externalRevision;
+        if (revision > 0) {
+          knownDocumentRevisionsRef.current.set(conflict.documentId, revision);
+        }
+      }
+      if (conflict.kind === "home") {
+        homeFormStateRef.current = conflict.localState;
+        setHomeFormState(conflict.localState);
+      }
+    }
+    if (workspacePath === "") {
+      return;
+    }
+
+    let cancelled = false;
+    let polling = false;
+    const pollOpenDocuments = async () => {
+      if (cancelled || polling) {
+        return;
+      }
+      if (documentSavePromiseRef.current !== null || homeSavePromiseRef.current !== null) {
+        return;
+      }
+      const ids = ["home"];
+      const selected = selectedDocumentRef.current;
+      if (selected !== null) {
+        ids.push(selected.id);
+      }
+      for (const id of Object.keys(threadDocumentsByIdRef.current)) {
+        if (id !== "home") {
+          ids.push(id);
+        }
+      }
+      for (const id of Object.keys(pendingConflictsRef.current)) {
+        ids.push(id);
+      }
+      if (ids.length === 0) {
+        return;
+      }
+      polling = true;
+      try {
+        const snapshots = await loadDocumentSnapshots(ids);
+        if (cancelled) {
+          return;
+        }
+        for (const snapshot of snapshots) {
+          if (cancelled) {
+            return;
+          }
+          if (documentSavePromiseRef.current !== null || homeSavePromiseRef.current !== null) {
+            return;
+          }
+          await handleExternalSnapshot(snapshot);
+        }
+      } catch {
+        // Revision polling is best-effort; the next tick retries.
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void pollOpenDocuments();
+    }, DOCUMENT_WATCH_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [workspace?.workspacePath]);
+
+  useEffect(() => {
+    const activeId = selectedDocumentRef.current?.id ?? "";
+    if (activeId === "") {
+      return;
+    }
+    const existing = pendingConflictsRef.current[activeId];
+    if (existing?.kind === "document" && existing.localState !== formState) {
+      setPendingConflict({ ...existing, localState: formState });
+    }
+  }, [formState]);
+
+  useEffect(() => {
+    for (const [documentId, state] of Object.entries(threadFormStates)) {
+      if (documentId === selectedDocumentRef.current?.id) {
+        continue;
+      }
+      const existing = pendingConflictsRef.current[documentId];
+      if (existing?.kind === "document" && existing.localState !== state) {
+        setPendingConflict({ ...existing, localState: state });
+      }
+    }
+  }, [threadFormStates]);
+
+  useEffect(() => {
+    const existing = pendingConflictsRef.current.home;
+    if (existing?.kind === "home" && existing.localState !== homeFormState) {
+      setPendingConflict({ ...existing, localState: homeFormState });
+    }
+  }, [homeFormState]);
 
   // Seed per-panel draft state whenever a document enters the open thread so
   // each panel can be edited independently of which one is focused.
@@ -1293,7 +1432,8 @@ function FlowApp() {
       const next = { ...current };
       for (const [documentId, doc] of Object.entries(threadDocumentsById)) {
         if (next[documentId] === undefined) {
-          next[documentId] = createDocumentFormState(doc);
+          const pending = pendingConflictsRef.current[documentId];
+          next[documentId] = pending?.kind === "document" ? pending.localState : createDocumentFormState(doc);
           changed = true;
         }
       }
@@ -1383,6 +1523,12 @@ function FlowApp() {
   const syncSelectedDocumentState = useCallback((document: DocumentResponse | null, options?: { preserveFormState?: boolean }): void => {
     selectedDocumentRef.current = document;
     selectedDocumentIdRef.current = document?.id ?? "";
+    if (document !== null && (document.revision ?? 0) > 0) {
+      const currentRevision = knownDocumentRevisionsRef.current.get(document.id) ?? 0;
+      if ((document.revision ?? 0) > currentRevision) {
+        knownDocumentRevisionsRef.current.set(document.id, document.revision ?? 0);
+      }
+    }
     setSelectedDocument(document);
 
     if (document !== null && (selectedDocumentOpenModeRef.current === "center" || documentThreadRef.current.some((entry) => entry.documentId === document.id))) {
@@ -1390,7 +1536,8 @@ function FlowApp() {
     }
 
     if (!options?.preserveFormState) {
-      const nextFormState = createDocumentFormState(document);
+      const pending = document === null ? undefined : pendingConflictsRef.current[document.id];
+      const nextFormState = pending?.kind === "document" ? pending.localState : createDocumentFormState(document);
       formStateRef.current = nextFormState;
       setFormState(nextFormState);
     }
@@ -1984,6 +2131,23 @@ function FlowApp() {
     await collapseDocumentRightRailIfOpen();
   }
 
+  function isGraphCanvasDisabled(graphPath: string): boolean {
+    if (graphPath === "") {
+      return false;
+    }
+    return graphTree?.graphs.some((graphNode) => graphNode.graphPath === graphPath && graphNode.canvasDisabled === true) ?? false;
+  }
+
+  function showHomeAfterDisabledGraphClose(graphPath: string): void {
+    if (graphPath === "" || !isGraphCanvasDisabled(graphPath)) {
+      return;
+    }
+    startTransition(() => setActiveSurface({ kind: "home" }));
+    setSelectedCanvasNodeId("");
+    setGraphCanvasData(null);
+    setGraphCanvasError("");
+  }
+
   async function closeDocumentThreadFrom(index: number): Promise<void> {
     await flushAllPendingSaves();
     // Panels own their editors; persist every panel being torn down before the
@@ -2003,6 +2167,9 @@ function FlowApp() {
       setSelectedDocumentId("");
       setSelectedDocumentOpenMode("right-rail");
       syncSelectedDocumentState(null);
+      if (activeSurface.kind === "graph") {
+        showHomeAfterDisabledGraphClose(activeSurface.graphPath);
+      }
       return;
     }
 
@@ -2389,6 +2556,8 @@ function FlowApp() {
   useEffect(() => {
     // Track the base for home saves: whatever the server last told us home is.
     homeUpdatedAtRef.current = graphTree?.home?.updatedAt ?? "";
+    homeRevisionRef.current = graphTree?.home?.revision ?? 0;
+    homeAcknowledgedRef.current = graphTree?.home;
 
     const next = createHomeFormState(graphTree?.home ?? null);
     const currentWorkspacePath = workspace?.workspacePath ?? "";
@@ -2401,7 +2570,12 @@ function FlowApp() {
     const forceReload = forceHomeReloadRef.current;
     forceHomeReloadRef.current = false;
 
-    if (
+    const pendingHome = forceReload ? undefined : pendingConflictsRef.current.home;
+    if (pendingHome?.kind === "home") {
+      const draft = pendingHome.localState;
+      homeFormStateRef.current = draft;
+      setHomeFormState(draft);
+    } else if (
       !workspaceChanged &&
       !forceReload &&
       activeHomeEditorRef().current !== null &&
@@ -2860,6 +3034,14 @@ function FlowApp() {
   const openDocumentInRightRailRef = useRef<(documentId: string, graphPath: string) => void>(() => {});
 
   function scheduleDocumentAutoSave(): void {
+    const activeDocumentID = selectedDocumentRef.current?.id ?? "";
+    if (activeDocumentID !== "" && hasPendingConflict(activeDocumentID)) {
+      if (documentAutoSaveTimerRef.current !== undefined) {
+        window.clearTimeout(documentAutoSaveTimerRef.current);
+        documentAutoSaveTimerRef.current = undefined;
+      }
+      return;
+    }
     const now = Date.now();
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
@@ -2875,13 +3057,20 @@ function FlowApp() {
       // live editor (awaiting its serialization) before snapshotting: a
       // keystroke can precede this save closely enough that the sync getters
       // still hold the previous body.
-      void (async () => {
+      const work = (async () => {
         await syncDocumentBodyFromActiveEditor();
         lastDocumentSaveAtRef.current = Date.now();
         if (selectedDocumentRef.current !== null) {
-          void handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
+          await handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
         }
       })();
+      documentAutoSaveWorkRef.current = work;
+      const clear = () => {
+        if (documentAutoSaveWorkRef.current === work) {
+          documentAutoSaveWorkRef.current = null;
+        }
+      };
+      void work.then(clear, clear);
     };
 
     if (now - lastDocumentSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
@@ -2896,6 +3085,13 @@ function FlowApp() {
   }
 
   function scheduleHomeAutoSave(): void {
+    if (hasPendingConflict("home")) {
+      if (homeAutoSaveTimerRef.current !== undefined) {
+        window.clearTimeout(homeAutoSaveTimerRef.current);
+        homeAutoSaveTimerRef.current = undefined;
+      }
+      return;
+    }
     const now = Date.now();
     if (homeAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(homeAutoSaveTimerRef.current);
@@ -2907,11 +3103,18 @@ function FlowApp() {
       // Rich-text changes are emitted by the editor on a trailing callback.
       // Read the live editor (awaiting its serialization) before snapshotting
       // so Home autosave cannot send the previous body.
-      void (async () => {
+      const work = (async () => {
         await syncHomeBodyFromEditor();
         lastHomeSaveAtRef.current = Date.now();
-        void handleSaveHomeContent(homeFormStateRef.current);
+        await handleSaveHomeContent(homeFormStateRef.current);
       })();
+      homeAutoSaveWorkRef.current = work;
+      const clear = () => {
+        if (homeAutoSaveWorkRef.current === work) {
+          homeAutoSaveWorkRef.current = null;
+        }
+      };
+      void work.then(clear, clear);
     };
 
     if (now - lastHomeSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
@@ -3180,7 +3383,9 @@ function FlowApp() {
 
   async function handleCloseContextPanel(): Promise<void> {
     await flushPendingDocumentSave();
+    const surfaceGraphPath = activeSurface.kind === "graph" ? activeSurface.graphPath : "";
     clearContextPanel();
+    showHomeAfterDisabledGraphClose(surfaceGraphPath);
   }
 
   function openDeleteDialog(target: DeleteDialogState): void {
@@ -4137,6 +4342,10 @@ function FlowApp() {
       return;
     }
 
+    // The root may fall back to another workspace below; persist pending edits
+    // into the current workspace before the switch.
+    await flushAllPendingSaves();
+
     try {
       setMutationError("");
       setSwitchingWorkspace(true);
@@ -4982,49 +5191,244 @@ function FlowApp() {
     }
   }
 
-  /**
-   * Reload a document whose save the store rejected because another writer had
-   * already committed. The rejected save is deliberately not retried: the
-   * content it carried was derived from the superseded copy, so re-sending it
-   * would revert the newer commit the guard just protected. The editor is
-   * reloaded from the server instead, and made the base for the next save.
-   */
-  async function reloadConflictedDocument(doc: DocumentResponse): Promise<void> {
-    try {
-      const reloaded = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(doc.id)}`);
-      setThreadDocumentsById((current) => (doc.id in current ? { ...current, [doc.id]: reloaded } : current));
-      if (selectedDocumentRef.current?.id === reloaded.id) {
-        // preserveFormState: false is the point — the form state was the stale
-        // copy, so it must be replaced by the server's content.
-        syncSelectedDocumentState(reloaded, { preserveFormState: false });
+  function hasPendingConflict(documentId: string): boolean {
+    return pendingConflictsRef.current[documentId] !== undefined;
+  }
+
+  function setPendingConflict(conflict: PendingConflict): void {
+    const next = { ...pendingConflictsRef.current, [conflict.documentId]: conflict };
+    pendingConflictsRef.current = next;
+    setPendingConflicts(next);
+    savePendingConflicts(workspacePathRef.current, next);
+  }
+
+  function clearPendingConflict(documentId: string): void {
+    if (pendingConflictsRef.current[documentId] === undefined) {
+      return;
+    }
+    const next = { ...pendingConflictsRef.current };
+    delete next[documentId];
+    pendingConflictsRef.current = next;
+    setPendingConflicts(next);
+    savePendingConflicts(workspacePathRef.current, next);
+  }
+
+  function setConflictBusy(documentId: string, busy: boolean): void {
+    setResolvingConflictIds((current) => {
+      if (busy) {
+        return { ...current, [documentId]: true };
       }
-      setGraphTree((current) => updateGraphTreeDocumentEntry(current, doc, reloaded));
-      setGraphCanvasData((current) => updateGraphCanvasDocumentEntry(current, doc, reloaded));
-      setMutationError(DOCUMENT_CONFLICT_MESSAGE);
-    } catch (reloadFailure) {
-      setMutationError(`${DOCUMENT_CONFLICT_MESSAGE} Reloading failed too: ${toErrorMessage(reloadFailure)}`);
+      const next = { ...current };
+      delete next[documentId];
+      return next;
+    });
+  }
+
+  function currentDocumentConflictInput(documentId: string): { doc: DocumentResponse; state: DocumentFormState } | null {
+    if (selectedDocumentRef.current?.id === documentId) {
+      return { doc: selectedDocumentRef.current, state: formStateRef.current };
+    }
+    const doc = threadDocumentsByIdRef.current[documentId];
+    if (doc !== undefined) {
+      return { doc, state: threadFormStatesRef.current[documentId] ?? createDocumentFormState(doc) };
+    }
+    const existing = pendingConflictsRef.current[documentId];
+    if (existing?.kind === "document" && existing.serverDocument !== undefined) {
+      return { doc: existing.serverDocument, state: existing.localState };
+    }
+    return null;
+  }
+
+  async function fetchDocumentSnapshot(documentId: string): Promise<DocumentSnapshot | null> {
+    try {
+      const snapshots = await loadDocumentSnapshots([documentId]);
+      return snapshots.find((snapshot) => snapshot.id === documentId) ?? null;
+    } catch {
+      return null;
     }
   }
 
-  /**
-   * Reload home after the store rejected its save as a stale-base conflict.
-   * Mirrors reloadConflictedDocument: the base is refreshed from the server and
-   * the editor content is replaced, so the next save is based on what is
-   * actually stored.
-   */
-  async function reloadConflictedHome(): Promise<void> {
+  function applyExternalDocument(reloaded: DocumentResponse, previous?: DocumentResponse): void {
+    const previousDoc = previous ?? currentDocumentConflictInput(reloaded.id)?.doc;
+    if ((reloaded.revision ?? 0) > 0) {
+      knownDocumentRevisionsRef.current.set(reloaded.id, reloaded.revision ?? 0);
+    }
+    const nextState = createDocumentFormState(reloaded);
+    setThreadDocumentsById((current) => (reloaded.id in current ? { ...current, [reloaded.id]: reloaded } : current));
+    if (reloaded.id in threadFormStatesRef.current) {
+      const nextThreadStates = { ...threadFormStatesRef.current, [reloaded.id]: nextState };
+      threadFormStatesRef.current = nextThreadStates;
+      setThreadFormStates(nextThreadStates);
+    }
+    if (selectedDocumentRef.current?.id === reloaded.id) {
+      syncSelectedDocumentState(reloaded, { preserveFormState: false });
+    }
+    if (previousDoc !== undefined) {
+      setGraphTree((current) => updateGraphTreeDocumentEntry(current, previousDoc, reloaded));
+      setGraphCanvasData((current) => updateGraphCanvasDocumentEntry(current, previousDoc, reloaded));
+    }
+  }
+
+  function applyExternalHome(reloadedHome: HomeResponse): void {
+    homeUpdatedAtRef.current = reloadedHome.updatedAt ?? "";
+    homeRevisionRef.current = reloadedHome.revision ?? 0;
+    homeAcknowledgedRef.current = reloadedHome;
+    const next = createHomeFormState(reloadedHome);
+    homeFormStateRef.current = next;
+    setHomeFormState(next);
+    setGraphTree((current) => (current === null ? current : { ...current, home: reloadedHome }));
+  }
+
+  async function queueDocumentConflict(
+    snapshot: DocumentSnapshot,
+    options?: { serverDocument?: DocumentResponse; state?: DocumentFormState },
+  ): Promise<void> {
+    const input = currentDocumentConflictInput(snapshot.id);
+    let serverDocument = options?.serverDocument;
+    if (serverDocument === undefined) {
+      try {
+        serverDocument = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(snapshot.id)}`);
+      } catch {
+        // Keep the conflict queued even if the external body cannot be loaded
+        // yet; a later poll or review retry can fill it in.
+      }
+    }
+    const localState = options?.state ?? input?.state;
+    if (localState === undefined) {
+      return;
+    }
+    const existing = pendingConflictsRef.current[snapshot.id];
+    const externalRevision = Math.max(snapshot.revision, serverDocument?.revision ?? 0);
+    const conflict: PendingDocumentConflict = {
+      kind: "document",
+      documentId: snapshot.id,
+      title: serverDocument?.title ?? input?.doc.title ?? localState.title,
+      externalRevision,
+      externalUpdatedAt: serverDocument?.updatedAt ?? snapshot.updatedAt,
+      serverDocument: serverDocument ?? (existing?.kind === "document" ? existing.serverDocument : undefined),
+      localState,
+    };
+    setPendingConflict(conflict);
+    if (selectedDocumentRef.current?.id === snapshot.id) {
+      if (documentAutoSaveTimerRef.current !== undefined) {
+        window.clearTimeout(documentAutoSaveTimerRef.current);
+        documentAutoSaveTimerRef.current = undefined;
+      }
+      setMutationError(DOCUMENT_CONFLICT_MESSAGE);
+    }
+  }
+
+  async function queueHomeConflict(
+    snapshot: DocumentSnapshot,
+    options?: { serverDocument?: HomeResponse; state?: HomeFormState },
+  ): Promise<void> {
+    let serverDocument = options?.serverDocument;
+    if (serverDocument === undefined) {
+      try {
+        serverDocument = await requestJSON<HomeResponse>("/api/home");
+      } catch {
+        // Keep the conflict queued even if the external body cannot be loaded.
+      }
+    }
+    const localState = options?.state ?? homeFormStateRef.current;
+    const existing = pendingConflictsRef.current.home;
+    const conflict: PendingConflict = {
+      kind: "home",
+      documentId: "home",
+      title: serverDocument?.title ?? homeAcknowledgedRef.current?.title ?? "Home",
+      externalRevision: Math.max(snapshot.revision, serverDocument?.revision ?? 0),
+      externalUpdatedAt: serverDocument?.updatedAt ?? snapshot.updatedAt,
+      serverDocument: serverDocument ?? (existing?.kind === "home" ? existing.serverDocument : undefined),
+      localState,
+    };
+    setPendingConflict(conflict);
+    if (homeAutoSaveTimerRef.current !== undefined) {
+      window.clearTimeout(homeAutoSaveTimerRef.current);
+      homeAutoSaveTimerRef.current = undefined;
+    }
+    setHomeMutationError(HOME_CONFLICT_MESSAGE);
+  }
+
+  async function handleExternalSnapshot(snapshot: DocumentSnapshot): Promise<void> {
+    if (!snapshot.exists) {
+      return;
+    }
+    if (snapshot.id === "home") {
+      const pendingHome = pendingConflictsRef.current.home;
+      if (pendingHome?.kind === "home") {
+        if (snapshot.revision > pendingHome.externalRevision) {
+          await queueHomeConflict(snapshot, { state: homeFormStateRef.current });
+        }
+        return;
+      }
+      const knownRevision = homeRevisionRef.current;
+      if (knownRevision <= 0) {
+        homeRevisionRef.current = snapshot.revision;
+        return;
+      }
+      if (snapshot.revision <= knownRevision) {
+        return;
+      }
+      if (homePayloadDiffers(homeAcknowledgedRef.current, homeFormStateRef.current)) {
+        await queueHomeConflict(snapshot);
+        return;
+      }
+      try {
+        const reloadedHome = await requestJSON<HomeResponse>("/api/home");
+        if (hasPendingConflict("home") || homePayloadDiffers(homeAcknowledgedRef.current, homeFormStateRef.current)) {
+          await queueHomeConflict(
+            { ...snapshot, revision: Math.max(snapshot.revision, reloadedHome.revision ?? 0), updatedAt: reloadedHome.updatedAt },
+            { serverDocument: reloadedHome },
+          );
+          return;
+        }
+        applyExternalHome(reloadedHome);
+      } catch {
+        // Polling is best-effort; the next tick retries.
+      }
+      return;
+    }
+
+    const pendingDocument = pendingConflictsRef.current[snapshot.id];
+    if (pendingDocument?.kind === "document") {
+      const state = currentDocumentConflictInput(snapshot.id)?.state ?? pendingDocument.localState;
+      if (snapshot.revision > pendingDocument.externalRevision) {
+        await queueDocumentConflict(snapshot, { state });
+      }
+      return;
+    }
+    const input = currentDocumentConflictInput(snapshot.id);
+    if (input === null) {
+      return;
+    }
+    const knownRevision = knownDocumentRevisionsRef.current.get(snapshot.id) ?? input.doc.revision ?? 0;
+    if (knownRevision <= 0) {
+      knownDocumentRevisionsRef.current.set(snapshot.id, snapshot.revision);
+      return;
+    }
+    if (snapshot.revision <= knownRevision) {
+      return;
+    }
+    if (documentFormStateIsDirty(input.doc, input.state)) {
+      await queueDocumentConflict(snapshot, { state: input.state });
+      return;
+    }
     try {
-      const reloadedHome = await requestJSON<HomeResponse>("/api/home");
-      homeUpdatedAtRef.current = reloadedHome.updatedAt ?? "";
-      const next = createHomeFormState(reloadedHome);
-      // Update the ref with the state so the graphTree sync effect (which
-      // preserves unsaved editor content) does not put the stale body back.
-      homeFormStateRef.current = next;
-      setHomeFormState(next);
-      setGraphTree((current) => (current === null ? current : { ...current, home: reloadedHome }));
-      setHomeMutationError(HOME_CONFLICT_MESSAGE);
-    } catch (reloadFailure) {
-      setHomeMutationError(`${HOME_CONFLICT_MESSAGE} Reloading failed too: ${toErrorMessage(reloadFailure)}`);
+      const reloaded = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(snapshot.id)}`);
+      const latestInput = currentDocumentConflictInput(snapshot.id);
+      if (latestInput === null) {
+        return;
+      }
+      if (hasPendingConflict(snapshot.id) || documentFormStateIsDirty(latestInput.doc, latestInput.state)) {
+        await queueDocumentConflict(
+          { ...snapshot, revision: Math.max(snapshot.revision, reloaded.revision ?? 0), updatedAt: reloaded.updatedAt },
+          { serverDocument: reloaded, state: latestInput.state },
+        );
+        return;
+      }
+      applyExternalDocument(reloaded, input.doc);
+    } catch {
+      // Polling is best-effort; the next tick retries.
     }
   }
 
@@ -5043,8 +5447,16 @@ function FlowApp() {
     return threadDocumentsByIdRef.current[document.id] ?? document;
   }
 
-  async function handleSaveDocument(doc: DocumentResponse, state: DocumentFormState, options?: { keepalive?: boolean }): Promise<void> {
+  async function handleSaveDocument(
+    doc: DocumentResponse,
+    state: DocumentFormState,
+    options?: { keepalive?: boolean; resolveConflict?: boolean; baseRevision?: number; baseUpdatedAt?: string; baseDocument?: DocumentResponse },
+  ): Promise<void> {
     const keepalive = options?.keepalive === true;
+    const resolveConflict = options?.resolveConflict === true;
+    if (!resolveConflict && hasPendingConflict(doc.id)) {
+      return;
+    }
 
     // Save only on a real update: when the whole payload equals the document
     // the server last acknowledged there is nothing to persist, so no request
@@ -5066,13 +5478,21 @@ function FlowApp() {
 
       // The copy this call captured predates anything the queue just committed,
       // so read the live snapshot for the base (and for link fallbacks) now.
-      const liveDocument = freshestDocumentSnapshot(doc);
+      const liveDocument = options?.baseDocument ?? (resolveConflict ? doc : freshestDocumentSnapshot(doc));
 
       // A flush can enqueue a save for content the previous queued save already
       // persisted. Dispatching it would either be a no-op or, with a stale
       // base, a false conflict — skip it.
       if (!documentFormStateIsDirty(liveDocument, state)) {
         return;
+      }
+
+      if (!keepalive && !resolveConflict) {
+        const snapshot = await fetchDocumentSnapshot(liveDocument.id);
+        if (snapshot !== null && snapshot.exists && snapshot.revision > (liveDocument.revision ?? 0)) {
+          await queueDocumentConflict(snapshot, { state });
+          return;
+        }
       }
 
       setSavingDocument(true);
@@ -5120,7 +5540,12 @@ function FlowApp() {
         // is the newest revision this client knows of — including the save that
         // just drained ahead of this one — and a successful save below refreshes
         // it through syncSelectedDocumentState.
-        payload.baseUpdatedAt = liveDocument.updatedAt ?? "";
+        const saveBaseRevision = options?.baseRevision ?? liveDocument.revision ?? 0;
+        const saveBaseUpdatedAt = options?.baseUpdatedAt ?? liveDocument.updatedAt ?? "";
+        payload.baseUpdatedAt = saveBaseUpdatedAt;
+        if (saveBaseRevision > 0) {
+          payload.baseRevision = saveBaseRevision;
+        }
 
         // Canonical editor save: send block JSON so the store keeps exactly what
         // the editor produced, with no markdown round-trip. Command bodies are
@@ -5143,6 +5568,9 @@ function FlowApp() {
               body: payloadJSON,
             });
 
+        if ((updatedDocument.revision ?? 0) > 0) {
+          knownDocumentRevisionsRef.current.set(updatedDocument.id, updatedDocument.revision ?? 0);
+        }
         if (selectedDocumentRef.current?.id === updatedDocument.id) {
           syncSelectedDocumentState(updatedDocument, { preserveFormState: true });
         }
@@ -5168,7 +5596,10 @@ function FlowApp() {
         if (!keepalive) void refreshCalendarDocumentList();
       } catch (mutationFailure) {
         if (isDocumentConflict(mutationFailure)) {
-          await reloadConflictedDocument(doc);
+          await queueDocumentConflict(
+            { id: doc.id, exists: true, revision: Math.max((liveDocument.revision ?? 0) + 1, 1), updatedAt: liveDocument.updatedAt },
+            { state },
+          );
         } else {
           setMutationError(toErrorMessage(mutationFailure));
         }
@@ -5188,8 +5619,16 @@ function FlowApp() {
     }
   }
 
-  async function handleSaveHomeContent(state: HomeFormState, options?: { keepalive?: boolean }): Promise<void> {
+  async function handleSaveHomeContent(
+    state: HomeFormState,
+    options?: { keepalive?: boolean; resolveConflict?: boolean; baseRevision?: number; baseUpdatedAt?: string },
+  ): Promise<void> {
     const keepalive = options?.keepalive === true;
+    const resolveConflict = options?.resolveConflict === true;
+    const saveWorkspacePath = workspacePathRef.current;
+    if (!resolveConflict && hasPendingConflict("home")) {
+      return;
+    }
 
     // Same exact-equality gate as document saves: skip only when the payload
     // equals the home the server last acknowledged (graphTree.home is refreshed
@@ -5205,6 +5644,14 @@ function FlowApp() {
         await previousSave;
       }
 
+      if (!keepalive && !resolveConflict) {
+        const snapshot = await fetchDocumentSnapshot("home");
+        if (snapshot !== null && snapshot.exists && snapshot.revision > homeRevisionRef.current) {
+          await queueHomeConflict(snapshot, { state });
+          return;
+        }
+      }
+
       setSavingHome(true);
       setHomeMutationError("");
 
@@ -5216,7 +5663,8 @@ function FlowApp() {
           ...(state.blocks !== undefined ? { blocks: state.blocks } : {}),
           // Declare the snapshot this save is based on so a home editor left open
           // across another writer's commit is rejected instead of reverting it.
-          baseUpdatedAt: homeUpdatedAtRef.current,
+          baseUpdatedAt: options?.baseUpdatedAt ?? homeUpdatedAtRef.current,
+          ...((options?.baseRevision ?? homeRevisionRef.current) > 0 ? { baseRevision: options?.baseRevision ?? homeRevisionRef.current } : {}),
         };
         const payloadJSON = JSON.stringify(homePayload);
         // In the desktop app, home saves bypass the HTTP layer and call the
@@ -5231,13 +5679,26 @@ function FlowApp() {
               body: payloadJSON,
             });
 
+        // A response from a save started in another workspace must never touch
+        // the newly selected workspace's Home state.
+        if (workspacePathRef.current !== saveWorkspacePath) {
+          return;
+        }
         homeUpdatedAtRef.current = updatedHome.updatedAt ?? "";
+        homeRevisionRef.current = updatedHome.revision ?? homeRevisionRef.current;
+        homeAcknowledgedRef.current = updatedHome;
         setGraphTree((current) => (current === null ? current : { ...current, home: updatedHome }));
         setLastSaveAt(Date.now());
         if (!keepalive) void refreshCalendarDocumentList();
       } catch (mutationFailure) {
+        if (workspacePathRef.current !== saveWorkspacePath) {
+          return;
+        }
         if (isDocumentConflict(mutationFailure)) {
-          await reloadConflictedHome();
+          await queueHomeConflict(
+            { id: "home", exists: true, revision: Math.max(homeRevisionRef.current + 1, 1), updatedAt: homeUpdatedAtRef.current || undefined },
+            { state },
+          );
         } else {
           setHomeMutationError(toErrorMessage(mutationFailure));
         }
@@ -5254,6 +5715,90 @@ function FlowApp() {
       if (homeSavePromiseRef.current === savePromise) {
         homeSavePromiseRef.current = null;
       }
+    }
+  }
+
+  async function resolveConflictKeepLocal(conflict: PendingConflict): Promise<void> {
+    const documentId = conflict.documentId;
+    setConflictBusy(documentId, true);
+    try {
+      const pendingBefore = pendingConflictsRef.current[documentId];
+      if (conflict.kind === "home") {
+        await handleSaveHomeContent(homeFormStateRef.current, {
+          resolveConflict: true,
+          baseRevision: conflict.externalRevision,
+          baseUpdatedAt: conflict.externalUpdatedAt,
+        });
+        if (pendingConflictsRef.current[documentId] === pendingBefore) {
+          clearPendingConflict(documentId);
+          setHomeMutationError("");
+        }
+        return;
+      }
+
+      const targetDocument = conflict.serverDocument
+        ?? (selectedDocumentRef.current?.id === documentId ? selectedDocumentRef.current : threadDocumentsByIdRef.current[documentId]);
+      if (targetDocument === undefined) {
+        setMutationError("Cannot save the local draft because the document is not available. Reload the workspace and try again.");
+        return;
+      }
+      const localDraft = selectedDocumentRef.current?.id === documentId
+        ? formStateRef.current
+        : (threadFormStatesRef.current[documentId] ?? conflict.localState);
+      await handleSaveDocument(targetDocument, localDraft, {
+        resolveConflict: true,
+        baseRevision: conflict.externalRevision,
+        baseUpdatedAt: conflict.externalUpdatedAt,
+        baseDocument: targetDocument,
+      });
+      if (pendingConflictsRef.current[documentId] === pendingBefore) {
+        clearPendingConflict(documentId);
+        if (selectedDocumentRef.current?.id === documentId) {
+          setMutationError("");
+        }
+      }
+    } finally {
+      setConflictBusy(documentId, false);
+    }
+  }
+
+  async function resolveConflictUseExternal(conflict: PendingConflict): Promise<void> {
+    const documentId = conflict.documentId;
+    setConflictBusy(documentId, true);
+    try {
+      if (conflict.kind === "home") {
+        let external = conflict.serverDocument;
+        if (external === undefined) {
+          try {
+            external = await requestJSON<HomeResponse>("/api/home");
+          } catch (failure) {
+            setHomeMutationError(toErrorMessage(failure));
+            return;
+          }
+        }
+        clearPendingConflict(documentId);
+        applyExternalHome(external);
+        setHomeMutationError("");
+        return;
+      }
+
+      const previousDocument = currentDocumentConflictInput(documentId)?.doc;
+      let external = conflict.serverDocument;
+      if (external === undefined) {
+        try {
+          external = await requestJSON<DocumentResponse>(`/api/documents/${encodeURIComponent(documentId)}`);
+        } catch (failure) {
+          setMutationError(toErrorMessage(failure));
+          return;
+        }
+      }
+      clearPendingConflict(documentId);
+      applyExternalDocument(external, previousDocument);
+      if (selectedDocumentRef.current?.id === documentId) {
+        setMutationError("");
+      }
+    } finally {
+      setConflictBusy(documentId, false);
     }
   }
 
@@ -6327,6 +6872,15 @@ function FlowApp() {
     await syncDocumentBodyFromActiveEditor();
     await syncHomeBodyFromEditor();
 
+    // A debounced autosave may already be running (its sync step or its
+    // network save). Wait for it too, so a workspace switch cannot swap the
+    // backend root while an old-workspace save is still in flight and let that
+    // save land in the new workspace.
+    const pendingAutoSaveWork = [homeAutoSaveWorkRef.current, documentAutoSaveWorkRef.current]
+      .filter((work): work is Promise<void> => work !== null);
+    const pendingHomeSave = homeSavePromiseRef.current;
+    const pendingDocumentSave = documentSavePromiseRef.current;
+
     const promises: Promise<void>[] = [];
     if (documentAutoSaveTimerRef.current !== undefined) {
       window.clearTimeout(documentAutoSaveTimerRef.current);
@@ -6368,8 +6922,15 @@ function FlowApp() {
         promises.push(handleSaveDocument(doc, state));
       }
     }
-    if (promises.length > 0) {
-      await Promise.all(promises);
+    const awaited = new Set<Promise<void>>([...promises, ...pendingAutoSaveWork]);
+    if (pendingHomeSave !== null) {
+      awaited.add(pendingHomeSave);
+    }
+    if (pendingDocumentSave !== null) {
+      awaited.add(pendingDocumentSave);
+    }
+    if (awaited.size > 0) {
+      await Promise.all(awaited);
     }
   }
 
@@ -6506,6 +7067,20 @@ function FlowApp() {
     );
   }
 
+  const errorNotifications: ErrorNotification[] = [];
+  if (error !== "") {
+    errorNotifications.push({ id: "workspace-error", message: error, onDismiss: () => setError("") });
+  }
+  if (panelError !== "") {
+    errorNotifications.push({ id: "panel-error", message: panelError, onDismiss: () => setPanelError("") });
+  }
+  if (mutationError !== "") {
+    errorNotifications.push({ id: "mutation-error", message: mutationError, onDismiss: () => setMutationError("") });
+  }
+  if (homeMutationError !== "") {
+    errorNotifications.push({ id: "home-error", message: homeMutationError, onDismiss: () => setHomeMutationError("") });
+  }
+
   return (
     <SidebarProvider
       id="flow-sidebar-provider"
@@ -6517,7 +7092,6 @@ function FlowApp() {
     >
       {/* The viewport bridge itself lives inside the lazy canvas chunk; the
           ref and callback below are its only touchpoints in App. */}
-      {error !== "" ? <p className="status-line status-line-error">{error}</p> : null}
       <AppSidebar
         onResizeMouseDown={handleLeftSidebarMouseDown}
         topContent={<WorkspaceSelectorPanel workspace={workspace} switchingWorkspace={switchingWorkspace} actions={sidebarNavigationActions} />}
@@ -6575,6 +7149,7 @@ function FlowApp() {
         <WorkspaceHeader
           workspaceSurfaceSection={workspaceSurfaceSection}
           selectedGraphPath={selectedGraphPath}
+          selectedDocumentFileName={selectedDocument === null ? "" : fileNameFromPath(selectedDocument.path)}
           graphTree={graphTree}
           onNavigateGraph={handleSelectGraph}
           rightPanelTab={rightPanelTab}
@@ -6776,6 +7351,17 @@ function FlowApp() {
         pending={renamePending}
         actions={renameDialogActions}
       />
+      <ConflictReviewPanel
+        conflicts={Object.values(pendingConflicts)}
+        busyIds={resolvingConflictIds}
+        onKeepLocal={(conflict) => {
+          void resolveConflictKeepLocal(conflict);
+        }}
+        onUseExternal={(conflict) => {
+          void resolveConflictUseExternal(conflict);
+        }}
+      />
+      <ErrorNotificationStack notifications={errorNotifications} />
     </SidebarProvider>
   );
 }
