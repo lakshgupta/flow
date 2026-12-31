@@ -274,16 +274,25 @@ export class PdfReader {
 
   /** Load the file and lay out its pages (lazily rendered). */
   async open(): Promise<void> {
+    let pdf: PDFDocumentProxy
     try {
       const pdfjs = await loadPdfjs()
+      if (this.destroyed) return
       this.pdfjs = pdfjs
-      this.pdf = await pdfjs.getDocument({ url: this.options.url }).promise
+      pdf = await pdfjs.getDocument({ url: this.options.url }).promise
     } catch (error) {
+      if (this.destroyed) return
       this.options.onError?.(error instanceof Error ? error.message : 'The PDF could not be read.')
       return
     }
-    if (this.destroyed) return
-    this.options.onPageCount?.(this.pdf.numPages)
+    // destroy() can run while the document is still loading; release the proxy
+    // immediately instead of leaving it alive with no reader attached.
+    if (this.destroyed) {
+      void pdf.destroy()
+      return
+    }
+    this.pdf = pdf
+    this.options.onPageCount?.(pdf.numPages)
     await this.layoutPages()
   }
 

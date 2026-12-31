@@ -19,14 +19,41 @@ const (
 	writeRetryMaxDelay  = 250 * time.Millisecond
 )
 
+type writeLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // writeLocks serializes writers per database path inside this process, so two
 // concurrent saves in one process queue behind each other instead of racing for
-// the WAL write lock. Cross-process overlap is handled by retryWrite.
-var writeLocks sync.Map // database path -> *sync.Mutex
+// the WAL write lock. Cross-process overlap is handled by retryWrite. Entries
+// are reference-counted and removed after the last writer unlocks, so switching
+// workspaces does not grow the map without bound.
+var (
+	writeLocksMu sync.Mutex
+	writeLocks   = map[string]*writeLockEntry{}
+)
 
-func writeLockFor(path string) *sync.Mutex {
-	lock, _ := writeLocks.LoadOrStore(path, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+func lockWrite(path string) func() {
+	writeLocksMu.Lock()
+	entry := writeLocks[path]
+	if entry == nil {
+		entry = &writeLockEntry{}
+		writeLocks[path] = entry
+	}
+	entry.refs++
+	writeLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		writeLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && writeLocks[path] == entry {
+			delete(writeLocks, path)
+		}
+		writeLocksMu.Unlock()
+	}
 }
 
 // retryWrite runs a transactional write, retrying while SQLite reports the

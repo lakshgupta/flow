@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -498,9 +499,9 @@ func (backend Backend) UploadFileFromLocalPath(localURI string, documentPath str
 		return "", fmt.Errorf("decode local URI path %q: %w", parsedURI.EscapedPath(), decodeErr)
 	}
 
-	content, readErr := os.ReadFile(filePath)
+	content, readErr := readLocalAssetFile(filePath)
 	if readErr != nil {
-		return "", fmt.Errorf("read local file %q: %w", filePath, readErr)
+		return "", readErr
 	}
 
 	fileName := filepath.Base(filePath)
@@ -542,9 +543,9 @@ func (backend Backend) CreateGraphFileNoteFromPath(localURI string, graphPath st
 		return GraphFileNoteResponse{}, fmt.Errorf("decode local URI path %q: %w", parsedURI.EscapedPath(), decodeErr)
 	}
 
-	content, readErr := os.ReadFile(filePath)
+	content, readErr := readLocalAssetFile(filePath)
 	if readErr != nil {
-		return GraphFileNoteResponse{}, fmt.Errorf("read local file %q: %w", filePath, readErr)
+		return GraphFileNoteResponse{}, readErr
 	}
 
 	originalFileName := filepath.Base(filePath)
@@ -628,6 +629,25 @@ func noteBodyForAsset(assetURL string, title string, extension string) string {
 		return fmt.Sprintf("![%s](%s)\n", title, assetURL)
 	}
 	return fmt.Sprintf("[%s](%s)\n", title, assetURL)
+}
+
+// readLocalAssetFile reads a dropped local file with a hard size limit so a
+// large drag-and-drop cannot load an unbounded file into memory.
+func readLocalAssetFile(filePath string) ([]byte, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("read local file %q: %w", filePath, err)
+	}
+	defer file.Close()
+
+	content, err := io.ReadAll(io.LimitReader(file, workspace.MaxUploadedAssetBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read local file %q: %w", filePath, err)
+	}
+	if len(content) > workspace.MaxUploadedAssetBytes {
+		return nil, workspace.ErrAssetTooLarge
+	}
+	return content, nil
 }
 
 // writeUploadedFile persists file content to the workspace asset directory and

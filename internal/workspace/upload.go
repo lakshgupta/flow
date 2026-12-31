@@ -21,6 +21,13 @@ var ErrInvalidAssetPath = errors.New("documentPath is invalid")
 // store nor on disk.
 var ErrAssetNotFound = errors.New("asset not found")
 
+// MaxUploadedAssetBytes bounds one uploaded file so a request can never make
+// the server hold an unbounded byte slice in memory.
+const MaxUploadedAssetBytes = 64 << 20
+
+// ErrAssetTooLarge reports an upload above MaxUploadedAssetBytes.
+var ErrAssetTooLarge = fmt.Errorf("uploaded file is too large; maximum size is %d MiB", MaxUploadedAssetBytes>>20)
+
 // ResolveAssetDir returns the absolute directory and the relative-to-flow
 // directory for storing an uploaded asset. When documentPath is non-empty the
 // asset is placed alongside the referenced document; otherwise it lands in
@@ -146,6 +153,9 @@ func SaveAsset(root Root, relativeDir string, fileName string, content []byte, d
 	if err := ValidateFileName(fileName); err != nil {
 		return UploadedAsset{}, err
 	}
+	if len(content) > MaxUploadedAssetBytes {
+		return UploadedAsset{}, ErrAssetTooLarge
+	}
 
 	database, err := openFlowStore(root.FlowPath)
 	if err != nil {
@@ -258,9 +268,12 @@ func SaveUploadedAsset(root Root, fileName string, content io.Reader, documentPa
 		return UploadedAsset{}, err
 	}
 
-	bytes, err := io.ReadAll(content)
+	bytes, err := io.ReadAll(io.LimitReader(content, MaxUploadedAssetBytes+1))
 	if err != nil {
 		return UploadedAsset{}, fmt.Errorf("read uploaded content: %w", err)
+	}
+	if len(bytes) > MaxUploadedAssetBytes {
+		return UploadedAsset{}, ErrAssetTooLarge
 	}
 
 	return SaveAsset(root, assetRelativeDir, fileName, bytes, documentIDForAssetPath(root.FlowPath, documentPath))

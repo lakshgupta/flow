@@ -628,6 +628,10 @@ export function GraphCanvasOverlayNodes({
   // (a new callback per viewport frame would re-render every memoized row).
   const rfViewportRef = useRef(rfViewport);
   rfViewportRef.current = rfViewport;
+  // Window listeners installed for an active resize drag; released when the
+  // drag ends or when the overlay unmounts mid-drag.
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
 
   const handleDraftTitleChange = useCallback((nodeId: string, value: string) => {
     setDraftTitles((current) => ({ ...current, [nodeId]: value }));
@@ -775,16 +779,23 @@ export function GraphCanvasOverlayNodes({
       controller.actions.onNodeResizePreview(session.nodeId, nextWidth, nextHeight, positionChanged ? nextPosition : undefined);
     };
 
-    const finishResize = (): void => {
+    const cleanup = (): void => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", finishResize);
       window.removeEventListener("pointercancel", finishResize as any);
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
+    };
+
+    const finishResize = (): void => {
+      cleanup();
 
       const session = resizeSessionRef.current;
       const positionChanged = session.nextPosition.x !== session.startPosition.x || session.nextPosition.y !== session.startPosition.y;
       controller.actions.onNodeResizeCommit(session.nodeId, session.nextWidth, session.nextHeight, positionChanged ? session.nextPosition : undefined);
     };
 
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", finishResize);
     window.addEventListener("pointercancel", finishResize as any);

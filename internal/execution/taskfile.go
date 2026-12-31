@@ -149,7 +149,9 @@ func (registry *RunRegistry) Unsubscribe(channel <-chan string) {
 	defer registry.mu.Unlock()
 	for index, existing := range registry.subscribers {
 		if existing == channel {
-			registry.subscribers = append(registry.subscribers[:index], registry.subscribers[index+1:]...)
+			copy(registry.subscribers[index:], registry.subscribers[index+1:])
+			registry.subscribers[len(registry.subscribers)-1] = nil
+			registry.subscribers = registry.subscribers[:len(registry.subscribers)-1]
 			return
 		}
 	}
@@ -209,15 +211,22 @@ func (registry *RunRegistry) finish(record *taskRunRecord, status TaskRunStatus,
 	record.run.Duration = now.Sub(record.run.StartedAt)
 	record.run.Status = status
 	record.run.ExitCode = exitCode
-	record.run.Output = record.buf.String()
+	if record.buf != nil {
+		record.run.Output = record.buf.String()
+	}
 	if runErr != nil {
 		record.run.Error = runErr.Error()
 	}
+	cancel := record.cancel
+	record.buf = nil
 	record.ctx = nil
 	record.cancel = nil
 	terminal := record.run
 	registry.mu.Unlock()
 
+	if cancel != nil {
+		cancel()
+	}
 	if options.OnComplete != nil {
 		options.OnComplete(terminal)
 	}
@@ -250,6 +259,15 @@ func (registry *RunRegistry) pruneTerminalRunsLocked() {
 	}
 }
 
+// snapshot returns the record's current state. The caller must hold registry.mu.
+func (record *taskRunRecord) snapshot() TaskRun {
+	snapshot := record.run
+	if record.buf != nil {
+		snapshot.Output = record.buf.String()
+	}
+	return snapshot
+}
+
 // Snapshot returns the current state of a run by id.
 func (registry *RunRegistry) Snapshot(runID string) (TaskRun, bool) {
 	registry.mu.Lock()
@@ -258,9 +276,7 @@ func (registry *RunRegistry) Snapshot(runID string) (TaskRun, bool) {
 	if !ok {
 		return TaskRun{}, false
 	}
-	snapshot := record.run
-	snapshot.Output = record.buf.String()
-	return snapshot, true
+	return record.snapshot(), true
 }
 
 // ActiveRunForCommand returns the currently running run of a command node, if
@@ -281,9 +297,7 @@ func (registry *RunRegistry) ActiveRunForCommand(commandID string) (TaskRun, boo
 	if latestID == "" {
 		return TaskRun{}, false
 	}
-	snapshot := registry.runs[latestID].run
-	snapshot.Output = registry.runs[latestID].buf.String()
-	return snapshot, true
+	return registry.runs[latestID].snapshot(), true
 }
 
 // CancelRun aborts a running task: it cancels the run's context (the executor
@@ -339,9 +353,7 @@ func (registry *RunRegistry) LatestTerminalRunForCommand(commandID string) (Task
 	if latest == nil {
 		return TaskRun{}, false
 	}
-	snapshot := latest.run
-	snapshot.Output = latest.buf.String()
-	return snapshot, true
+	return latest.snapshot(), true
 }
 
 // synchronizedWriter serializes writes to a caller-supplied writer. A run's
@@ -377,27 +389,91 @@ func (writer *notifyingWriter) Write(p []byte) (int, error) {
 }
 
 // cappedBuffer is a concurrency-safe writer that keeps the output tail up to
-// limit bytes.
+// limit bytes. It stores the tail in a ring so a large output chunk never
+// leaves an oversized backing array attached to the run.
 type cappedBuffer struct {
 	mu    sync.Mutex
 	buf   []byte
+	start int
+	size  int
 	limit int
 }
 
 func (buffer *cappedBuffer) Write(p []byte) (int, error) {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
-	buffer.buf = append(buffer.buf, p...)
-	if overflow := len(buffer.buf) - buffer.limit; overflow > 0 {
-		buffer.buf = buffer.buf[overflow:]
+
+	limit := buffer.limit
+	if limit <= 0 || len(p) == 0 {
+		return len(p), nil
 	}
+
+	if len(p) >= limit {
+		buffer.buf = make([]byte, limit)
+		copy(buffer.buf, p[len(p)-limit:])
+		buffer.start = 0
+		buffer.size = limit
+		return len(p), nil
+	}
+
+	needed := buffer.size + len(p)
+	if needed > limit {
+		needed = limit
+	}
+	if len(buffer.buf) < needed {
+		newCapacity := len(buffer.buf) * 2
+		if newCapacity < needed {
+			newCapacity = needed
+		}
+		if newCapacity < 4096 {
+			newCapacity = 4096
+		}
+		if newCapacity > limit {
+			newCapacity = limit
+		}
+		grown := make([]byte, newCapacity)
+		if buffer.size > 0 {
+			first := min(buffer.size, len(buffer.buf)-buffer.start)
+			copy(grown, buffer.buf[buffer.start:buffer.start+first])
+			if first < buffer.size {
+				copy(grown[first:], buffer.buf[:buffer.size-first])
+			}
+		}
+		buffer.buf = grown
+		buffer.start = 0
+	}
+
+	capacity := len(buffer.buf)
+	if buffer.size+len(p) > capacity {
+		overflow := buffer.size + len(p) - capacity
+		buffer.start = (buffer.start + overflow) % capacity
+		buffer.size -= overflow
+	}
+
+	writeAt := (buffer.start + buffer.size) % capacity
+	first := min(len(p), capacity-writeAt)
+	copy(buffer.buf[writeAt:], p[:first])
+	if first < len(p) {
+		copy(buffer.buf, p[first:])
+	}
+	buffer.size += len(p)
 	return len(p), nil
 }
 
 func (buffer *cappedBuffer) String() string {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
-	return string(buffer.buf)
+
+	if buffer.size == 0 {
+		return ""
+	}
+	out := make([]byte, buffer.size)
+	first := min(buffer.size, len(buffer.buf)-buffer.start)
+	copy(out, buffer.buf[buffer.start:buffer.start+first])
+	if first < buffer.size {
+		copy(out[first:], buffer.buf[:buffer.size-first])
+	}
+	return string(out)
 }
 
 // SplitOutputSection splits a command-node body at the reserved

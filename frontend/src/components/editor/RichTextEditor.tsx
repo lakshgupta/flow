@@ -26,6 +26,7 @@ import { createFlowEditorTools } from './editorTools'
 import type { BlockPinController } from './blocktools/BlockPinTune'
 import { loadPinnedBlockIds, pinBlock, unpinBlock } from '../../lib/api'
 import { documentBlocksContentKey } from '../../lib/saveGate'
+import { openExternalLink } from '../../lib/openExternalLink'
 import {
   clearBlockScrollTarget,
   currentBlockScrollTarget,
@@ -66,26 +67,6 @@ import type { ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
  *   - Autosave echoes are skipped (lastEmittedRef) so external pushes never
  *     clobber live typing.
  */
-
-/** Open an external URL in the system browser.
- *  In Wails desktop mode, `window.runtime.BrowserOpenURL` opens the URL in the
- *  user's default browser. In browser mode, a temporary <a> click is used. */
-function openExternalLink(href: string) {
-  const runtime = typeof window !== 'undefined'
-    ? (window as unknown as Record<string, unknown>).runtime as Record<string, ((url: string) => void) | undefined> | undefined
-    : undefined
-  if (typeof runtime?.BrowserOpenURL === 'function') {
-    runtime.BrowserOpenURL(href)
-    return
-  }
-  const a = document.createElement('a')
-  a.href = href
-  a.target = '_blank'
-  a.rel = 'noopener noreferrer'
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-}
 
 /** Extract file paths/URIs from a text/html string. Some Linux file
  *  managers (e.g. Nautilus) provide the drop data as HTML. */

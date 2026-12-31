@@ -138,6 +138,37 @@ import type {
 import "./styles.css";
 
 type RightPanelTab = "calendar" | "info" | "search" | "home" | "violations";
+
+/** Fetch a zip export and save it through a temporary object URL. */
+async function downloadZip(url: string, fileName: string): Promise<void> {
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/zip" },
+  });
+
+  if (!response.ok) {
+    let message = `${response.status} ${response.statusText}`;
+    try {
+      const payload = (await response.json()) as { error?: string };
+      if (payload.error) {
+        message = payload.error;
+      }
+    } catch {
+      // Ignore non-JSON error bodies.
+    }
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+  const objectURL = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectURL;
+  anchor.download = fileName;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectURL);
+}
 type DocumentOpenMode = "center" | "right-rail";
 type CenterDocumentSidePanelMode = "hidden" | "properties";
 type RenameDialogState =
@@ -4318,33 +4349,7 @@ function FlowApp() {
   async function handleDownloadWorkspaceData(): Promise<void> {
     try {
       clearMutationFeedback();
-      const response = await fetch("/api/workspace/download", {
-        method: "GET",
-        headers: { Accept: "application/zip" },
-      });
-
-      if (!response.ok) {
-        let message = `${response.status} ${response.statusText}`;
-        try {
-          const payload = (await response.json()) as { error?: string };
-          if (payload.error) {
-            message = payload.error;
-          }
-        } catch {
-          // Ignore non-JSON error bodies.
-        }
-        throw new Error(message);
-      }
-
-      const blob = await response.blob();
-      const objectURL = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = objectURL;
-      anchor.download = "workspace.zip";
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(objectURL);
+      await downloadZip("/api/workspace/download", "workspace.zip");
       setMutationSuccess("Workspace zip downloaded.");
     } catch (downloadError) {
       setMutationError(toErrorMessage(downloadError));
@@ -5091,33 +5096,10 @@ function FlowApp() {
   async function handleSidebarDownloadGraph(graphPath: string): Promise<void> {
     try {
       clearMutationFeedback();
-      const response = await fetch(`/api/graphs/${encodeURIComponent(graphPath)}/download`, {
-        method: "GET",
-        headers: { Accept: "application/zip" },
-      });
-
-      if (!response.ok) {
-        let message = `${response.status} ${response.statusText}`;
-        try {
-          const payload = (await response.json()) as { error?: string };
-          if (payload.error) {
-            message = payload.error;
-          }
-        } catch {
-          // Ignore non-JSON error bodies.
-        }
-        throw new Error(message);
-      }
-
-      const blob = await response.blob();
-      const objectURL = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = objectURL;
-      anchor.download = `${graphPath.replaceAll("/", "-") || "graph"}.zip`;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(objectURL);
+      await downloadZip(
+        `/api/graphs/${encodeURIComponent(graphPath)}/download`,
+        `${graphPath.replaceAll("/", "-") || "graph"}.zip`,
+      );
       setMutationSuccess(`Downloaded ${graphPath} as zip.`);
     } catch (downloadError) {
       setMutationError(toErrorMessage(downloadError));
@@ -6101,7 +6083,7 @@ function FlowApp() {
 
   function clearEdgeClickTimer(): void {
     if (edgeClickTimerRef.current !== null) {
-      window.window.clearTimeout(edgeClickTimerRef.current);
+      window.clearTimeout(edgeClickTimerRef.current);
       edgeClickTimerRef.current = null;
     }
   }

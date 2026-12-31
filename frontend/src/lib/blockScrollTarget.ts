@@ -8,36 +8,24 @@
  * held here and consumed by whichever editor renders the matching document.
  */
 
+import { createPendingTargetStore } from './pendingTargetStore'
+
 export type BlockScrollTarget = {
   documentId: string
   blockId: string
 }
 
 const TARGET_TTL_MS = 10_000
-
-let pending: BlockScrollTarget | null = null
-let expiryTimer: number | undefined
-const listeners = new Set<(target: BlockScrollTarget | null) => void>()
-
-function notify(): void {
-  for (const listener of listeners) listener(pending)
-}
+const store = createPendingTargetStore<BlockScrollTarget>(TARGET_TTL_MS)
 
 /** Ask the editor for `documentId` to reveal `blockId` once it has rendered. */
 export function requestBlockScroll(documentId: string, blockId: string): void {
-  pending = { documentId, blockId }
-  if (expiryTimer !== undefined) window.clearTimeout(expiryTimer)
-  expiryTimer = window.setTimeout(() => {
-    pending = null
-    expiryTimer = undefined
-    notify()
-  }, TARGET_TTL_MS)
-  notify()
+  store.request({ documentId, blockId })
 }
 
 /** The request still waiting to be consumed, if any. */
 export function currentBlockScrollTarget(): BlockScrollTarget | null {
-  return pending
+  return store.current()
 }
 
 /**
@@ -46,24 +34,15 @@ export function currentBlockScrollTarget(): BlockScrollTarget | null {
  */
 export function clearBlockScrollTarget(documentId?: string, blockId?: string): void {
   if (documentId !== undefined && blockId !== undefined) {
-    if (pending === null || pending.documentId !== documentId || pending.blockId !== blockId) {
-      return
-    }
+    store.clear((pending) => pending.documentId === documentId && pending.blockId === blockId)
+    return
   }
-  pending = null
-  if (expiryTimer !== undefined) {
-    window.clearTimeout(expiryTimer)
-    expiryTimer = undefined
-  }
-  notify()
+  store.clear()
 }
 
 /** Subscribe to request/clear events; returns an unsubscribe function. */
 export function subscribeBlockScrollTarget(
   listener: (target: BlockScrollTarget | null) => void,
 ): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  return store.subscribe(listener)
 }

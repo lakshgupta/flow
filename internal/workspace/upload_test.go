@@ -171,6 +171,21 @@ func TestUploadInlinesBytesWithoutWritingToDisk(t *testing.T) {
 	}
 }
 
+func TestUploadedAssetSizeLimitIsEnforced(t *testing.T) {
+	root, err := ResolveLocal(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolveLocal() error = %v", err)
+	}
+	content := bytes.Repeat([]byte("x"), MaxUploadedAssetBytes+1)
+
+	if _, err := SaveAsset(root, "data/uploads", "big.bin", content, ""); !errors.Is(err, ErrAssetTooLarge) {
+		t.Fatalf("SaveAsset() error = %v, want ErrAssetTooLarge", err)
+	}
+	if _, err := SaveUploadedAsset(root, "big.bin", bytes.NewReader(content), ""); !errors.Is(err, ErrAssetTooLarge) {
+		t.Fatalf("SaveUploadedAsset() error = %v, want ErrAssetTooLarge", err)
+	}
+}
+
 // listDataFiles returns every file under `data/`, `.flow`-relatively, sorted.
 func listDataFiles(t *testing.T, flowPath string) []string {
 	t.Helper()

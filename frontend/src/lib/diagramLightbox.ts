@@ -7,6 +7,7 @@
  * block.
  */
 
+import { canvasWheelZoomStep } from "./canvasZoom";
 import {
   fitPreviewTransform,
   panPreview,
@@ -18,12 +19,6 @@ export type DiagramLightboxOptions = {
   /** Accessible name for the dialog. */
   label?: string;
 };
-
-/** Wheel-step normalization mirrored from the canvas zoom helper. */
-function wheelZoomFactor(deltaY: number, deltaMode: number): number {
-  const step = deltaMode === 1 ? 0.05 : deltaMode ? 1 : 0.002;
-  return Math.pow(2, -deltaY * step);
-}
 
 /**
  * Open `sourceSvg` in a modal that fits it to the viewport and supports zoom
@@ -137,7 +132,7 @@ export function openDiagramLightbox(
       const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const next = zoomPreviewAroundPoint(
         transform,
-        wheelZoomFactor(event.deltaY, event.deltaMode),
+        Math.pow(2, -event.deltaY * canvasWheelZoomStep(event.deltaMode)),
         point,
       );
       if (next === transform) return;

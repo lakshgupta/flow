@@ -42,9 +42,8 @@ type Attachment struct {
 // the stored bytes and size are kept, so a metadata-only re-record cannot
 // silently erase an asset that is already inlined.
 func (s *Store) RecordAttachment(attachment Attachment) (Attachment, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWrite(func() (Attachment, error) { return s.recordAttachment(attachment) })
 }
@@ -185,9 +184,8 @@ func (s *Store) RepathAttachments(moves map[string]string) error {
 		return nil
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error { return s.repathAttachments(moves) })
 }

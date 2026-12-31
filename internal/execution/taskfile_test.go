@@ -510,6 +510,70 @@ func TestRunRegistryPrunesOldTerminalRuns(t *testing.T) {
 	}
 }
 
+func TestCappedBufferKeepsOnlyTailWithBoundedStorage(t *testing.T) {
+	t.Parallel()
+
+	buffer := &cappedBuffer{limit: 1024}
+	if _, err := buffer.Write(bytes.Repeat([]byte("a"), 1100)); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if _, err := buffer.Write([]byte("TAIL")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	want := strings.Repeat("a", 1020) + "TAIL"
+	if got := buffer.String(); got != want {
+		t.Fatalf("String() = %q, want the last 1024 bytes", got)
+	}
+	if cap(buffer.buf) > buffer.limit {
+		t.Fatalf("cap(buffer.buf) = %d, want <= %d", cap(buffer.buf), buffer.limit)
+	}
+
+	big := bytes.Repeat([]byte("Z"), 1<<20)
+	if _, err := buffer.Write(big); err != nil {
+		t.Fatalf("Write(big) error = %v", err)
+	}
+	if cap(buffer.buf) > buffer.limit {
+		t.Fatalf("cap(buffer.buf) after big write = %d, want <= %d", cap(buffer.buf), buffer.limit)
+	}
+	if got := buffer.String(); got != strings.Repeat("Z", buffer.limit) {
+		t.Fatal("String() after big write did not keep the bounded tail")
+	}
+
+	small := &cappedBuffer{limit: 10}
+	for _, chunk := range []string{"abc", "def", "ghij", "k"} {
+		if _, err := small.Write([]byte(chunk)); err != nil {
+			t.Fatalf("Write(%q) error = %v", chunk, err)
+		}
+	}
+	if got := small.String(); got != "bcdefghijk" {
+		t.Fatalf("String() after wraparound = %q, want bcdefghijk", got)
+	}
+}
+
+func TestRunRegistryTerminalRunReleasesBufferAndCancels(t *testing.T) {
+	t.Parallel()
+
+	registry := NewRunRegistry()
+	record, runID := registry.start("cmd-release", "default", 0)
+	runCtx := record.ctx
+
+	if _, err := record.buf.Write([]byte("captured output")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	registry.finish(record, TaskRunStatusSuccess, 0, nil, TaskRunOptions{})
+
+	if record.buf != nil {
+		t.Fatal("terminal run kept its capped buffer; want it released after the snapshot")
+	}
+	if runCtx == nil || runCtx.Err() == nil {
+		t.Fatal("terminal run context was not cancelled")
+	}
+	snapshot, ok := registry.Snapshot(runID)
+	if !ok || snapshot.Output != "captured output" {
+		t.Fatalf("Snapshot() = %#v, %v; want captured output", snapshot, ok)
+	}
+}
+
 func TestRunTaskfileTaskInvokesOnComplete(t *testing.T) {
 	t.Parallel()
 

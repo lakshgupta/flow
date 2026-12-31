@@ -26,6 +26,27 @@ import (
 	"github.com/lex/flow/internal/workspace"
 )
 
+type repeatingReader struct{}
+
+func (repeatingReader) Read(p []byte) (int, error) {
+	for index := range p {
+		p[index] = ' '
+	}
+	return len(p), nil
+}
+
+func (repeatingReader) Close() error { return nil }
+
+func TestDecodeJSONRequestRejectsOversizedBody(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/api/documents", nil)
+	request.Body = repeatingReader{}
+	var payload createDocumentRequest
+	err := decodeJSONRequest(request, &payload)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("decodeJSONRequest() error = %v, want request body too large", err)
+	}
+}
+
 func TestNewMuxServesWorkspaceAndReadQueryAPIs(t *testing.T) {
 	t.Parallel()
 

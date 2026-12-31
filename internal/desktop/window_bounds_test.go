@@ -1,6 +1,51 @@
 package desktop
 
-import "testing"
+import (
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestReachabilitySchedulerCoalescesBursts(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	secondRun := make(chan struct{}, 1)
+	var runs atomic.Int32
+
+	scheduler := newReachabilityScheduler(func() {
+		count := runs.Add(1)
+		if count == 1 {
+			started <- struct{}{}
+			<-release
+			return
+		}
+		if count == 2 {
+			secondRun <- struct{}{}
+		}
+	})
+
+	scheduler.Notify()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first reachability run did not start")
+	}
+	for index := 0; index < 20; index++ {
+		scheduler.Notify()
+	}
+	close(release)
+	select {
+	case <-secondRun:
+	case <-time.After(time.Second):
+		t.Fatal("coalesced follow-up run did not happen")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("runs = %d, want 2 (one active plus one coalesced pending run)", got)
+	}
+	scheduler.Stop()
+	scheduler.Stop()
+}
 
 func TestKeepWindowReachablePullsHeaderBelowTopPanel(t *testing.T) {
 	area := windowRect{X: 1920, Y: 32, Width: 2560, Height: 1408}

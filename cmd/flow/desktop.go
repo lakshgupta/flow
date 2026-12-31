@@ -258,6 +258,8 @@ func runDesktopServe(global bool, env commandEnv) error {
 	// (Wails window or fallback HTTP server) stops gracefully and the deferred
 	// state-file removal above actually runs on `flow desktop stop`.
 	stopRequested := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
 	var stopOnce sync.Once
 	signalHandler := func() {
 		stopOnce.Do(func() {
@@ -274,15 +276,25 @@ func runDesktopServe(global bool, env commandEnv) error {
 			_ = sig
 			signalHandler()
 		case <-stopRequested:
+		case <-done:
 		}
 	}()
 
 	go func() {
-		<-stopRequested
+		select {
+		case <-stopRequested:
+		case <-done:
+			return
+		}
 		// Give the runtime a moment to shut down via RequestShutdown, then
 		// force-exit in case a runtime did not register a hook.
-		time.Sleep(2 * time.Second)
-		os.Exit(0)
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			os.Exit(0)
+		case <-done:
+		}
 	}()
 
 	return desktop.Run(desktop.Options{Global: global, Port: port})

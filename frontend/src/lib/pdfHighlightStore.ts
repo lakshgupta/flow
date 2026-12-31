@@ -12,10 +12,31 @@ import { normalizePdfHighlights, type PdfHighlight } from '../blockEditor/pdfAnn
 
 const highlightsByUrl = new Map<string, PdfHighlight[]>()
 const listenersByUrl = new Map<string, Set<(highlights: PdfHighlight[]) => void>>()
+// Bound the session cache: a long session can open many PDFs, and old URLs are
+// safely dropped because block data remains the durable copy of the highlights.
+const MAX_REMEMBERED_PDF_URLS = 128
+
+function touch(url: string, highlights: PdfHighlight[]): void {
+  highlightsByUrl.delete(url)
+  highlightsByUrl.set(url, highlights)
+}
+
+function evictOldHighlights(): void {
+  if (highlightsByUrl.size <= MAX_REMEMBERED_PDF_URLS) return
+  for (const key of Array.from(highlightsByUrl.keys())) {
+    if (highlightsByUrl.size <= MAX_REMEMBERED_PDF_URLS) return
+    // Keep URLs with a live view subscribed: dropping them would lose the
+    // session link between the inline reader and the panel until the next set.
+    if ((listenersByUrl.get(key)?.size ?? 0) > 0) continue
+    highlightsByUrl.delete(key)
+  }
+}
 
 /** The stored highlights for an asset URL, or undefined when none are known yet. */
 export function getPdfHighlights(url: string): PdfHighlight[] | undefined {
-  return highlightsByUrl.get(url)
+  const highlights = highlightsByUrl.get(url)
+  if (highlights !== undefined) touch(url, highlights)
+  return highlights
 }
 
 /** Replace the highlights for an asset URL and notify the other view. */
@@ -23,8 +44,12 @@ export function setPdfHighlights(url: string, highlights: PdfHighlight[]): void 
   if (url === '') return
   const next = normalizePdfHighlights(highlights)
   const previous = highlightsByUrl.get(url)
-  if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(next)) return
-  highlightsByUrl.set(url, next)
+  if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(next)) {
+    touch(url, previous)
+    return
+  }
+  touch(url, next)
+  evictOldHighlights()
   for (const listener of Array.from(listenersByUrl.get(url) ?? [])) {
     listener(next)
   }

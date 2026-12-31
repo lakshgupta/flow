@@ -120,6 +120,29 @@ func TestLoadDocumentsIgnoresMarkdownTree(t *testing.T) {
 	}
 }
 
+func TestBootstrappedDatabaseCacheIsBounded(t *testing.T) {
+	prefix := t.Name() + "/"
+	paths := make([]string, 0, maxBootstrappedDatabaseEntries+10)
+	for index := 0; index < maxBootstrappedDatabaseEntries+10; index++ {
+		path := fmt.Sprintf("%s%d", prefix, index)
+		paths = append(paths, path)
+		markDatabaseBootstrapped(path)
+	}
+
+	bootstrapMutex.Lock()
+	count := len(bootstrappedDatabase)
+	bootstrapMutex.Unlock()
+	if count > maxBootstrappedDatabaseEntries {
+		t.Fatalf("bootstrappedDatabase entries = %d, want <= %d", count, maxBootstrappedDatabaseEntries)
+	}
+
+	bootstrapMutex.Lock()
+	for _, path := range paths {
+		delete(bootstrappedDatabase, path)
+	}
+	bootstrapMutex.Unlock()
+}
+
 // flowPathForDataPath splits an absolute path inside `.flow/data` into the
 // `.flow` directory and the path relative to it.
 func flowPathForDataPath(path string) (string, string, error) {

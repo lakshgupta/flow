@@ -38,6 +38,7 @@ type indexFileStamp struct {
 
 // pooledIndexHandle is one cached connection pool for one index file.
 type pooledIndexHandle struct {
+	path     string
 	database *sql.DB
 	stamp    indexFileStamp
 	// refs counts the acquisitions still using the handle. A handle is only
@@ -48,6 +49,11 @@ type pooledIndexHandle struct {
 	// retired marks a handle that has already left the pool; the last release
 	// closes it.
 	retired bool
+	// idleTimer closes the handle after maxPooledIndexIdle with no users, so an
+	// idle process does not keep the index file open forever. The generation
+	// makes a stale timer callback a no-op after reuse or rescheduling.
+	idleTimer      *time.Timer
+	idleGeneration uint64
 }
 
 var (
@@ -95,6 +101,7 @@ func acquireIndexDB(path string) (*sql.DB, func(), error) {
 	indexPoolMu.Lock()
 	entry, found := indexPool[path]
 	if found && !entry.retired && entry.stamp == stamp {
+		stopIdleTimerLocked(entry)
 		entry.refs++
 		entry.lastUsed = now
 		indexPoolMu.Unlock()
@@ -111,13 +118,14 @@ func acquireIndexDB(path string) (*sql.DB, func(), error) {
 	database.SetMaxOpenConns(maxIndexHandleConnections)
 	database.SetMaxIdleConns(maxIndexHandleConnections)
 
-	entry = &pooledIndexHandle{database: database, stamp: stamp, refs: 1, lastUsed: now}
+	entry = &pooledIndexHandle{path: path, database: database, stamp: stamp, refs: 1, lastUsed: now}
 
 	indexPoolMu.Lock()
 	// Another goroutine may have opened the same file while this one was opening
 	// it; keep the first handle and close this one so only one pool exists per
 	// file.
 	if existing, ok := indexPool[path]; ok && !existing.retired && existing.stamp == stamp {
+		stopIdleTimerLocked(existing)
 		existing.refs++
 		existing.lastUsed = now
 		indexPoolMu.Unlock()
@@ -175,11 +183,55 @@ func (handle *pooledIndexHandle) release() {
 	}
 	handle.lastUsed = time.Now()
 	closing := handle.retired && handle.refs == 0
+	if closing {
+		stopIdleTimerLocked(handle)
+	} else if !handle.retired && handle.refs == 0 {
+		scheduleIdleTimerLocked(handle)
+	}
 	indexPoolMu.Unlock()
 
 	if closing {
 		_ = handle.database.Close()
 	}
+}
+
+// stopIdleTimerLocked cancels any pending idle eviction and advances the
+// generation so a callback that already fired cannot evict a reused handle.
+// The caller must hold indexPoolMu.
+func stopIdleTimerLocked(entry *pooledIndexHandle) {
+	if entry.idleTimer != nil {
+		entry.idleTimer.Stop()
+		entry.idleTimer = nil
+	}
+	entry.idleGeneration++
+}
+
+// scheduleIdleTimerLocked arms idle eviction for a handle with no users.
+// The caller must hold indexPoolMu.
+func scheduleIdleTimerLocked(entry *pooledIndexHandle) {
+	stopIdleTimerLocked(entry)
+	generation := entry.idleGeneration
+	entry.idleTimer = time.AfterFunc(maxPooledIndexIdle, func() {
+		evictIdleIndexHandle(entry.path, entry, generation)
+	})
+}
+
+func evictIdleIndexHandle(path string, entry *pooledIndexHandle, generation uint64) {
+	indexPoolMu.Lock()
+	current, ok := indexPool[path]
+	if !ok || current != entry || entry.retired || entry.refs > 0 || entry.idleGeneration != generation {
+		indexPoolMu.Unlock()
+		return
+	}
+	delete(indexPool, path)
+	entry.retired = true
+	if entry.idleTimer != nil {
+		entry.idleTimer.Stop()
+		entry.idleTimer = nil
+	}
+	indexPoolMu.Unlock()
+
+	_ = entry.database.Close()
 }
 
 // retireLocked removes path's handle from the pool and returns it for closing
@@ -190,6 +242,7 @@ func retireLocked(path string) *pooledIndexHandle {
 		return nil
 	}
 	delete(indexPool, path)
+	stopIdleTimerLocked(entry)
 	entry.retired = true
 	if entry.refs > 0 {
 		return nil
@@ -208,6 +261,7 @@ func evictIdleLocked(now time.Time) []*pooledIndexHandle {
 			continue
 		}
 		delete(indexPool, path)
+		stopIdleTimerLocked(entry)
 		entry.retired = true
 		closing = append(closing, entry)
 	}
@@ -227,6 +281,7 @@ func evictIdleLocked(now time.Time) []*pooledIndexHandle {
 			break
 		}
 		delete(indexPool, oldestPath)
+		stopIdleTimerLocked(oldest)
 		oldest.retired = true
 		closing = append(closing, oldest)
 	}

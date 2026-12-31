@@ -55,9 +55,8 @@ func (s *Store) SetWorkspaceVersion(version string) error {
 		return fmt.Errorf("store: workspace version must not be empty")
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error { return s.setWorkspaceVersion(trimmed) })
 }

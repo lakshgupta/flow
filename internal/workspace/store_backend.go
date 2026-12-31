@@ -15,6 +15,10 @@ import (
 	"github.com/lex/flow/internal/store"
 )
 
+// maxBootstrappedDatabaseEntries bounds the one-time import cache so a long-lived
+// process that visits many workspaces does not keep every path forever.
+const maxBootstrappedDatabaseEntries = 128
+
 // bootstrapRegistry records which flow.db paths have already been considered
 // for one-time markdown import, so an empty store is not re-imported on every
 // read (and so later in-process file changes are never re-absorbed).
@@ -22,6 +26,28 @@ var (
 	bootstrapMutex       sync.Mutex
 	bootstrappedDatabase = map[string]struct{}{}
 )
+
+func isDatabaseBootstrapped(path string) bool {
+	bootstrapMutex.Lock()
+	defer bootstrapMutex.Unlock()
+	_, bootstrapped := bootstrappedDatabase[path]
+	return bootstrapped
+}
+
+func markDatabaseBootstrapped(path string) {
+	bootstrapMutex.Lock()
+	defer bootstrapMutex.Unlock()
+	if _, exists := bootstrappedDatabase[path]; exists {
+		return
+	}
+	for len(bootstrappedDatabase) >= maxBootstrappedDatabaseEntries {
+		for candidate := range bootstrappedDatabase {
+			delete(bootstrappedDatabase, candidate)
+			break
+		}
+	}
+	bootstrappedDatabase[path] = struct{}{}
+}
 
 // FlowDatabasePath returns the canonical database path for a `.flow` directory.
 // The store lives at the workspace root so its name reflects its role: it holds
@@ -48,17 +74,11 @@ func openFlowStore(flowPath string) (*store.Store, error) {
 
 	databasePath := databasePathFor(flowPath)
 
-	bootstrapMutex.Lock()
-	_, bootstrapped := bootstrappedDatabase[databasePath]
-	bootstrapMutex.Unlock()
-
-	if !bootstrapped {
+	if !isDatabaseBootstrapped(databasePath) {
 		if err := prepareFlowStore(flowPath); err != nil {
 			return nil, err
 		}
-		bootstrapMutex.Lock()
-		bootstrappedDatabase[databasePath] = struct{}{}
-		bootstrapMutex.Unlock()
+		markDatabaseBootstrapped(databasePath)
 	}
 
 	return store.Open(databasePath)

@@ -1,17 +1,24 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // TokenCredentialEnvVar is the environment variable read for Jira API
 // credentials at sync time. Tokens are never persisted in workspace config.
 const JiraTokenEnvVar = "FLOW_JIRA_API_TOKEN"
+
+const (
+	jiraRequestTimeout   = 30 * time.Second
+	maxJiraResponseBytes = 4 << 20
+)
 
 // JiraIssue is the mirrored subset of a Jira issue.
 type JiraIssue struct {
@@ -35,10 +42,11 @@ type JiraClient interface {
 
 // JiraRESTClient talks to the Jira REST API v2 over HTTP.
 type JiraRESTClient struct {
-	Host  string
-	Email string
-	Token string
-	HTTP  *http.Client
+	Host    string
+	Email   string
+	Token   string
+	HTTP    *http.Client
+	timeout time.Duration
 }
 
 // NewJiraRESTClient builds a REST client for a Jira base URL, for example
@@ -59,9 +67,55 @@ func NewJiraRESTClientWithEmail(host string, email string, token string, httpCli
 		return nil, fmt.Errorf("jira host %q is not a valid URL", host)
 	}
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{Timeout: jiraRequestTimeout}
 	}
-	return &JiraRESTClient{Host: host, Email: strings.TrimSpace(email), Token: strings.TrimSpace(token), HTTP: httpClient}, nil
+	return &JiraRESTClient{
+		Host:    host,
+		Email:   strings.TrimSpace(email),
+		Token:   strings.TrimSpace(token),
+		HTTP:    httpClient,
+		timeout: jiraRequestTimeout,
+	}, nil
+}
+
+func (client *JiraRESTClient) fetchIssuesPage(searchAPI string) ([]byte, error) {
+	timeout := client.timeout
+	if timeout <= 0 {
+		timeout = jiraRequestTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, searchAPI, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build jira request: %w", err)
+	}
+	request.Header.Set("Accept", "application/json")
+	if client.Token != "" {
+		if client.Email != "" {
+			request.SetBasicAuth(client.Email, client.Token)
+		} else {
+			request.Header.Set("Authorization", "Bearer "+client.Token)
+		}
+	}
+
+	response, err := client.HTTP.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("call jira search: %w", err)
+	}
+	defer response.Body.Close()
+
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxJiraResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read jira response: %w", err)
+	}
+	if len(payload) > maxJiraResponseBytes {
+		return nil, fmt.Errorf("jira response exceeds %d bytes", maxJiraResponseBytes)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("jira search failed: HTTP %d", response.StatusCode)
+	}
+	return payload, nil
 }
 
 // FetchIssues implements JiraClient using paginated search requests.
@@ -79,30 +133,9 @@ func (client *JiraRESTClient) FetchIssues(projectKey string) ([]JiraIssue, error
 		searchAPI := client.Host + "/rest/api/2/search?jql=" + url.QueryEscape(fmt.Sprintf("project = %q ORDER BY key ASC", projectKey)) +
 			fmt.Sprintf("&startAt=%d&maxResults=%d&fields=summary,description,status,labels,issuetype,parent", startAt, maxResults)
 
-		request, err := http.NewRequest(http.MethodGet, searchAPI, nil)
+		payload, err := client.fetchIssuesPage(searchAPI)
 		if err != nil {
-			return nil, fmt.Errorf("build jira request: %w", err)
-		}
-		request.Header.Set("Accept", "application/json")
-		if client.Token != "" {
-			if client.Email != "" {
-				request.SetBasicAuth(client.Email, client.Token)
-			} else {
-				request.Header.Set("Authorization", "Bearer "+client.Token)
-			}
-		}
-
-		response, err := client.HTTP.Do(request)
-		if err != nil {
-			return nil, fmt.Errorf("call jira search: %w", err)
-		}
-		payload, err := io.ReadAll(response.Body)
-		response.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("read jira response: %w", err)
-		}
-		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return nil, fmt.Errorf("jira search failed: HTTP %d", response.StatusCode)
+			return nil, err
 		}
 
 		var page struct {

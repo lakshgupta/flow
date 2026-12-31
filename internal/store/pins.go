@@ -24,9 +24,8 @@ type Pin struct {
 // PinBlock records a block as pinned. Pinning an already pinned block refreshes
 // its pin time instead of failing, so repeated clicks are harmless.
 func (s *Store) PinBlock(documentID string, blockID string, pinnedAt time.Time) error {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		_, err := s.db.Exec(
@@ -46,9 +45,8 @@ func (s *Store) PinBlock(documentID string, blockID string, pinnedAt time.Time) 
 // UnpinBlock removes one pin. It reports whether a row was removed so callers
 // can treat an already-absent pin as success.
 func (s *Store) UnpinBlock(documentID string, blockID string) (bool, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	var removed bool
 	err := retryWriteError(func() error {
@@ -149,9 +147,8 @@ func (s *Store) ListPins() ([]Pin, error) {
 
 // DeletePinsForDocument removes every pin owned by a document.
 func (s *Store) DeletePinsForDocument(documentID string) error {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		if _, err := s.db.Exec(`DELETE FROM pinned_blocks WHERE document_id = ?`, documentID); err != nil {

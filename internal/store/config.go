@@ -64,9 +64,8 @@ func (s *Store) SaveWorkspaceConfig(config WorkspaceConfig) error {
 		return err
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error { return s.saveWorkspaceConfig(config) })
 }
@@ -183,9 +182,8 @@ func (s *Store) ReadWorkspaceGraphDirectoryColors() (map[string]string, error) {
 // ReplaceWorkspaceGraphDirectoryColors atomically replaces persisted graph
 // directory colors.
 func (s *Store) ReplaceWorkspaceGraphDirectoryColors(colors map[string]string) error {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		transaction, err := s.db.Begin()
@@ -309,9 +307,8 @@ func (s *Store) WriteGraphLayoutPositions(positions []GraphLayoutPosition) error
 		return nil
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		transaction, err := s.db.Begin()
@@ -391,9 +388,8 @@ func (s *Store) WriteGraphLayoutViewport(viewport GraphLayoutViewport) error {
 		return err
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		if _, err := s.db.Exec(
@@ -605,9 +601,8 @@ func (s *Store) ReplaceGraphCanvasSections(graphPath string, sections []GraphCan
 		normalized = append(normalized, section)
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error {
 		transaction, err := s.db.Begin()

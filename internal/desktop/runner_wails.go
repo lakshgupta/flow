@@ -184,9 +184,8 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 				win.SetPosition(x, y)
 			}
 		}
-		keepReachable := func(*application.WindowEvent) {
-			go keepReachableNow()
-		}
+		keepReachable := newReachabilityScheduler(keepReachableNow)
+		defer keepReachable.Stop()
 		// Linux/GTK emits the platform-specific move/resize event IDs. The
 		// common aliases are not mapped to them by Wails.
 		for _, eventType := range []events.WindowEventType{
@@ -196,16 +195,12 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 			events.Common.WindowUnMaximise,
 			events.Common.WindowMaximise,
 		} {
-			win.OnWindowEvent(eventType, keepReachable)
+			win.OnWindowEvent(eventType, func(*application.WindowEvent) { keepReachable.Notify() })
 		}
 		// Also check once after the first frame, when GTK has mapped the window
 		// and the real monitor work area is known.
-		wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-			go func() {
-				time.Sleep(250 * time.Millisecond)
-				keepReachableNow()
-			}()
-		})
+		startupTimer := time.AfterFunc(250*time.Millisecond, keepReachable.Notify)
+		defer startupTimer.Stop()
 	}
 
 	return wailsApp.Run()

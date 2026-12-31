@@ -33,6 +33,20 @@ import (
 	"github.com/lex/flow/internal/workspace"
 )
 
+const (
+	// maxJSONRequestBodyBytes bounds one JSON API request so a bad client cannot
+	// make the server decode an unbounded body into memory.
+	maxJSONRequestBodyBytes = 16 << 20
+	// maxMultipartMemory keeps only a small in-memory share of multipart data;
+	// larger parts spill to temporary files.
+	maxMultipartMemory = 8 << 20
+	// maxUploadRequestBodyBytes bounds one file upload request body.
+	maxUploadRequestBodyBytes = workspace.MaxUploadedAssetBytes + (1 << 20)
+	// maxGraphFilesRequestBodyBytes allows several bounded graph files in one
+	// request while still capping total request memory and temporary storage.
+	maxGraphFilesRequestBodyBytes = 4 * workspace.MaxUploadedAssetBytes
+)
+
 // Options configures the embedded GUI HTTP handler.
 type Options struct {
 	Root              workspace.Root
@@ -1059,8 +1073,9 @@ func (handler *apiHandler) handleCreateGraphFiles(writer http.ResponseWriter, re
 		return
 	}
 
-	if err := request.ParseMultipartForm(128 << 20); err != nil {
-		writeError(writer, http.StatusBadRequest, fmt.Sprintf("parse multipart form: %v", err))
+	request.Body = http.MaxBytesReader(writer, request.Body, maxGraphFilesRequestBodyBytes)
+	if err := request.ParseMultipartForm(maxMultipartMemory); err != nil {
+		writeMultipartRequestError(writer, err, maxGraphFilesRequestBodyBytes)
 		return
 	}
 
@@ -1107,9 +1122,12 @@ func (handler *apiHandler) createGraphFileNote(graphName string, header *multipa
 	}
 	defer source.Close()
 
-	content, err := io.ReadAll(source)
+	content, err := io.ReadAll(io.LimitReader(source, workspace.MaxUploadedAssetBytes+1))
 	if err != nil {
 		return DocumentResponse{}, fmt.Errorf("read uploaded file: %w", err)
+	}
+	if len(content) > workspace.MaxUploadedAssetBytes {
+		return DocumentResponse{}, workspace.ErrAssetTooLarge
 	}
 
 	// The graph directory is only an addressing scheme now: the bytes land in
@@ -1192,8 +1210,9 @@ func (handler *apiHandler) updateDocument(documentID string, patch core.UpdateDo
 }
 
 func (handler *apiHandler) handleUploadFile(writer http.ResponseWriter, request *http.Request) {
-	if err := request.ParseMultipartForm(128 << 20); err != nil {
-		writeError(writer, http.StatusBadRequest, fmt.Sprintf("parse multipart form: %v", err))
+	request.Body = http.MaxBytesReader(writer, request.Body, maxUploadRequestBodyBytes)
+	if err := request.ParseMultipartForm(maxMultipartMemory); err != nil {
+		writeMultipartRequestError(writer, err, maxUploadRequestBodyBytes)
 		return
 	}
 
@@ -1227,6 +1246,10 @@ func (handler *apiHandler) handleUploadFile(writer http.ResponseWriter, request 
 	if err != nil {
 		if errors.Is(err, workspace.ErrInvalidAssetPath) {
 			writeError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, workspace.ErrAssetTooLarge) {
+			writeError(writer, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
 		writeError(writer, http.StatusInternalServerError, err.Error())
@@ -3362,7 +3385,19 @@ func writeMutationError(writer http.ResponseWriter, err error) {
 	}
 }
 
+func writeMultipartRequestError(writer http.ResponseWriter, err error, maxBytes int64) {
+	var maxBytesError *http.MaxBytesError
+	if errors.As(err, &maxBytesError) {
+		writeError(writer, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body is too large; maximum size is %d MiB", maxBytes>>20))
+		return
+	}
+	writeError(writer, http.StatusBadRequest, fmt.Sprintf("parse multipart form: %v", err))
+}
+
 func decodeJSONRequest(request *http.Request, destination any) error {
+	if request.Body != nil {
+		request.Body = http.MaxBytesReader(nil, request.Body, maxJSONRequestBodyBytes)
+	}
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {

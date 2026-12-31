@@ -144,9 +144,8 @@ FROM documents`
 // transient SQLite lock contention, so an overlapping save waits instead of
 // failing with SQLITE_BUSY.
 func (s *Store) CreateDocument(doc Document) (Document, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWrite(func() (Document, error) { return s.createDocument(doc) })
 }
@@ -264,9 +263,8 @@ func (s *Store) UpdateDocument(doc Document) (Document, error) {
 // instead of rebuilding a projection that cannot differ. A stale-base rejection
 // still fails, so the reporting caller sees the same conflict semantics.
 func (s *Store) UpdateDocumentReportingChange(doc Document) (Document, bool, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	// retryWrite carries one value, so the document and the flag travel together.
 	type writeResult struct {
@@ -423,9 +421,8 @@ func updateDocumentTx(transaction *sql.Tx, doc Document) (Document, bool, error)
 // The original CreatedAt is preserved; UpdatedAt is bumped. A revision is
 // appended only when the body actually changed.
 func (s *Store) RenameDocument(previousID string, doc Document) (Document, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWrite(func() (Document, error) { return s.renameDocument(previousID, doc) })
 }
@@ -530,9 +527,8 @@ func (s *Store) renameDocument(previousID string, doc Document) (Document, error
 // DeleteDocument removes a document together with its revisions and attachment
 // metadata in one transaction.
 func (s *Store) DeleteDocument(id string) error {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error { return s.deleteDocument(id) })
 }
@@ -565,9 +561,8 @@ func (s *Store) ApplyUpdatesAndDelete(documentIDs []string, updates []Document) 
 		return fmt.Errorf("store: at least one document id is required")
 	}
 
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWriteError(func() error { return s.applyUpdatesAndDelete(documentIDs, updates) })
 }
@@ -632,9 +627,8 @@ func deleteDocumentTx(transaction *sql.Tx, id string) error {
 // created. It is the write primitive behind markdown import, so a failure
 // partway through a large import cannot leave a partially imported database.
 func (s *Store) ImportDocuments(documents []Document) (int, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWrite(func() (int, error) { return s.importDocuments(documents) })
 }

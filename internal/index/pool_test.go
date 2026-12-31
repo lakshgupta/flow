@@ -65,6 +65,44 @@ func TestAcquireIndexDBReusesHandleAcrossReads(t *testing.T) {
 	}
 }
 
+func TestIdleIndexHandleEvictionClosesHandle(t *testing.T) {
+	rootDir := t.TempDir()
+	indexPath := filepath.Join(rootDir, "config", "flow.index")
+	flowPath := filepath.Join(rootDir, ".flow")
+	writePoolTestIndex(t, indexPath, flowPath, []markdown.WorkspaceDocument{demoNote("Alpha", "alpha body")})
+
+	database, release, err := acquireIndexDB(indexPath)
+	if err != nil {
+		t.Fatalf("acquireIndexDB() error = %v", err)
+	}
+	release()
+
+	indexPoolMu.Lock()
+	entry, pooled := indexPool[indexPath]
+	if !pooled {
+		indexPoolMu.Unlock()
+		t.Fatal("indexPool lost the released handle")
+	}
+	generation := entry.idleGeneration
+	hasTimer := entry.idleTimer != nil
+	indexPoolMu.Unlock()
+	if !hasTimer {
+		t.Fatal("released idle handle has no eviction timer")
+	}
+
+	evictIdleIndexHandle(indexPath, entry, generation)
+
+	indexPoolMu.Lock()
+	_, pooled = indexPool[indexPath]
+	indexPoolMu.Unlock()
+	if pooled {
+		t.Fatal("evictIdleIndexHandle() left the handle in the pool")
+	}
+	if err := database.Ping(); err == nil {
+		t.Fatal("evictIdleIndexHandle() did not close the database handle")
+	}
+}
+
 // TestRebuildInvalidatesPooledIndexHandle proves a rebuild that swaps the index
 // file is never served from the connection a reader opened against the previous
 // file.

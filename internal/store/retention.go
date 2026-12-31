@@ -45,9 +45,8 @@ func pruneRevisionsTx(transaction *sql.Tx, documentID string, limit int) error {
 // this is the maintenance entry point for a database that accumulated history
 // before the policy existed (or under a larger limit).
 func (s *Store) PruneRevisions(limit int) (int, error) {
-	lock := writeLockFor(s.path)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := lockWrite(s.path)
+	defer unlock()
 
 	return retryWrite(func() (int, error) { return s.pruneRevisions(limit) })
 }

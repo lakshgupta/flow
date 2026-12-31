@@ -28,6 +28,7 @@ import {
 import { getPdfHighlights, setPdfHighlights, subscribePdfHighlights } from "../lib/pdfHighlightStore";
 import { getPdfZoom, setPdfZoom } from "../lib/pdfZoomStore";
 import { documentBlocksKey } from "../lib/saveGate";
+import { openExternalLink } from "../lib/openExternalLink";
 import { commandBodyFromEditorDraft, commandTaskfileSection, commandTaskfileInSection, createDocumentFormState, formatDocumentType, isBodyLeadingHeadingDuplicated, isDocumentBodyChangeMeaningful } from "../lib/docUtils";
 import { graphDirectoryColorHex, resolveGraphDirectoryColor } from "../lib/graphColors";
 import { TASK_STATUS_OPTIONS } from "../lib/graphCanvasLeaf";
@@ -156,26 +157,6 @@ export type ThreadPanelStackProps = {
   searchIndex?: number;
   threadFormStates: Record<string, DocumentFormState>;
 };
-
-/** Open an external URL in the system browser.
- *  In Wails desktop mode, `window.runtime.BrowserOpenURL` opens the URL in the
- *  user's default browser. In browser mode, a temporary <a> click is used. */
-function openExternalLink(href: string) {
-  const runtime = typeof window !== "undefined"
-    ? (window as unknown as Record<string, unknown>).runtime as Record<string, ((url: string) => void) | undefined> | undefined
-    : undefined;
-  if (typeof runtime?.BrowserOpenURL === "function") {
-    runtime.BrowserOpenURL(href);
-    return;
-  }
-  const a = document.createElement("a");
-  a.href = href;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-}
 
 function handleReadonlyPanelClick(
   event: ReactMouseEvent<HTMLDivElement>,

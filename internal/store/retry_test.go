@@ -83,6 +83,26 @@ func TestUpdateDocumentRetriesTransientWriteLock(t *testing.T) {
 	<-releasedBy
 }
 
+func TestWriteLockEntriesAreRemovedAfterUse(t *testing.T) {
+	path := t.TempDir() + "/flow.db"
+	unlock := lockWrite(path)
+
+	writeLocksMu.Lock()
+	_, present := writeLocks[path]
+	writeLocksMu.Unlock()
+	if !present {
+		t.Fatal("write lock entry missing while locked")
+	}
+
+	unlock()
+	writeLocksMu.Lock()
+	_, present = writeLocks[path]
+	writeLocksMu.Unlock()
+	if present {
+		t.Fatal("write lock entry remained after the last unlock")
+	}
+}
+
 // TestOpenDoesNotWriteWhenSchemaIsCurrent proves opening an up-to-date database
 // takes no write lock: with another connection holding the WAL write lock, a
 // read-only open and read must still succeed. Before this change `Open` ran

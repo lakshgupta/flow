@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestJiraRESTClientFetchIssuesPaginates(t *testing.T) {
@@ -55,6 +56,43 @@ func TestJiraRESTClientFetchIssuesPaginates(t *testing.T) {
 	}
 	if !strings.HasSuffix(first.URL, "/browse/PROJ-1") {
 		t.Fatalf("unexpected URL %q", first.URL)
+	}
+}
+
+func TestJiraRESTClientRejectsOversizedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat(" ", maxJiraResponseBytes+1)))
+	}))
+	defer server.Close()
+
+	client, err := NewJiraRESTClient(server.URL, "token", server.Client())
+	if err != nil {
+		t.Fatalf("NewJiraRESTClient() error = %v", err)
+	}
+	_, err = client.FetchIssues("PROJ")
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("FetchIssues() error = %v, want response size error", err)
+	}
+}
+
+func TestJiraRESTClientTimesOut(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	client, err := NewJiraRESTClient(server.URL, "token", server.Client())
+	if err != nil {
+		t.Fatalf("NewJiraRESTClient() error = %v", err)
+	}
+	client.timeout = 50 * time.Millisecond
+
+	started := time.Now()
+	if _, err := client.FetchIssues("PROJ"); err == nil {
+		t.Fatal("FetchIssues() error = nil, want timeout error")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("FetchIssues() took %s, want a bounded timeout", elapsed)
 	}
 }
 
