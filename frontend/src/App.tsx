@@ -50,6 +50,7 @@ import { buildSearchRequestPath, requestJSON, isDocumentConflict, deregisterLoca
 import { getWailsCreate, getWailsCreateGraph, getWailsDelete, getWailsDeleteGraph, getWailsMerge, getWailsRenameGraph, getWailsUpdate, getWailsUpdateGraphCanvasDisabled, getWailsUpdateGraphColor, getWailsUpdateHome, type WailsUpdateDocumentPatch } from "./lib/imageUploader";
 import { useGraphCanvasSurfaceActions } from "./hooks/useGraphCanvasSurfaceActions";
 import { useHomeSurfaceActions } from "./hooks/useHomeSurfaceActions";
+import { useLinuxDesktopWindowChrome } from "./hooks/useLinuxDesktopWindowChrome";
 import { useRightRailDocumentActions } from "./hooks/useRightRailDocumentActions";
 import { useRightRailControlsActions } from "./hooks/useRightRailControlsActions";
 import { useSidebarNavigationActions } from "./hooks/useSidebarNavigationActions";
@@ -176,8 +177,8 @@ type ThreadAssetEntry = {
   kind: "pdf" | "text";
 };
 
-function normalizeAppearance(value: unknown): "light" | "dark" | "system" {
-  if (value === "light" || value === "dark" || value === "system") {
+function normalizeAppearance(value: unknown): "light" | "dark" | "solarized-dark" | "system" {
+  if (value === "light" || value === "dark" || value === "solarized-dark" || value === "system") {
     return value;
   }
   return "system";
@@ -335,6 +336,7 @@ function nodeLinksEqual(left: DocumentResponse["links"] | undefined, right: Docu
 
 function FlowApp() {
   const { theme, setTheme } = useTheme();
+  useLinuxDesktopWindowChrome();
   const graphCanvasFlowRef = useRef<ReactFlowInstance<Node<GraphCanvasFlowNodeData>, Edge<GraphCanvasFlowEdgeData>> | null>(null);
   // The canvas viewport lives in React Flow's store. Subscribing at the root
   // via useViewport() re-rendered the whole App on every pan/zoom frame; the
@@ -4263,7 +4265,7 @@ function FlowApp() {
   }, [selectedDocumentId]);
 
   async function updateWorkspaceSettings(payload: {
-    appearance?: "light" | "dark" | "system";
+    appearance?: "light" | "dark" | "solarized-dark" | "system";
     panelWidths?: {
       leftRatio: number;
       rightRatio: number;
@@ -4275,7 +4277,7 @@ function FlowApp() {
     });
   }
 
-  async function handleAppearanceChange(nextAppearance: "light" | "dark" | "system"): Promise<void> {
+  async function handleAppearanceChange(nextAppearance: "light" | "dark" | "solarized-dark" | "system"): Promise<void> {
     const previousAppearance = theme;
     setTheme(nextAppearance);
 
@@ -6506,7 +6508,7 @@ function FlowApp() {
     void settingsDialogActionRefs.current.handleWorkspaceBulkDeregister(workspacePaths);
   }, []);
 
-  const handleSettingsDialogAppearanceChange = useCallback((appearance: "light" | "dark" | "system") => {
+  const handleSettingsDialogAppearanceChange = useCallback((appearance: "light" | "dark" | "solarized-dark" | "system") => {
     void settingsDialogActionRefs.current.handleAppearanceChange(appearance);
   }, []);
 

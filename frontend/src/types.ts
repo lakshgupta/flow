@@ -12,7 +12,7 @@ export type WorkspaceResponse = {
   indexPath: string;
   homePath: string;
   guiPort: number;
-  appearance: "light" | "dark" | "system";
+  appearance: "light" | "dark" | "solarized-dark" | "system";
   panelWidths: {
     leftRatio: number;
     rightRatio: number;

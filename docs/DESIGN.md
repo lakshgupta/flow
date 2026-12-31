@@ -4,10 +4,10 @@ This document is the canonical source of truth for Flow's UI look and feel: pale
 
 ## Design Direction
 
-Flow is a note-taking and planning app. The UI follows a **sleek, modern, pastel** aesthetic inspired by Notion and Evernote:
+Flow is a note-taking and planning app. The UI follows a **sleek, modern GitHub Primer** aesthetic:
 
 - **Flat, quiet surfaces** — hairline borders instead of heavy shadows. Depth is expressed with tinted fills and layering. Elevation is a contract, not a per-component choice: `--shadow-card` is `none` for every card, menu, and dialog, and only genuinely floating layers get a whisper-soft shadow (see [Elevation](#elevation)). Gradients are reserved for the brand wordmark and the sidebar's constellation backdrop; chrome does not use gradients or coloured glows.
-- **Pastel palette** — soft, low-saturation colors; the primary color is a pastel indigo/lavender rather than a saturated one.
+- **GitHub palette** — the light and dark themes use GitHub Primer's neutral surfaces, blue accent, and semantic status colors. Pastel accents remain in table cell fills and the editor ink palette.
 - **No wasted space** — compact frames, slim headers, tight sidebar rows, contiguous panels. Every pixel either shows content or separates it.
 - **Focus on the writing surface** — the document editor is the hero; chrome is secondary.
 
@@ -19,41 +19,41 @@ All color tokens are CSS custom properties in `frontend/src/styles/tokens.css` (
 
 | Token | Value | Use |
 |---|---|---|
-| `--background` | `#faf9f7` | app canvas behind panels |
-| `--foreground` | `#18181b` | primary text |
+| `--background` | `#ffffff` | app canvas behind panels |
+| `--foreground` | `#1f2328` | primary text |
 | `--card`, `--popover` | `#ffffff` | cards, popovers, dialogs |
-| `--primary` | `#7c8cf8` | primary buttons, active states, focus rings, graph edges |
-| `--primary-hover` | `#6a7cf5` | primary hover |
+| `--primary` | `#0969da` | primary buttons, active states, focus rings, graph edges |
+| `--primary-hover` | `#0550ae` | primary hover |
 | `--primary-foreground` | `#ffffff` | text on primary fills |
-| `--secondary`, `--muted` | `#f4f4f5` | secondary surfaces |
-| `--muted-foreground` | `#71717a` | secondary text, icons, placeholders |
-| `--accent` | `#e4e0f7` | selected/hover fills |
-| `--accent-foreground` | `#4c3f9e` | text on accent fills |
-| `--border` | `rgba(0, 0, 0, 0.08)` | separators, card borders |
-| `--input` | `rgba(0, 0, 0, 0.12)` | input outlines |
-| `--ring` | `#7c8cf8` | focus ring |
-| `--success` / `--warn` / `--destructive` | `#34c9a0` / `#f2a33b` / `#f2706b` | status colors, with `*-soft` tinted backgrounds |
-| `--badge-bg` / `--badge-fg` | `rgba(124, 140, 248, 0.12)` / `#6a7cf5` | badges and chips |
+| `--secondary`, `--muted` | `#f6f8fa` | secondary surfaces |
+| `--muted-foreground` | `#656d76` | secondary text, icons, placeholders |
+| `--accent` | `#ddf4ff` | selected/hover fills |
+| `--accent-foreground` | `#0550ae` | text on accent fills |
+| `--border` | `#d0d7de` | separators, card borders |
+| `--input` | `#d0d7de` | input outlines |
+| `--ring` | `#0969da` | focus ring |
+| `--success` / `--warn` / `--destructive` | `#1a7f37` / `#9a6700` / `#cf222e` | status colors, with `*-soft` tinted backgrounds |
+| `--badge-bg` / `--badge-fg` | `rgba(9, 105, 218, 0.1)` / `#0969da` | badges and chips |
 
-Chart palette: `--chart-1` `#7c8cf8`, `--chart-2` `#7fd1b9`, `--chart-3` `#f291b2`, `--chart-4` `#f2c14e`, `--chart-5` `#7ab8f5`.
+Chart palette: `--chart-1` `#0969da`, `--chart-2` `#1a7f37`, `--chart-3` `#8250df`, `--chart-4` `#9a6700`, `--chart-5` `#cf222e`.
 
-Panel surfaces come from semantic aliases rather than ad-hoc colors: `--bg-paper` (content), `--bg-panel` (page), `--bg-rail` (sidebar), `--bg-accent`, `--bg-muted-soft`, plus the warm family (`--surface-warm`, `--surface-warm-soft`, `--surface-warm-alt`, `--surface-warm-glow`) and `--warm-border` used by the shell and sidebar.
+Panel surfaces come from semantic aliases rather than ad-hoc colors: `--bg-paper` (content), `--bg-panel` (page), `--bg-rail` (sidebar), `--bg-accent`, `--bg-muted-soft`, plus the shell/sidebar surface group (`--surface-warm`, `--surface-warm-soft`, `--surface-warm-alt`, `--surface-warm-glow`) and `--warm-border`. The names are legacy; the values follow the active GitHub palette (`--surface-warm` = `#f6f8fa` light / `#161b22` dark).
 
 ### Dark theme (`.dark`)
 
-Same structure, desaturated: near-black page (`#0b0b0e`), raised surfaces `#141417`, text `#fafafa`. Contrast must stay readable — verify pastel accents against `#0b0b0e`/`#141417`.
+Same structure in GitHub Primer dark: canvas page (`#0d1117`), raised surfaces `#161b22`, text `#e6edf3`. Contrast must stay readable — verify accents against `#0d1117`/`#161b22`.
 
 | Token | Value |
 |---|---|
-| `--background` | `#0b0b0e` |
-| `--foreground` | `#fafafa` |
-| `--card`, `--popover` | `#141417` |
-| `--primary` / `--primary-hover` | `#8b7cf8` / `#9c90fa` |
-| `--secondary`, `--muted` | `#27272a` |
-| `--muted-foreground` | `#a1a1aa` |
-| `--accent` / `--accent-foreground` | `rgba(124, 140, 248, 0.16)` / `#c9c2f7` |
-| `--border` / `--input` | `rgba(63, 63, 70, 0.5)` / `rgba(63, 63, 70, 0.7)` |
-| `--chart-1` … `--chart-5` | `#8b7cf8`, `#34c9a0`, `#f291b2`, `#f2c14e`, `#7ab8f5` |
+| `--background` | `#0d1117` |
+| `--foreground` | `#e6edf3` |
+| `--card`, `--popover` | `#161b22` |
+| `--primary` / `--primary-hover` | `#2f81f7` / `#4493f8` |
+| `--secondary`, `--muted` | `#21262d` |
+| `--muted-foreground` | `#8d96a0` |
+| `--accent` / `--accent-foreground` | `rgba(56, 139, 253, 0.15)` / `#79c0ff` |
+| `--border` / `--input` | `#30363d` / `#30363d` |
+| `--chart-1` … `--chart-5` | `#2f81f7`, `#3fb950`, `#a371f7`, `#d29922`, `#f85149` |
 
 ### Graph directory colors
 
@@ -76,7 +76,7 @@ Rules:
 - Set colors with `flow configure --graph-color <graph>=<color>` (validated against the nine ids) or the graph row menu in the GUI.
 - The nearest colored ancestor wins: `project` colored rose still tints `project/feature/auth` unless that path has its own color.
 - Tinted surfaces are derived from the hex at render time (`graph-canvas-node-tinted`, `graph-tree-row-colored`) — never paint a flat hex fill.
-- Graph edges: `--graph-edge` (`#7c8cf8`) with `--graph-edge-dim` / `--graph-edge-hover` for inactive and hovered states; reference edges use `--graph-reference-edge` (`#8b7cf8`).
+- Graph edges: `--graph-edge` (`#0969da` light / `#2f81f7` dark) with `--graph-edge-dim` / `--graph-edge-hover` for inactive and hovered states; reference edges use `--graph-reference-edge` (`#8250df` light / `#a371f7` dark).
 
 ### Editor ink palette
 
@@ -138,7 +138,7 @@ Uppercase micro-labels share one tracking value, `--tracking-label` (0.06em). We
 ## Spacing & Layout
 
 - **App frame:** `.app-shell` padding is `0.5rem`. Panels sit contiguous, separated by hairline borders, not floating cards.
-- **Header:** `.workspace-shell-header` min-height `2.6rem`, padding `0.36rem 0.9rem`; flat, `--surface-warm` background, border-bottom only, ghost icon buttons.
+- **Header:** `.workspace-shell-header` min-height `2.6rem`, padding `0.36rem 0.9rem`; flat, `--surface-warm` background, border-bottom only. App actions sit in a compact pill-shaped `.workspace-shell-action-group` of ghost icon buttons. When the desktop window is frameless (Linux), a hairline `.workspace-shell-window-divider` separates the app actions from the window controls. macOS and Windows keep the native title bar and traffic lights or window buttons, so the app header stays one row below them.
 - **Sidebar rows:** `.ui-sidebar-menu-button` padding `0.45rem 0.75rem`, radius `0.75rem`, transparent border. Hover = `--accent`-tinted fill plus a warm border. Active (`-active`) = `--surface-warm-glow` fill with a primary-tinted border and `box-shadow: none` — no left accent bar, no shadow.
 - **Brand hero:** `.shell-sidebar-brand-hero` min-height `4.25rem`, padding `0.85rem 1.1rem 0.5rem`. Section headers keep `0.9rem` bottom spacing so the rail reads as one continuous list instead of stacked blocks.
 - **Cards:** borders yes, shadow no (`--shadow-card: none`). Do not nest card-within-card chrome (e.g. `.shell-rail-card` inside `.ds-card`) — one border per surface.
@@ -153,12 +153,17 @@ Uppercase micro-labels share one tracking value, `--tracking-label` (0.06em). We
 - Menus/popovers: `--popover` surface, hairline border, `--shadow-float`; keep the existing `fadeIn` animation. The editor bubble (`--shadow-deep`) is the only other floating shadow.
 - Note header and properties: one text column — the opened node fills the pane's full width, so the type chip, title, description, body and action group share the same left and right edges without an unused right band. The type chip (with task status, for tasks) and the action icons live on one compact header row directly above the title, never on a row of their own; the icon group uses tight gaps so it reads as one control cluster. The rail follows the same column: its toolbar, title, description and body align to the body measure instead of the panel border. The title is the largest type on the note (1.85rem expanded, 1.6rem in the rail) and body `h1` stays below it. The shell breadcrumb row holds only global controls; document actions live in the node header. The properties pane is a flat, scrollable side column with a pinned header (title, one-line purpose, close control) and hairline-separated groups — the description fields (no group heading; the pane header already says what they are), the document's type fields, Outgoing links, Backlinks. Only the group headings are uppercase micro type; field labels are sentence case at reading size, so groups stay scannable without shouting. Link groups carry a direction icon and a quiet count chip. Outgoing links use compact quiet tiles: a link row with a relation/context pair of small inline inputs, plus a single-row add composer. Backlinks use compact clickable tiles with a direction icon, name, optional relation/context meta, and a trailing chevron.
 - Calendar rail: a flat section of the warm rail, not a card inside a card. The month uses ghost navigation, a filled primary selected day and a single entry dot; the agenda below gets its own selected-day heading and count, groups entries by source document under one source link, and shows only the time (or "All day") inside each entry chip because the heading already carries the date.
+- Tables: rich cells use the same global inline toolbar as body text. A compact pill toolbar above the table carries icon buttons for merge, split, row/column add, delete, move up/down or left/right, cell inserts, and a cell-color dropdown with nine pastel swatches plus clear. Row and column moves swap with the adjacent row or column and disable when a merged span would be split. Selected cells get a primary inset outline; the active cell gets a stronger outline. Multi-cell selection also selects the content of every selected cell: the inline toolbar formats all selected cell text, Delete clears the contents, and the eraser toolbar button clears the selected cells without removing rows, columns, or backgrounds. Cell backgrounds use named `--table-cell-*` tokens in light and dark themes, never raw hex values. Cell lists, checklists, images, and references stay inside the cell border; bullet and numbered lists keep their markers; the table scrolls horizontally in its own frame.
 - Settings: one modal with a left rail of sections (Workspace / Interface / Flow) beside a single scrolling pane. The pane header names the section and states its purpose, so no breadcrumb repeats the active rail label and no two rail items share an icon. Every pane is built from the same section heading plus one bracketed row group (`SettingsGroup` / `SettingsRow`) — never card-inside-card — with monospaced values right-aligned for paths and ports. Below `md` the rail becomes a horizontal tab strip above the pane, so no section is unreachable on a narrow window.
 - Overlays/modals: keep the existing backdrop blur; contents on `--popover` with `--shadow-card: none`.
 
+### Solarized Dark (`.dark.solarized-dark`)
+
+A third appearance option uses the VS Code Solarized Dark theme palette. It sets `.dark` and `.solarized-dark` on `<html>` and overrides the palette tokens: editor canvas `#002b36`, sidebar and dropdown surfaces `#00212b`, raised surfaces and line highlight `#073642`, hover/input surfaces `#003847`, selection `#005a6f`, near-white body text `#eee8d5` (headings `#fdf6e3`), muted text `#93a1a1`, borders `#073642` / `#0b4050`, primary blue `#268bd2`, cyan `#2aa198`, green `#859900`, yellow `#b58900`, orange `#cb4b16`, red `#dc322f`, magenta `#d33682`, violet `#6c71c4`. Dark-mode component rules apply unchanged. Block controls (`+` and drag handle) use theme foreground ink with a `--surface-warm-alt` hover fill so they stay visible on dark surfaces. A selected block and selected editor text use the theme `--selection-bg` token (`#b6e3ff` GitHub light, `#264f78` GitHub dark, `#005a6f` Solarized Dark) instead of Editor.js's hardcoded light blue.
+
 ## Dark Mode
 
-Toggle via the theme system (`frontend/src/lib/theme.tsx`, `.dark` class on `<html>`). Every component must get its dark treatment from the token system — never hardcode light-only colors in components. The Tailwind `dark:` variant is rebased on the `.dark` class (`@custom-variant dark`) so utilities follow the app theme rather than the OS preference.
+Toggle via the theme system (`frontend/src/lib/theme.tsx`, `.dark` class on `<html>`). Theme choices are Light, Dark, Solarized Dark, and System. Every component must get its dark treatment from the token system — never hardcode light-only colors in components. The Tailwind `dark:` variant is rebased on the `.dark` class (`@custom-variant dark`) so utilities follow the app theme rather than the OS preference.
 
 ## Change Management
 

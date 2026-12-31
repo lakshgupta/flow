@@ -39,6 +39,7 @@ import {
 import { ReferenceAutocomplete } from './blocktools/ReferenceAutocomplete'
 import { BlockCaretNavigation } from './blocktools/blockCaretNavigation'
 import { decorateListItems, insertListItemImage } from './blocktools/ListItem'
+import { insertTableCellImage, insertTableCellSlashList } from './blocktools/FlowTable'
 import { installInlineImageResize } from './blocktools/inlineImageResize'
 import { applyBlockIndent, nextBlockIndent, resolveBlockIndentKey, stampBlockIndents } from './blocktools/BlockIndentTune'
 import { blockStyleShortcutFor, blockStyleTarget, type BlockStyleShortcut } from './blocktools/blockStyleShortcuts'
@@ -1023,6 +1024,62 @@ function withTrailingNewline(markdown: string): string {
       }
     }
 
+    const requestUndoSnapshot = (): void => {
+      undoManagerRef.current?.registerChange()
+    }
+    const handleUndoSnapshot = (): void => {
+      requestUndoSnapshot()
+    }
+    let lastDeleteAt = 0
+    let hasPendingUserEdit = false
+    let pendingEditTimer: number | null = null
+    const markPendingUserEdit = (): void => {
+      hasPendingUserEdit = true
+      if (pendingEditTimer !== null) window.clearTimeout(pendingEditTimer)
+      pendingEditTimer = window.setTimeout(() => {
+        hasPendingUserEdit = false
+        pendingEditTimer = null
+      }, 250)
+    }
+    const handleBeforeInputForUndo = (event: Event): void => {
+      const target = event.target
+      if (!(target instanceof Element) || target.closest('[contenteditable="true"]') === null) return
+      markPendingUserEdit()
+      const inputEvent = event as InputEvent
+      if (!inputEvent.inputType.startsWith('delete')) {
+        lastDeleteAt = 0
+        return
+      }
+      const now = performance.now()
+      if (now - lastDeleteAt > 500) requestUndoSnapshot()
+      lastDeleteAt = now
+    }
+    const handleUndoShortcut = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
+      const target = event.target
+      if (!(target instanceof Element) || target.closest('[contenteditable="true"]') === null) return
+      const key = event.key.toLowerCase()
+      const isUndo = key === 'z' && !event.shiftKey
+      const isRedo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)
+      if (!isUndo && !isRedo) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (isRedo) {
+        void undoManagerRef.current?.redo()
+        return
+      }
+      void (async () => {
+        if (hasPendingUserEdit) {
+          hasPendingUserEdit = false
+          requestUndoSnapshot()
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+        }
+        await undoManagerRef.current?.undo()
+      })()
+    }
+    holder.addEventListener('flow:editor-undo-snapshot', handleUndoSnapshot)
+    holder.addEventListener('beforeinput', handleBeforeInputForUndo, true)
+    holder.addEventListener('keydown', handleUndoShortcut, true)
     holder.addEventListener('keydown', handleBlockStyleShortcut)
     holder.addEventListener('keydown', handleMarkdownShortcut)
     holder.addEventListener('keydown', handleStrikeShortcut)
@@ -1052,6 +1109,7 @@ function withTrailingNewline(markdown: string): string {
         'reference',
         'textStyle',
         'highlight',
+        'underline',
         'textColor',
       ],
       tools,
@@ -1154,7 +1212,17 @@ function withTrailingNewline(markdown: string): string {
         // editor.configuration (absent during the constructor) and its
         // baseline stack should start from the initial content. Keep the last
         // 10 changes so Ctrl/Cmd+Z and the Undo button walk back that far.
-        undoManagerRef.current = new Undo({ editor: instance, maxLength: 10 })
+        const undo = new Undo({ editor: instance, maxLength: 10 })
+        undoManagerRef.current = undo
+        // Seed the baseline with the rendered document so the first undo goes
+        // back to what the writer started from, not Editor.js's default block.
+        void instance.save().then((saved) => {
+          if (undoManagerRef.current !== undo) return
+          undo.initialize({ blocks: saved.blocks ?? [] })
+          undo.clear()
+        }).catch(() => {
+          // Without a baseline, later snapshots still record after changes.
+        })
         // The `blocks` API exists from here on, so anything a drop queued while
         // this instance was initializing can finally be inserted.
         flushPendingBlockInserts(instance)
@@ -1170,6 +1238,10 @@ function withTrailingNewline(markdown: string): string {
       blockCaretNavigation.destroy()
       blockCaretNavigationRef.current = null
       inlineImageResize.destroy()
+      if (pendingEditTimer !== null) window.clearTimeout(pendingEditTimer)
+      holder.removeEventListener('flow:editor-undo-snapshot', handleUndoSnapshot)
+      holder.removeEventListener('beforeinput', handleBeforeInputForUndo, true)
+      holder.removeEventListener('keydown', handleUndoShortcut, true)
       holder.removeEventListener('keydown', handleIndentKey, true)
       holder.removeEventListener('keydown', handleBlockStyleShortcut)
       holder.removeEventListener('keydown', handleMarkdownShortcut)
@@ -1828,6 +1900,12 @@ function withTrailingNewline(markdown: string): string {
     type: string,
     data: Record<string, unknown>,
   ): void {
+    const tableCell = target.closest<HTMLElement>('.flow-table-cell')
+    if (tableCell !== null && type === 'list-item') {
+      insertTableCellSlashList(tableCell, typeof data.marker === 'string' ? data.marker : 'bullet')
+      emitLiveEditor()
+      return
+    }
     const editorInstance = editorRef.current
     if (editorInstance === null) return
     const index = blockIndexForElement(target)
@@ -1889,6 +1967,20 @@ function withTrailingNewline(markdown: string): string {
       const url = await upload({ file, onProgress: () => {} })
       // Inside a list item the picture stays in that item's own block, under
       // its text, so the item and its marker remain and no new block appears.
+      const tableCell = target.closest<HTMLElement>('.flow-table-cell')
+      if (tableCell !== null) {
+        insertTableCellImage(tableCell, url, file.name)
+        const holder = editorHolderRef.current
+        const block = tableCell.closest<HTMLElement>('.ce-block')
+        const index = holder === null || block === null
+          ? -1
+          : Array.from(holder.querySelectorAll<HTMLElement>('.ce-block')).indexOf(block)
+        if (index >= 0) {
+          editorRef.current?.blocks.getBlockByIndex(index)?.dispatchChange()
+          emitLiveEditor()
+        }
+        return
+      }
       const itemText = target.closest<HTMLElement>('.flow-list-item-text')
       if (itemText !== null) {
         const holder = editorHolderRef.current

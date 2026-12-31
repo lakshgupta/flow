@@ -1,10 +1,11 @@
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, Minus, Square, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { SidebarTrigger } from "./ui/sidebar";
 import { Separator } from "./ui/separator";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "./ui/breadcrumb";
 import { RightRailControls, type RightRailControlsProps } from "./RightRailControls";
 import { GraphValidationIndicator } from "./GraphValidationIndicator";
+import { isLinuxWailsDesktop, wailsCurrentWindow } from "../lib/wailsBindings";
 import type { GraphTreeResponse, SurfaceState } from "../types";
 
 export type WorkspaceHeaderProps = {
@@ -65,6 +66,13 @@ function WorkspaceHeaderComponent({
 }: WorkspaceHeaderProps) {
   const pathSegments = graphPathSegments(selectedGraphPath);
   const documentFileName = selectedDocumentFileName.trim();
+  const linuxDesktop = isLinuxWailsDesktop();
+
+  const windowAction = (action: (win: NonNullable<Awaited<ReturnType<typeof wailsCurrentWindow>>>) => Promise<void>): void => {
+    void wailsCurrentWindow()
+      .then((win) => (win === null ? undefined : action(win)))
+      .catch(() => {});
+  };
 
   const displayNames = useMemo(() => {
     if (pathSegments.length === 0) {
@@ -202,6 +210,40 @@ function WorkspaceHeaderComponent({
           settingsDialog={settingsDialogProps}
           actions={rightRailControlsActions}
         />
+        {linuxDesktop && (
+          <>
+            <span className="workspace-shell-window-divider" aria-hidden="true" />
+            <div className="linux-window-controls" role="group" aria-label="Window controls">
+            <button
+              type="button"
+              className="linux-window-button"
+              aria-label="Minimize window"
+              title="Minimize"
+              onClick={() => windowAction((win) => win.Minimise())}
+            >
+              <Minus size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="linux-window-button"
+              aria-label="Toggle maximize window"
+              title="Maximize or restore"
+              onClick={() => windowAction((win) => win.ToggleMaximise())}
+            >
+              <Square size={12} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="linux-window-button linux-window-button-close"
+              aria-label="Close window"
+              title="Close"
+              onClick={() => windowAction((win) => win.Close())}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+            </div>
+          </>
+        )}
       </div>
     </header>
   );

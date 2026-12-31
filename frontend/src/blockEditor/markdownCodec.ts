@@ -589,7 +589,7 @@ function blockToMarkdown(block: FlowBlock): string {
       return `${fence}${block.type}\n${code}\n${fence}`
     }
     case 'table': {
-      return tableToMarkdown(block.data.content as string[][] | undefined)
+      return tableToMarkdown(block.data.content as unknown as unknown[][] | undefined)
     }
     case 'image': {
       // `@editorjs/image` stores the file under `file` and the alt text as
@@ -709,16 +709,26 @@ function longestFenceIn(code: string): string {
   return '`'.repeat(Math.max(3, (runs.sort((a, b) => b - a)[0] ?? 0) + 1))
 }
 
-function tableToMarkdown(content: string[][] | undefined): string {
-  const rows = content ?? []
+function tableCellMarkdown(value: unknown): string {
+  let html = ''
+  if (typeof value === 'string') html = value
+  else if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    if (typeof record.html === 'string') html = record.html
+  }
+  return htmlInlineToMarkdown(html).replace(/\|/g, '\\|').replace(/\n/g, ' ')
+}
+
+function tableToMarkdown(content: unknown[][] | undefined): string {
+  const rows = Array.isArray(content) ? content : []
   if (rows.length === 0) return ''
-  const width = Math.max(...rows.map((r) => r.length))
-  const cell = (value: string | undefined) => ` ${String(value ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')} `
-  const header = rows[0]
+  const width = Math.max(...rows.map((row) => (Array.isArray(row) ? row.length : 0)), 1)
+  const cell = (value: unknown) => ` ${tableCellMarkdown(value)} `
+  const header = Array.isArray(rows[0]) ? rows[0] : []
   const lines = [
     `|${header.map(cell).join('|')}|`,
     `|${Array.from({ length: width }, () => ' --- ').join('|')}|`,
-    ...rows.slice(1).map((row) => `|${Array.from({ length: width }, (_, i) => cell(row[i])).join('|')}|`),
+    ...rows.slice(1).map((row) => `|${Array.from({ length: width }, (_, i) => cell(Array.isArray(row) ? row[i] : undefined)).join('|')}|`),
   ]
   return lines.join('\n')
 }

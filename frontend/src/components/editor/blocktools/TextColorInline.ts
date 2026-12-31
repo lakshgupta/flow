@@ -18,6 +18,7 @@
 
 import type { API, InlineTool } from '@editorjs/editorjs'
 
+import { collectCellTextNodes, getMultiSelectedTableCells } from './tableCellSelection'
 import {
   INK_TONES,
   findInkSpan,
@@ -97,6 +98,11 @@ export class TextColorInline implements InlineTool {
    */
   surround(range: Range): void {
     if (!range || range.collapsed) return
+    const multiCells = getMultiSelectedTableCells(range)
+    if (multiCells !== null) {
+      this.surroundMultiCells(multiCells)
+      return
+    }
     const spans: HTMLElement[] = []
     const part = range
 
@@ -127,6 +133,22 @@ export class TextColorInline implements InlineTool {
 
     this.api.selection.expandToTag(span)
     spans.push(span)
+    if (spans.length > 0) this.openPicker(spans)
+  }
+
+  /** Wrap all text in every selected table cell, then open one shared palette. */
+  private surroundMultiCells(cells: HTMLTableCellElement[]): void {
+    const spans: HTMLElement[] = []
+    for (const cell of cells) {
+      stripInkSpans(cell)
+      for (const node of collectCellTextNodes(cell)) {
+        const span = document.createElement('span')
+        node.parentNode?.insertBefore(span, node)
+        span.appendChild(node)
+        spans.push(span)
+      }
+      pruneEmptyInkSpans(cell)
+    }
     if (spans.length > 0) this.openPicker(spans)
   }
 

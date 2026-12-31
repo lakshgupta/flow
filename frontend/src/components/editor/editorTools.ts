@@ -9,7 +9,6 @@
  */
 import Header from '@editorjs/header'
 import Quote from '@editorjs/quote'
-import Table from '@editorjs/table'
 import ImageTool from '@editorjs/image'
 import Delimiter from '@editorjs/delimiter'
 import InlineCode from '@editorjs/inline-code'
@@ -22,6 +21,8 @@ import { ExcalidrawBlock } from './blocktools/ExcalidrawBlock'
 import { MathBlock } from './blocktools/MathBlock'
 import { StrikeInline } from './blocktools/StrikeInline'
 import { HighlightInline } from './blocktools/HighlightInline'
+import { UnderlineInline } from './blocktools/UnderlineInline'
+import { FlowTable } from './blocktools/FlowTable'
 import { TextColorInline } from './blocktools/TextColorInline'
 import { TextStyleInline } from './blocktools/TextStyleInline'
 import { ReferenceInline, type ReferenceDocumentCandidate } from './blocktools/ReferenceInline'
@@ -63,6 +64,7 @@ export const FLOW_INLINE_TOOL_KEYS = [
   'reference',
   'textStyle',
   'highlight',
+  'underline',
   'textColor',
 ] as const
 
@@ -111,7 +113,12 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     'list-item': { class: ListItem, inlineToolbar: true, shortcut: 'CMD+SHIFT+L' },
     quote: { class: Quote, inlineToolbar: true, shortcut: 'CMD+SHIFT+Q' },
     code: { class: CodeWithLang, shortcut: 'CMD+SHIFT+K' },
-    table: { class: Table, shortcut: 'CMD+SHIFT+T' },
+    table: {
+      class: FlowTable,
+      inlineToolbar: true,
+      shortcut: 'CMD+SHIFT+T',
+      config: { rows: 2, cols: 2, upload: uploadFile },
+    },
     image: {
       class: ImageTool,
       // Only the image tool carries a width, so the resize tune is attached
@@ -152,6 +159,7 @@ export function createFlowEditorTools(options: FlowEditorToolOptions): Record<st
     // registers an inline tool shortcut only after its toolbar opens once.
     strike: { class: StrikeInline },
     highlight: { class: HighlightInline },
+    underline: { class: UnderlineInline },
     textColor: { class: TextColorInline },
     textStyle: { class: TextStyleInline },
     mermaid: { class: MermaidBlock, shortcut: 'CMD+SHIFT+M' },

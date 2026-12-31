@@ -242,6 +242,17 @@ func TestTableAndImageBlocks(t *testing.T) {
 		t.Fatalf("table rows = %#v, want [[a b] [1 2]]", rows)
 	}
 
+	// Rich table cells (objects with html/layout metadata) serialize to a
+	// readable GFM table, keeping inline formatting and cell text.
+	rich := Block{Type: "table", Data: map[string]any{"content": []any{
+		[]any{map[string]any{"html": "<b>Name</b>", "background": "mint"}, "Value"},
+		[]any{map[string]any{"html": "Alpha<br>One", "rowSpan": 1}, "Two"},
+	}}}
+	markdown := BlocksToMarkdown([]Block{rich})
+	if !strings.Contains(markdown, "**Name**") || !strings.Contains(markdown, "Alpha") || !strings.Contains(markdown, "Two") {
+		t.Fatalf("rich table markdown = %q", markdown)
+	}
+
 	// The image tool renders only from `file.url` and reads the alt text as
 	// `caption`, so both codecs emit that shape.
 	image := MarkdownToBlocks("![alt text](https://example.com/x.png)")

@@ -49,13 +49,34 @@ func BlocksToMarkdown(blocks []Block) string {
 }
 
 // dataTableRows reads a `table` content matrix (typed or JSON-decoded).
+// Legacy strings pass through unchanged; rich cell objects flatten their HTML
+// to inline Markdown for readable GFM export.
 func dataTableRows(data map[string]any) [][]string {
 	switch value := data["content"].(type) {
 	case [][]string:
 		return value
 	case []any:
-		var rows [][]string
-		remarshal(value, &rows)
+		rows := make([][]string, 0, len(value))
+		for _, rawRow := range value {
+			rowCells, ok := rawRow.([]any)
+			if !ok {
+				var converted []any
+				remarshal(rawRow, &converted)
+				rowCells = converted
+			}
+			row := make([]string, 0, len(rowCells))
+			for _, rawCell := range rowCells {
+				switch cell := rawCell.(type) {
+				case string:
+					row = append(row, cell)
+				case map[string]any:
+					row = append(row, htmlInlineToMarkdown(dataString(cell, "html")))
+				default:
+					row = append(row, "")
+				}
+			}
+			rows = append(rows, row)
+		}
 		return rows
 	default:
 		return nil

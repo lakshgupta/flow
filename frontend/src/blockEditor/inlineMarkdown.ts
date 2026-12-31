@@ -110,6 +110,12 @@ function allowedRawInlineHTML(value: string, state: RawInlineState): string | nu
     return '<mark>'
   }
 
+  if (name === 'u') {
+    // Underline travels as raw inline HTML, like highlight.
+    state.open.push('u')
+    return '<u>'
+  }
+
   if (name === 'span') {
     const style = soleStyleAttribute(rawAttributes)
     if (style === null || !isInkStyle(style)) return null
@@ -264,6 +270,10 @@ function convertInlineNode(node: Node): string {
   // canonical spelling rather than dropped, so a highlight cannot go missing.
   if (tagName === 'MARK') {
     return `<mark>${convertChildren(el)}</mark>`
+  }
+
+  if (tagName === 'U') {
+    return `<u>${convertChildren(el)}</u>`
   }
 
   // A colour span is kept only when it paints a flow ink token; any other span

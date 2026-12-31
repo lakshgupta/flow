@@ -29,9 +29,10 @@ const (
 
 // Supported persisted GUI appearance selections.
 const (
-	AppearanceSystem = "system"
-	AppearanceLight  = "light"
-	AppearanceDark   = "dark"
+	AppearanceSystem        = "system"
+	AppearanceLight         = "light"
+	AppearanceDark          = "dark"
+	AppearanceSolarizedDark = "solarized-dark"
 )
 
 // Supported persisted graph directory color selections.
@@ -214,8 +215,8 @@ func (workspace Workspace) Validate() error {
 		return fmt.Errorf("gui.port must be between 1 and 65535")
 	}
 
-	if workspace.GUI.Appearance != AppearanceSystem && workspace.GUI.Appearance != AppearanceLight && workspace.GUI.Appearance != AppearanceDark {
-		return fmt.Errorf("gui.appearance must be one of %q, %q, or %q", AppearanceSystem, AppearanceLight, AppearanceDark)
+	if workspace.GUI.Appearance != AppearanceSystem && workspace.GUI.Appearance != AppearanceLight && workspace.GUI.Appearance != AppearanceDark && workspace.GUI.Appearance != AppearanceSolarizedDark {
+		return fmt.Errorf("gui.appearance must be one of %q, %q, %q, or %q", AppearanceSystem, AppearanceLight, AppearanceDark, AppearanceSolarizedDark)
 	}
 
 	if workspace.GUI.PanelWidths.LeftRatio <= 0 || workspace.GUI.PanelWidths.LeftRatio >= 1 {

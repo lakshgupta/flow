@@ -148,6 +148,9 @@ vi.mock('@editorjs/delimiter', () => ({ default: class {} }))
 vi.mock('editorjs-undo', () => ({
   default: class UndoStub {
     constructor(_options: { editor: unknown }) {}
+    initialize(_data: unknown) {}
+    clear() {}
+    registerChange() {}
   },
 }))
 

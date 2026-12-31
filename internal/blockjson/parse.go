@@ -617,6 +617,10 @@ func (r *inlineRenderer) rawHTML(raw string) string {
 		r.openRaw = append(r.openRaw, name)
 		return "<mark>"
 	}
+	if name == "u" {
+		r.openRaw = append(r.openRaw, name)
+		return "<u>"
+	}
 	if name == "img" {
 		// A picture resized inside a block's text: a void tag, so it never opens
 		// a raw run and there is no closing tag to match.

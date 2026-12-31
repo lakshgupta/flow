@@ -106,7 +106,7 @@ The editor writes rich block content. Each node body stores structured blocks, n
 - **Excalidraw:** insert a drawing block and edit the scene in the embedded canvas.
 - **PDF:** insert a PDF block to read a document inside Flow and highlight passages.
 - **Images and attachments:** drag files in, paste, or use the slash menu. Resize images by dragging their edge.
-- **Tables:** arrow keys move between cells; \`Ctrl/Cmd+A\` selects the table.
+- **Tables:** Enter adds a line inside a cell; Tab moves to the next cell. Drag or Shift-click cells to select a group; the selection toolbar then formats all selected cell text, and Delete or the eraser button clears the cell contents. Use the table toolbar to merge, split, move rows up or down, move columns left or right, or set a background color. Undo restores cleared cell content and table edits.
 - **Inline references:** type \`[[\` to link another node in text. Read-only views resolve the reference.
 - **Math:** use KaTeX blocks for formulas.
 - **Command block:** embed a command node's Taskfile tasks in a note or task.
@@ -217,7 +217,7 @@ Move quickly between nodes and adjust the interface to your taste.
 - **Threads:** open several documents as tabs and switch with \`Alt+←/→\`.
 - **Sidebar:** \`Ctrl/Cmd+\\\\\` toggles the sidebar. \`Ctrl/Cmd+Shift+\\\\\` returns to the content tree.
 - **Presentation mode:** press \`P\` on a graph canvas to present nodes. See the Keyboard tab in Settings for every shortcut.
-- **Appearance:** choose Light, Dark, or System in Settings → Appearance.
+- **Appearance:** choose Light, Dark, Solarized Dark, or System in Settings → Appearance.
 - **Help:** open Settings → Help, or click the \`?\` button in the header. The Help index links every topic.
 
 \`\`\`mermaid
@@ -300,7 +300,7 @@ Settings holds workspace details, remembered workspaces, appearance, keyboard sh
 - Open Settings from the right rail or \`Ctrl/Cmd+K\`.
 - **General:** shows scope, location, config file, GUI port, and maintenance actions like rebuild index and download data. **Rebuild index** recreates the derived cache from \`flow.db\`.
 - **Workspaces:** lists remembered local workspaces. De-registering one never deletes its files.
-- **Appearance:** Light, Dark, or System.
+- **Appearance:** Light, Dark, Solarized Dark, or System.
 - **Keyboard:** every shortcut grouped by area.
 - **Help:** this guide with its topic index and filter.
 - **Advanced:** stops the loopback server until you run Flow GUI again. Files stay untouched.

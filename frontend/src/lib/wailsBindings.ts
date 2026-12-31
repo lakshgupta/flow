@@ -18,8 +18,18 @@ const APP_BINDING_PREFIX = 'github.com/lex/flow/internal/desktop.App.'
 /** Runtime module served by the Wails v3 asset server. */
 const WAILS_RUNTIME_URL = '/wails/runtime.js'
 
+export type WailsWindow = {
+  Minimise: () => Promise<void>
+  Maximise: () => Promise<void>
+  UnMaximise: () => Promise<void>
+  ToggleMaximise: () => Promise<void>
+  Close: () => Promise<void>
+  IsMaximised: () => Promise<boolean>
+}
+
 export type WailsRuntime = {
   Call: { ByName: (methodName: string, ...args: unknown[]) => Promise<unknown> }
+  Window?: WailsWindow
 }
 
 let runtimeModule: Promise<WailsRuntime | null> | null = null
@@ -43,6 +53,23 @@ export function setWailsRuntime(runtime: WailsRuntime | null): void {
 export function isWailsDesktop(): boolean {
   if (typeof window === 'undefined' || !window.location) return false
   return window.location.protocol === 'wails:' || window.location.hostname === 'wails.localhost'
+}
+
+/** True when the desktop window runs on Linux (GTK/Wails). */
+export function isLinuxWailsDesktop(): boolean {
+  if (!isWailsDesktop()) return false
+  const envOS = (window as unknown as Record<string, unknown> & {
+    _wails?: { environment?: { OS?: string } }
+  })._wails?.environment?.OS
+  if (envOS !== undefined) return envOS === 'linux'
+  return /linux/i.test(window.navigator.userAgent || '')
+}
+
+/** Returns the Wails window-control object for this window, or null outside desktop. */
+export async function wailsCurrentWindow(): Promise<WailsWindow | null> {
+  if (runtimeOverride === null && !isWailsDesktop()) return null
+  const runtime = runtimeOverride ?? (await loadRuntime())
+  return runtime?.Window ?? null
 }
 
 /** Loads the Wails runtime module once, resolving null when unavailable. */

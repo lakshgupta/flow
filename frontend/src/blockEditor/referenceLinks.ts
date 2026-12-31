@@ -70,6 +70,38 @@ function transformBlock(block: FlowBlock, transform: HtmlTransform): FlowBlock {
     return replaced === data.content ? block : { ...block, data: { ...data, content: replaced } }
   }
 
+  if (block.type === 'table' && Array.isArray(data.content)) {
+    let changed = false
+    const rows = (data.content as unknown[]).map((row) => {
+      if (!Array.isArray(row)) return row
+      let rowChanged = false
+      const cells = row.map((cell) => {
+        if (typeof cell === 'string') {
+          const replaced = transform(cell)
+          if (replaced !== cell) {
+            changed = true
+            rowChanged = true
+          }
+          return replaced
+        }
+        if (cell !== null && typeof cell === 'object') {
+          const record = cell as Record<string, unknown>
+          if (typeof record.html === 'string') {
+            const replaced = transform(record.html)
+            if (replaced !== record.html) {
+              changed = true
+              rowChanged = true
+              return { ...record, html: replaced }
+            }
+          }
+        }
+        return cell
+      })
+      return rowChanged ? cells : row
+    })
+    return changed ? { ...block, data: { ...data, content: rows } } : block
+  }
+
   return block
 }
 

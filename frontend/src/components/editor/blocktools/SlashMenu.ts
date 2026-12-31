@@ -506,7 +506,7 @@ export class SlashMenu {
       : node instanceof HTMLElement
         ? node
         : node.parentElement
-    const textBlock = element?.closest<HTMLElement>('.ce-paragraph, .flow-list-item-text') ?? null
+    const textBlock = element?.closest<HTMLElement>('.ce-paragraph, .flow-list-item-text, .flow-table-cell') ?? null
     if (textBlock === null || !this.holder.contains(textBlock)) {
       return null
     }

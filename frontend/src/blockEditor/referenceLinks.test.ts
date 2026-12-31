@@ -67,12 +67,11 @@ describe('resolveReferenceBlocks', () => {
     expect(resolved[1].data.content).toContain('Parser retry budget</a>')
   })
 
-  it('never rewrites code, raw markdown, tables or media blocks', () => {
+  it('never rewrites code, raw markdown or media blocks', () => {
     const blocks: FlowBlock[] = [
       { type: 'code', data: { code: 'const a = "[[note-2]]"', lang: 'js' } },
       { type: 'mermaid', data: { code: 'graph TD\nA[[note-2]]' } },
       { type: 'rawMarkdown', data: { source: 'see [[note-2]]' } },
-      { type: 'table', data: { content: [['cell [[note-2]]']] } },
       { type: 'paragraph', data: { text: 'ok <code>[[note-2]]</code> and <a href="https://x.test">[[note-2]]</a>' } },
     ]
 
@@ -80,6 +79,21 @@ describe('resolveReferenceBlocks', () => {
 
     expect(resolved).toEqual(blocks)
     expect(resolved).toBe(blocks)
+  })
+
+  it('resolves tokens inside legacy and rich table cells', () => {
+    const blocks: FlowBlock[] = [
+      { type: 'table', data: { content: [['cell [[note-2]]', { html: 'rich [[task-1]]', background: 'mint' }]] } },
+    ]
+
+    const resolved = resolveReferenceBlocks(blocks, REFERENCES)
+    const row = resolved[0].data.content as unknown[][]
+    expect(row[0][0]).toContain('>Design note</a>')
+    expect((row[0][1] as { html: string; background: string }).html).toContain('>Parser retry budget</a>')
+    expect((row[0][1] as { background: string }).background).toBe('mint')
+
+    const restored = unresolveReferenceBlocks(resolved)
+    expect(restored).toEqual(blocks)
   })
 
   it('returns the same array when nothing resolves', () => {

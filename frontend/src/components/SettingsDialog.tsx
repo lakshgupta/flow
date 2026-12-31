@@ -6,6 +6,7 @@ import {
   Keyboard,
   Monitor,
   Moon,
+  Palette,
   PaintbrushVertical,
   SlidersHorizontal,
   Sun,
@@ -43,7 +44,7 @@ type SettingsDialogActions = {
   downloadWorkspaceData: () => void;
   deregisterWorkspace: (workspacePath: string) => void;
   deregisterWorkspaces?: (workspacePaths: string[]) => void;
-  changeAppearance: (appearance: "light" | "dark" | "system") => void;
+  changeAppearance: (appearance: "light" | "dark" | "solarized-dark" | "system") => void;
   stopGUI: () => void;
 };
 
@@ -55,7 +56,7 @@ export type SettingsDialogProps = {
   switchingWorkspace: boolean;
   rebuildingIndex: boolean;
   stoppingGUI: boolean;
-  appearance: "light" | "dark" | "system";
+  appearance: "light" | "dark" | "solarized-dark" | "system";
   actions: SettingsDialogActions;
 };
 
@@ -137,13 +138,14 @@ const SETTINGS_TABS: SettingsTabMeta[] = [
 const SETTINGS_GROUPS: SettingsTabMeta["group"][] = ["Workspace", "Interface", "Flow"];
 
 const APPEARANCE_OPTIONS: Array<{
-  value: "light" | "dark" | "system";
+  value: "light" | "dark" | "solarized-dark" | "system";
   label: string;
   description: string;
   icon: LucideIcon;
 }> = [
-  { value: "light", label: "Light", description: "Warm paper with pastel ink.", icon: Sun },
-  { value: "dark", label: "Dark", description: "Near-black surfaces, softened contrast.", icon: Moon },
+  { value: "light", label: "Light", description: "GitHub light: white canvas with blue accent.", icon: Sun },
+  { value: "dark", label: "Dark", description: "GitHub dark: near-black canvas with blue accent.", icon: Moon },
+  { value: "solarized-dark", label: "Solarized Dark", description: "Deep teal and navy from the VS Code theme.", icon: Palette },
   { value: "system", label: "System", description: "Match your operating system.", icon: Monitor },
 ];
 
@@ -558,15 +560,15 @@ function AppearanceSettingsPanel({
   appearance,
   actions,
 }: {
-  appearance: "light" | "dark" | "system";
+  appearance: "light" | "dark" | "solarized-dark" | "system";
   actions: SettingsDialogActions;
 }) {
   return (
     <RadioGroup
-      className="grid gap-2 sm:grid-cols-3"
+      className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
       value={appearance}
       aria-label="Appearance"
-      onValueChange={(value) => actions.changeAppearance(value as "light" | "dark" | "system")}
+      onValueChange={(value) => actions.changeAppearance(value as "light" | "dark" | "solarized-dark" | "system")}
     >
       {APPEARANCE_OPTIONS.map((option) => {
         const active = appearance === option.value;

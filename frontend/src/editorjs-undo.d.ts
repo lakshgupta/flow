@@ -14,5 +14,7 @@ declare module 'editorjs-undo' {
     undo(): Promise<void>
     redo(): Promise<void>
     clear(): void
+    initialize(data: unknown): void
+    registerChange(): void
   }
 }

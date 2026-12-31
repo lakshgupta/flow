@@ -290,6 +290,8 @@ func convertHTMLNode(node *htmlNode) string {
 	case "mark":
 		// Highlight travels as raw inline HTML: markdown has no mark of its own.
 		return "<mark>" + convertHTMLNodes(node.children) + "</mark>"
+	case "u":
+		return "<u>" + convertHTMLNodes(node.children) + "</u>"
 	case "span":
 		// A colour span is kept only when it paints a flow ink token; any other
 		// span is unwrapped like before, and every declaration but the colour is

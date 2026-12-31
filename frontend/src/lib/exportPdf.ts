@@ -43,7 +43,7 @@ export function buildPrintHtml(nodes: PrintNode[], filenameTitle: string): strin
   const style = `
     @page { margin: 1.8cm 1.6cm; size: A4; }
     @media print { .no-print { display: none; } }
-    :root { --border: #e8e8e8; --muted:#f6f6f6; --foreground:#111827; --primary:#7c8cf8; --muted-foreground:#6b7280; --card:#ffffff; ${inkTokenDeclarations("light")} }
+    :root { --border: #d0d7de; --muted:#f6f8fa; --foreground:#1f2328; --primary:#0969da; --muted-foreground:#656d76; --card:#ffffff; ${inkTokenDeclarations("light")} }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: "Public Sans Variable", "Public Sans", system-ui, -apple-system, sans-serif; color: var(--foreground); background: #fff; line-height: 1.6; }
     .export-cover { padding: 2.5rem 0 1.5rem; border-bottom: 1px solid var(--border); margin-bottom: 1.5rem; }

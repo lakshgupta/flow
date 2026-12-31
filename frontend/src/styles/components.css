@@ -702,32 +702,42 @@
   transition: none !important;
 }
 
+.workspace-shell-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.16rem;
+  border: 1px solid color-mix(in srgb, var(--warm-border) 72%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-warm) 88%, var(--surface-warm-alt));
+}
+
 .right-rail-icon-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2.08rem;
-  height: 2.08rem;
-  border: 1px solid color-mix(in srgb, var(--warm-border) 88%, transparent);
-  background: color-mix(in srgb, var(--surface-warm) 72%, white 28%);
+  width: 1.86rem;
+  height: 1.86rem;
+  border: 1px solid transparent;
+  background: transparent;
   border-radius: var(--radius-pill);
   padding: 0;
   color: var(--muted-foreground);
   cursor: pointer;
   box-shadow: none;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .right-rail-icon-btn:hover {
-  background: color-mix(in srgb, var(--surface-warm) 82%, white 18%);
-  border-color: color-mix(in srgb, var(--primary) 26%, var(--warm-border));
+  background: var(--surface-warm-alt);
+  border-color: color-mix(in srgb, var(--primary) 20%, var(--warm-border));
   color: var(--foreground);
   box-shadow: none;
 }
 
 .right-rail-icon-btn-active {
-  background: color-mix(in srgb, var(--surface-warm) 78%, white 22%);
-  border-color: color-mix(in srgb, var(--primary) 34%, var(--warm-border));
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-warm));
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--warm-border));
   color: var(--primary);
   box-shadow: none;
 }
@@ -1670,10 +1680,10 @@
   font-size: 2rem;
   /* Major Mono Display ships only a Regular weight; the stroke thickens the
      glyphs so the wordmark reads bold against the constellation backdrop. */
-  -webkit-text-stroke: 1.25px color-mix(in srgb, var(--primary) 62%, #b9aef7);
+  -webkit-text-stroke: 1.25px color-mix(in srgb, var(--primary) 62%, #79c0ff);
   font-family: 'Major Mono Display', monospace;
   letter-spacing: 0.05em;
-  background: linear-gradient(135deg, var(--primary) 30%, #cdc4fa 100%);
+  background: linear-gradient(135deg, var(--primary) 30%, #79c0ff 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   position: relative;
@@ -1709,10 +1719,10 @@
 }
 
 .dark .shell-sidebar-brand {
-  background: linear-gradient(135deg, #b0b8f7 20%, #c9c2f7 100%);
+  background: linear-gradient(135deg, #4493f8 20%, #79c0ff 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  -webkit-text-stroke: 1.25px color-mix(in srgb, #aab0f5 65%, #cfc9f7);
+  -webkit-text-stroke: 1.25px color-mix(in srgb, #4493f8 65%, #79c0ff);
 }
 
 .shell-sidebar-brand-hero[data-collapsed="true"] {
@@ -1736,12 +1746,12 @@
   padding: 0 !important;
   font-family: 'Major Mono Display', monospace;
   font-weight: 800;
-  -webkit-text-stroke: 1.1px color-mix(in srgb, var(--primary) 60%, #b9aef7);
+  -webkit-text-stroke: 1.1px color-mix(in srgb, var(--primary) 60%, #79c0ff);
 }
 
 .dark .shell-sidebar-brand-collapsed {
-  background: color-mix(in srgb, #a5b4fc 14%, transparent) !important;
-  border-color: color-mix(in srgb, #a5b4fc 26%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--primary) 26%, transparent);
   box-shadow: none;
 }
 
@@ -2735,6 +2745,58 @@
   gap: 0;
 }
 
+/* Linux desktop frameless title strip: drag by the header / sidebar brand,
+   with interactive controls opted out. */
+body.linux-desktop-frame .workspace-shell-header,
+body.linux-desktop-frame .shell-sidebar-header,
+body.linux-desktop-frame .shell-sidebar-brand-hero {
+  --wails-draggable: drag;
+}
+
+body.linux-desktop-frame .workspace-shell-header :is(button, a, input, textarea, select, [role="button"], [role="link"]),
+body.linux-desktop-frame .shell-sidebar-header :is(button, a, input, textarea, select, [role="button"], [role="link"]) {
+  --wails-draggable: no-drag;
+}
+
+.workspace-shell-window-divider {
+  width: 1px;
+  height: 1.15rem;
+  margin: 0 0.28rem 0 0.18rem;
+  background: color-mix(in srgb, var(--warm-border) 84%, transparent);
+  flex-shrink: 0;
+}
+
+.linux-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.08rem;
+  margin-left: 0.02rem;
+}
+
+.linux-window-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.86rem;
+  height: 1.86rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.linux-window-button:hover {
+  background: var(--surface-warm-alt);
+  color: var(--foreground);
+}
+
+.linux-window-button-close:hover {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
 .workspace-shell-header {
   display: flex;
   align-items: center;
@@ -2760,9 +2822,18 @@
 .workspace-shell-header-trailing {
   display: flex;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.4rem;
   flex-shrink: 0;
   padding-right: 0.12rem;
+}
+
+.workspace-shell-header-trailing .linux-window-controls {
+  margin-left: 0;
+}
+
+.workspace-shell-header-trailing .right-rail-icon-btn:focus-visible,
+.workspace-shell-header-trailing .linux-window-button:focus-visible {
+  outline-offset: 1px;
 }
 
 /* Header autosave status chip (Saving… / Saved) */

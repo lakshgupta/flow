@@ -12,6 +12,7 @@ function TestComponent() {
       <div data-testid="actual-theme">{actualTheme}</div>
       <button onClick={() => setTheme('light')}>Set Light</button>
       <button onClick={() => setTheme('dark')}>Set Dark</button>
+      <button onClick={() => setTheme('solarized-dark')}>Set Solarized Dark</button>
       <button onClick={() => setTheme('system')}>Set System</button>
     </div>
   );
@@ -79,6 +80,27 @@ describe("ThemeProvider", () => {
     const root = document.documentElement;
     expect(root.classList.contains('dark')).toBe(true);
     expect(root.dataset.theme).toBe('dark');
+    expect(root.style.getPropertyValue('color-scheme')).toBe('dark');
+  });
+
+  it("switches to Solarized Dark and keeps the dark base class", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ThemeProvider>
+        <TestComponent />
+      </ThemeProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Set Solarized Dark' }));
+
+    expect(screen.getByTestId("current-theme")).toHaveTextContent("solarized-dark");
+    expect(screen.getByTestId("actual-theme")).toHaveTextContent("dark");
+
+    const root = document.documentElement;
+    expect(root.classList.contains('dark')).toBe(true);
+    expect(root.classList.contains('solarized-dark')).toBe(true);
+    expect(root.dataset.theme).toBe('solarized-dark');
     expect(root.style.getPropertyValue('color-scheme')).toBe('dark');
   });
 

@@ -28,6 +28,7 @@ function RightRailControlsComponent({
 }: RightRailControlsProps) {
   return (
     <>
+      <div className="workspace-shell-action-group">
       {showHomeButton && (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -110,6 +111,7 @@ function RightRailControlsComponent({
         </TooltipTrigger>
         <TooltipContent side="bottom">Settings</TooltipContent>
       </Tooltip>
+      </div>
       <SettingsDialog {...settingsDialog} />
     </>
   );

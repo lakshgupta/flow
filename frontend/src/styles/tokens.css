@@ -34,27 +34,28 @@
   --z-modal: 60;
   --z-toast: 70;
 
-  /* Pastel palette — warm off-white, pastel indigo primary, mint/sky/lavender/blush/butter accents (docs/DESIGN.md) */
-  --background: #faf9f7;
-  --foreground: #18181b;
+  /* GitHub Primer light palette (docs/DESIGN.md) */
+  --background: #ffffff;
+  --foreground: #1f2328;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #1f2328;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #7c8cf8;
-  --primary-hover: #6a7cf5;
+  --popover-foreground: #1f2328;
+  --primary: #0969da;
+  --primary-hover: #0550ae;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #27272a;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #e4e0f7;
-  --accent-foreground: #4c3f9e;
-  --destructive: #f2706b;
+  --secondary: #f6f8fa;
+  --secondary-foreground: #1f2328;
+  --muted: #f6f8fa;
+  --muted-foreground: #656d76;
+  --accent: #ddf4ff;
+  --accent-foreground: #0550ae;
+  --selection-bg: #b6e3ff;
+  --destructive: #cf222e;
   --destructive-foreground: #ffffff;
-  --border: rgba(0, 0, 0, 0.08);
-  --input: rgba(0, 0, 0, 0.12);
-  --ring: #7c8cf8;
+  --border: #d0d7de;
+  --input: #d0d7de;
+  --ring: #0969da;
   --radius: 0.75rem;
   /* Reading measure for the editor column: narrow enough to be readable in a
      wide pane, wide enough for tables and side-by-side blocks. */
@@ -75,11 +76,11 @@
   --surface-warm-active: color-mix(in srgb, var(--primary) 12%, var(--surface-warm));
   --graph-button-hover: color-mix(in srgb, var(--primary) 10%, var(--surface-warm));
   --graph-count-bg: color-mix(in srgb, var(--primary) 10%, transparent);
-  --chart-1: #7c8cf8;
-  --chart-2: #7fd1b9;
-  --chart-3: #f291b2;
-  --chart-4: #f2c14e;
-  --chart-5: #7ab8f5;
+  --chart-1: #0969da;
+  --chart-2: #1a7f37;
+  --chart-3: #8250df;
+  --chart-4: #9a6700;
+  --chart-5: #cf222e;
 
   /*
    * Ink palette for the inline text-colour tool. The tone list, the variable
@@ -93,15 +94,24 @@
   --flow-ink-teal: #0f766e;
   --flow-ink-violet: #6d28d9;
   --flow-ink-slate: #475569;
+  --table-cell-rose: rgba(216, 135, 157, 0.22);
+  --table-cell-peach: rgba(223, 157, 120, 0.22);
+  --table-cell-amber: rgba(215, 175, 99, 0.24);
+  --table-cell-lemon: rgba(192, 183, 93, 0.24);
+  --table-cell-mint: rgba(120, 181, 146, 0.22);
+  --table-cell-sage: rgba(145, 172, 120, 0.22);
+  --table-cell-sky: rgba(123, 174, 209, 0.22);
+  --table-cell-lilac: rgba(164, 143, 215, 0.22);
+  --table-cell-blush: rgba(211, 146, 170, 0.22);
   --flow-highlight-bg: color-mix(in srgb, #f2c14e 55%, transparent);
   /*
    * Find-in-document highlight: pastel yellow fill for every match and a
    * slightly stronger yellow for the active match. Ink stays dark so the
    * pastel fill reads in both themes.
    */
-  --search-match-bg: #fff2a6;
-  --search-match-current-bg: #ffd966;
-  --search-match-foreground: #18181b;
+  --search-match-bg: #fff8c5;
+  --search-match-current-bg: #ffd33d;
+  --search-match-foreground: #1f2328;
   /*
    * Flat elevation contract (docs/DESIGN.md): cards carry no shadow at all —
    * a hairline border and a tinted fill separate them. Only floating layers
@@ -109,50 +119,50 @@
    * it deliberately whisper-soft.
    */
   --shadow-card: none;
-  --shadow-deep: 0 6px 18px rgba(24, 24, 27, 0.07);
-  --shadow-float: 0 6px 18px rgba(24, 24, 27, 0.07);
+  --shadow-deep: 0 6px 18px rgba(31, 35, 40, 0.08);
+  --shadow-float: 0 6px 18px rgba(31, 35, 40, 0.08);
 
   /* Semantic aliases — solid colors for paint performance */
   --bg-paper: #ffffff;
-  --bg-panel: #faf9f7;
+  --bg-panel: #f6f8fa;
   --bg-rail: #ffffff;
-  --bg-accent: #e4e0f7;
-  --bg-muted-soft: #f4f4f5;
+  --bg-accent: #ddf4ff;
+  --bg-muted-soft: #f6f8fa;
   --ink-strong: var(--foreground);
   --ink-soft: var(--muted-foreground);
   --line-soft: var(--border);
-  --line-strong: rgba(0, 0, 0, 0.14);
-  --warn: #f2a33b;
-  --success: #34c9a0;
-  --success-soft: rgba(52, 201, 160, 0.12);
-  --destructive-soft: rgba(242, 112, 107, 0.12);
-  --destructive-soft-strong: rgba(242, 112, 107, 0.18);
-  --badge-bg: rgba(124, 140, 248, 0.12);
-  --badge-fg: #6a7cf5;
-  --surface-warm: #fbf9f7;
-  --surface-warm-soft: #f7f5f2;
-  --surface-warm-alt: #f2f0ec;
-  --surface-warm-glow: rgba(124, 140, 248, 0.06);
-  --surface-warm-glow-strong: rgba(124, 140, 248, 0.1);
-  --warm-border: rgba(0, 0, 0, 0.08);
-  --warm-border-strong: rgba(0, 0, 0, 0.12);
-  --warm-kicker: #71717a;
-  --neutral-soft: rgba(0, 0, 0, 0.05);
-  --neutral-soft-border: rgba(0, 0, 0, 0.1);
-  --neutral-soft-foreground: #71717a;
-  --graph-edge: #7c8cf8;
-  --graph-edge-dim: rgba(124, 140, 248, 0.35);
-  --graph-edge-hover: rgba(124, 140, 248, 0.25);
-  --graph-reference-edge: #8b7cf8;
-  --graph-reference-edge-dim: rgba(139, 124, 248, 0.3);
-  --sidebar: hsl(240 20% 97%);
-  --sidebar-foreground: hsl(245 10% 20%);
-  --sidebar-primary: hsl(239 78% 73%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(244 30% 90%);
-  --sidebar-accent-foreground: hsl(245 10% 20%);
-  --sidebar-border: hsl(240 4% 88%);
-  --sidebar-ring: hsl(239 78% 73%);
+  --line-strong: #afb8c1;
+  --warn: #9a6700;
+  --success: #1a7f37;
+  --success-soft: rgba(31, 136, 61, 0.12);
+  --destructive-soft: rgba(207, 34, 46, 0.1);
+  --destructive-soft-strong: rgba(207, 34, 46, 0.16);
+  --badge-bg: rgba(9, 105, 218, 0.1);
+  --badge-fg: #0969da;
+  --surface-warm: #f6f8fa;
+  --surface-warm-soft: #f6f8fa;
+  --surface-warm-alt: #eaeef2;
+  --surface-warm-glow: rgba(9, 105, 218, 0.06);
+  --surface-warm-glow-strong: rgba(9, 105, 218, 0.1);
+  --warm-border: #d0d7de;
+  --warm-border-strong: #afb8c1;
+  --warm-kicker: #656d76;
+  --neutral-soft: rgba(175, 184, 193, 0.2);
+  --neutral-soft-border: rgba(175, 184, 193, 0.4);
+  --neutral-soft-foreground: #656d76;
+  --graph-edge: #0969da;
+  --graph-edge-dim: rgba(9, 105, 218, 0.3);
+  --graph-edge-hover: rgba(9, 105, 218, 0.22);
+  --graph-reference-edge: #8250df;
+  --graph-reference-edge-dim: rgba(130, 80, 223, 0.3);
+  --sidebar: #f6f8fa;
+  --sidebar-foreground: #1f2328;
+  --sidebar-primary: #0969da;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ddf4ff;
+  --sidebar-accent-foreground: #1f2328;
+  --sidebar-border: #d0d7de;
+  --sidebar-ring: #0969da;
 
   /* ProseKit / Shiki code block */
   background: var(--background);
@@ -162,31 +172,33 @@
 .dark {
   color-scheme: dark;
 
-  --background: #0b0b0e;
-  --foreground: #fafafa;
-  --card: #141417;
-  --card-foreground: #fafafa;
-  --popover: #141417;
-  --popover-foreground: #fafafa;
-  --primary: #8b7cf8;
-  --primary-hover: #9c90fa;
+  /* GitHub Primer dark palette (docs/DESIGN.md) */
+  --background: #0d1117;
+  --foreground: #e6edf3;
+  --card: #161b22;
+  --card-foreground: #e6edf3;
+  --popover: #161b22;
+  --popover-foreground: #e6edf3;
+  --primary: #2f81f7;
+  --primary-hover: #4493f8;
   --primary-foreground: #ffffff;
-  --secondary: #27272a;
-  --secondary-foreground: #d4d4d8;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
-  --accent: rgba(124, 140, 248, 0.16);
-  --accent-foreground: #c9c2f7;
-  --destructive: #f2706b;
+  --secondary: #21262d;
+  --secondary-foreground: #c9d1d9;
+  --muted: #21262d;
+  --muted-foreground: #8d96a0;
+  --accent: rgba(56, 139, 253, 0.15);
+  --accent-foreground: #79c0ff;
+  --selection-bg: #264f78;
+  --destructive: #f85149;
   --destructive-foreground: #ffffff;
-  --border: rgba(63, 63, 70, 0.5);
-  --input: rgba(63, 63, 70, 0.7);
-  --ring: #7c8cf8;
-  --chart-1: #8b7cf8;
-  --chart-2: #34c9a0;
-  --chart-3: #f291b2;
-  --chart-4: #f2c14e;
-  --chart-5: #7ab8f5;
+  --border: #30363d;
+  --input: #30363d;
+  --ring: #2f81f7;
+  --chart-1: #2f81f7;
+  --chart-2: #3fb950;
+  --chart-3: #a371f7;
+  --chart-4: #d29922;
+  --chart-5: #f85149;
 
   /* Dark-theme ink palette (see the :root block above). */
   --flow-ink-red: #f87171;
@@ -195,52 +207,141 @@
   --flow-ink-teal: #2dd4bf;
   --flow-ink-violet: #c4b5fd;
   --flow-ink-slate: #94a3b8;
+  --table-cell-rose: rgba(216, 135, 157, 0.28);
+  --table-cell-peach: rgba(223, 157, 120, 0.28);
+  --table-cell-amber: rgba(215, 175, 99, 0.28);
+  --table-cell-lemon: rgba(192, 183, 93, 0.28);
+  --table-cell-mint: rgba(120, 181, 146, 0.28);
+  --table-cell-sage: rgba(145, 172, 120, 0.28);
+  --table-cell-sky: rgba(123, 174, 209, 0.28);
+  --table-cell-lilac: rgba(164, 143, 215, 0.28);
+  --table-cell-blush: rgba(211, 146, 170, 0.28);
   --flow-highlight-bg: color-mix(in srgb, #f2c14e 28%, transparent);
-  --search-match-bg: #fff2a6;
-  --search-match-current-bg: #ffd966;
-  --search-match-foreground: #18181b;
+  --search-match-bg: #fff8c5;
+  --search-match-current-bg: #ffd33d;
+  --search-match-foreground: #1f2328;
   /* Flat elevation contract — see the :root block above. */
   --shadow-card: none;
-  --shadow-deep: 0 8px 24px rgba(0, 0, 0, 0.35);
-  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.35);
-  --bg-paper: #141417;
-  --bg-panel: #101013;
-  --bg-rail: #0b0b0e;
-  --bg-accent: rgba(124, 140, 248, 0.12);
-  --bg-muted-soft: #18181b;
-  --line-strong: rgba(161, 161, 170, 0.3);
-  --warn: #fbbf24;
-  --success: #34d399;
-  --success-soft: rgba(52, 211, 153, 0.15);
-  --destructive-soft: rgba(242, 112, 107, 0.15);
-  --destructive-soft-strong: rgba(242, 112, 107, 0.22);
-  --badge-bg: rgba(124, 140, 248, 0.22);
-  --badge-fg: #b0b8f7;
-  --surface-warm: #141417;
-  --surface-warm-soft: #111113;
-  --surface-warm-alt: #0c0c0e;
-  --surface-warm-glow: rgba(124, 140, 248, 0.1);
-  --surface-warm-glow-strong: rgba(124, 140, 248, 0.14);
-  --warm-border: rgba(63, 63, 70, 0.5);
-  --warm-border-strong: rgba(63, 63, 70, 0.7);
-  --warm-kicker: #a1a1aa;
-  --neutral-soft: rgba(63, 63, 70, 0.4);
-  --neutral-soft-border: rgba(63, 63, 70, 0.6);
-  --neutral-soft-foreground: #a1a1aa;
-  --graph-edge: #8b7cf8;
-  --graph-edge-dim: rgba(139, 124, 248, 0.4);
-  --graph-edge-hover: rgba(139, 124, 248, 0.35);
-  --graph-reference-edge: #a78bfa;
-  --graph-reference-edge-dim: rgba(167, 139, 250, 0.35);
-  --sidebar: hsl(245 8% 9%);
-  --sidebar-foreground: hsl(240 5% 75%);
-  --sidebar-primary: hsl(239 78% 73%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(244 30% 24%);
-  --sidebar-accent-foreground: hsl(0 0% 100%);
-  --sidebar-border: hsl(0 0% 16%);
-  --sidebar-ring: hsl(239 78% 73%);
+  --shadow-deep: 0 8px 24px rgba(1, 4, 9, 0.45);
+  --shadow-float: 0 8px 24px rgba(1, 4, 9, 0.45);
+  --bg-paper: #161b22;
+  --bg-panel: #0d1117;
+  --bg-rail: #0d1117;
+  --bg-accent: rgba(56, 139, 253, 0.15);
+  --bg-muted-soft: #21262d;
+  --line-strong: #30363d;
+  --warn: #d29922;
+  --success: #3fb950;
+  --success-soft: rgba(46, 160, 67, 0.15);
+  --destructive-soft: rgba(248, 81, 73, 0.15);
+  --destructive-soft-strong: rgba(248, 81, 73, 0.22);
+  --badge-bg: rgba(56, 139, 253, 0.2);
+  --badge-fg: #79c0ff;
+  --surface-warm: #161b22;
+  --surface-warm-soft: #161b22;
+  --surface-warm-alt: #21262d;
+  --surface-warm-glow: rgba(56, 139, 253, 0.1);
+  --surface-warm-glow-strong: rgba(56, 139, 253, 0.16);
+  --warm-border: #30363d;
+  --warm-border-strong: #484f58;
+  --warm-kicker: #8d96a0;
+  --neutral-soft: rgba(110, 118, 129, 0.2);
+  --neutral-soft-border: rgba(110, 118, 129, 0.4);
+  --neutral-soft-foreground: #8d96a0;
+  --graph-edge: #2f81f7;
+  --graph-edge-dim: rgba(47, 129, 247, 0.35);
+  --graph-edge-hover: rgba(47, 129, 247, 0.28);
+  --graph-reference-edge: #a371f7;
+  --graph-reference-edge-dim: rgba(163, 113, 247, 0.35);
+  --sidebar: #161b22;
+  --sidebar-foreground: #e6edf3;
+  --sidebar-primary: #2f81f7;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #21262d;
+  --sidebar-accent-foreground: #e6edf3;
+  --sidebar-border: #30363d;
+  --sidebar-ring: #2f81f7;
 
   /* ProseKit / Shiki code block */
+}
+
+/* Solarized Dark (Ethan Schoonover's palette, as used by the VS Code theme).
+   Applied together with .dark so every dark-mode component rule still applies;
+   this block only swaps the palette tokens. */
+.dark.solarized-dark {
+  color-scheme: dark;
+
+  /* Palette from the VS Code Solarized Dark theme (editor #002b36, sidebar and
+     dropdown #00212b, raised #073642, selection #005a6f). Body text is lifted
+     to near-white #eee8d5 for readability on the dark teal canvas. */
+  --background: #002b36;
+  --foreground: #eee8d5;
+  --card: #073642;
+  --card-foreground: #fdf6e3;
+  --popover: #00212b;
+  --popover-foreground: #eee8d5;
+  --primary: #268bd2;
+  --primary-hover: #2aa198;
+  --primary-foreground: #fdf6e3;
+  --secondary: #073642;
+  --secondary-foreground: #eee8d5;
+  --muted: #073642;
+  --muted-foreground: #93a1a1;
+  --accent: #005a6f;
+  --accent-foreground: #fdf6e3;
+  --selection-bg: #005a6f;
+  --destructive: #dc322f;
+  --destructive-foreground: #fdf6e3;
+  --border: #073642;
+  --input: #2aa19866;
+  --ring: #2aa198;
+  --chart-1: #268bd2;
+  --chart-2: #859900;
+  --chart-3: #d33682;
+  --chart-4: #b58900;
+  --chart-5: #cb4b16;
+  --search-match-bg: rgba(181, 137, 0, 0.45);
+  --search-match-current-bg: #b58900;
+  --search-match-foreground: #fdf6e3;
+  --shadow-card: none;
+  --shadow-deep: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --bg-paper: #002b36;
+  --bg-panel: #002b36;
+  --bg-rail: #00212b;
+  --bg-accent: #005a6f;
+  --bg-muted-soft: #073642;
+  --line-strong: #586e75;
+  --warn: #b58900;
+  --success: #859900;
+  --success-soft: rgba(133, 153, 0, 0.18);
+  --destructive-soft: rgba(220, 50, 47, 0.18);
+  --destructive-soft-strong: rgba(220, 50, 47, 0.28);
+  --badge-bg: rgba(38, 139, 210, 0.22);
+  --badge-fg: #2aa198;
+  --surface-warm: #00212b;
+  --surface-warm-soft: #00212b;
+  --surface-warm-alt: #003847;
+  --surface-warm-glow: rgba(42, 161, 152, 0.14);
+  --surface-warm-glow-strong: rgba(42, 161, 152, 0.22);
+  --warm-border: #0b4050;
+  --warm-border-strong: #586e75;
+  --warm-kicker: #93a1a1;
+  --neutral-soft: rgba(88, 110, 117, 0.25);
+  --neutral-soft-border: rgba(88, 110, 117, 0.45);
+  --neutral-soft-foreground: #93a1a1;
+  --graph-edge: #268bd2;
+  --graph-edge-dim: rgba(38, 139, 210, 0.4);
+  --graph-edge-hover: rgba(38, 139, 210, 0.3);
+  --graph-reference-edge: #d33682;
+  --graph-reference-edge-dim: rgba(211, 54, 130, 0.35);
+  --sidebar: #00212b;
+  --sidebar-foreground: #eee8d5;
+  --sidebar-primary: #268bd2;
+  --sidebar-primary-foreground: #fdf6e3;
+  --sidebar-accent: #003847;
+  --sidebar-accent-foreground: #fdf6e3;
+  --sidebar-border: #0b4050;
+  --sidebar-ring: #2aa198;
 }
 

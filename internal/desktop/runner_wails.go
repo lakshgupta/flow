@@ -3,7 +3,9 @@
 package desktop
 
 import (
+	"os"
 	"runtime"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -21,6 +23,16 @@ const WailsRuntimeAvailable = true
 // the Wails asset server so the React frontend works without modification — all
 // HTTP API calls are served by the same handler used in server mode.
 func runDesktopMode(runtimeContext RuntimeContext) error {
+	if runtime.GOOS == "linux" {
+		// GTK's native Wayland backend ignores gtk_window_move, so an off-screen
+		// window cannot be pulled back by the position guard below. Use XWayland
+		// when it is available; there window positioning and multi-monitor
+		// maximize behave normally.
+		if os.Getenv("GDK_BACKEND") == "" && os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("DISPLAY") != "" {
+			_ = os.Setenv("GDK_BACKEND", "x11")
+		}
+	}
+
 	app := NewApp(runtimeContext.Backend)
 
 	// Wails v3 creates the application before windows and event loops, but the
@@ -107,13 +119,94 @@ func runDesktopMode(runtimeContext RuntimeContext) error {
 
 	// The asset server serves the SPA at "/" and the /api/* routes, so the
 	// window needs no explicit URL.
-	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+	windowOptions := application.WebviewWindowOptions{
 		Title:     "Flow",
 		Width:     1280,
 		Height:    800,
 		MinWidth:  800,
 		MinHeight: 600,
-	})
+	}
+	if runtime.GOOS == "linux" {
+		// GTK's client-side title bar ignores maximize on some multi-monitor
+		// setups after the window leaves its original monitor. Draw the title
+		// strip in the app instead and drive minimize / maximize / close through
+		// Wails, which clears size constraints before maximizing.
+		windowOptions.Frameless = true
+	}
+	win := wailsApp.Window.NewWithOptions(windowOptions)
+
+	if runtime.GOOS == "linux" {
+		// GTK/Wayland can leave a window's top edge (the native title bar)
+		// above the monitor work area after moving to an extended monitor with
+		// a different scale or resolution, so the user cannot grab the header
+		// to move the window back. Pull a normal window back on startup, focus,
+		// move, and resize so its top strip stays reachable.
+		keepReachableNow := func() {
+			if win.IsMaximised() || win.IsFullscreen() {
+				return
+			}
+			bounds := win.Bounds()
+			if bounds.Width <= 0 || bounds.Height <= 0 {
+				return
+			}
+			screens := wailsApp.Screen.GetAll()
+			areas := make([]windowRect, 0, len(screens))
+			for _, screen := range screens {
+				area := screen.WorkArea
+				if area.Width <= 0 || area.Height <= 0 {
+					area = screen.Bounds
+				}
+				areas = append(areas, windowRect{X: area.X, Y: area.Y, Width: area.Width, Height: area.Height})
+			}
+			windowBox := windowRect{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height}
+			area, ok := pickWindowWorkArea(windowBox, areas)
+			// If the cached screen list is stale (for example a monitor was
+			// connected after launch), the window may not overlap any cached
+			// area. Ask the window for its current monitor instead of snapping
+			// it onto an old monitor.
+			if !ok || rectIntersectionArea(windowBox, area) == 0 {
+				if current, err := win.GetScreen(); err == nil && current != nil {
+					currentArea := current.WorkArea
+					if currentArea.Width <= 0 || currentArea.Height <= 0 {
+						currentArea = current.Bounds
+					}
+					if currentArea.Width > 0 && currentArea.Height > 0 {
+						area = windowRect{X: currentArea.X, Y: currentArea.Y, Width: currentArea.Width, Height: currentArea.Height}
+						ok = true
+					}
+				}
+			}
+			if !ok {
+				return
+			}
+			x, y, moved := keepWindowReachable(windowBox, area)
+			if moved {
+				win.SetPosition(x, y)
+			}
+		}
+		keepReachable := func(*application.WindowEvent) {
+			go keepReachableNow()
+		}
+		// Linux/GTK emits the platform-specific move/resize event IDs. The
+		// common aliases are not mapped to them by Wails.
+		for _, eventType := range []events.WindowEventType{
+			events.Linux.WindowDidMove,
+			events.Linux.WindowDidResize,
+			events.Linux.WindowFocusIn,
+			events.Common.WindowUnMaximise,
+			events.Common.WindowMaximise,
+		} {
+			win.OnWindowEvent(eventType, keepReachable)
+		}
+		// Also check once after the first frame, when GTK has mapped the window
+		// and the real monitor work area is known.
+		wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				keepReachableNow()
+			}()
+		})
+	}
 
 	return wailsApp.Run()
 }

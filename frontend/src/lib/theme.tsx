@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type Theme = 'light' | 'dark' | 'system';
+export type Theme = 'light' | 'dark' | 'solarized-dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark' | 'solarized-dark';
 
 interface ThemeContextType {
   theme: Theme;
@@ -10,15 +11,25 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-function applyTheme(theme: 'light' | 'dark') {
+function applyTheme(theme: ResolvedTheme) {
   const root = document.documentElement;
-  root.classList.toggle('dark', theme === 'dark');
+  const isDark = theme !== 'light';
+  root.classList.toggle('dark', isDark);
+  root.classList.toggle('solarized-dark', theme === 'solarized-dark');
   root.dataset.theme = theme;
-  root.style.setProperty('color-scheme', theme);
+  root.style.setProperty('color-scheme', isDark ? 'dark' : 'light');
 }
 
 function getSystemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export function resolveTheme(theme: Theme): ResolvedTheme {
+  return theme === 'system' ? getSystemTheme() : theme;
+}
+
+function actualThemeOf(theme: ResolvedTheme): 'light' | 'dark' {
+  return theme === 'light' ? 'light' : 'dark';
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -29,15 +40,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);
 
-    const resolvedTheme = newTheme === 'system' ? getSystemTheme() : newTheme;
-    setActualTheme(resolvedTheme);
+    const resolvedTheme = resolveTheme(newTheme);
+    setActualTheme(actualThemeOf(resolvedTheme));
     applyTheme(resolvedTheme);
   };
 
   useEffect(() => {
     // Apply initial theme
-    const resolvedTheme = theme === 'system' ? getSystemTheme() : theme;
-    setActualTheme(resolvedTheme);
+    const resolvedTheme = resolveTheme(theme);
+    setActualTheme(actualThemeOf(resolvedTheme));
     applyTheme(resolvedTheme);
 
     // Listen for system theme changes when theme is 'system'
@@ -45,7 +56,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
       const handleChange = () => {
         const newSystemTheme = getSystemTheme();
-        setActualTheme(newSystemTheme);
+        setActualTheme(actualThemeOf(newSystemTheme));
         applyTheme(newSystemTheme);
       };
 
