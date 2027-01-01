@@ -26,6 +26,8 @@
 
 import type { API, BlockAPI, BlockToolData, InlineTool } from '@editorjs/editorjs'
 
+import { trackInlinePicker } from './inlinePickerScope'
+
 /** A style the menu can apply. */
 export type TextStyleKey = 'paragraph' | 'h1' | 'h2' | 'h3' | 'list' | 'quote'
 
@@ -156,6 +158,7 @@ export class TextStyleInline implements InlineTool {
   private api: API
   private button: HTMLButtonElement | null = null
   private menu: HTMLElement | null = null
+  private untrackPicker: (() => void) | null = null
 
   static get isInline() {
     return true
@@ -298,6 +301,7 @@ export class TextStyleInline implements InlineTool {
     document.addEventListener('keydown', this.dismissOnKeyDown, true)
     window.addEventListener('scroll', this.dismiss, true)
     window.addEventListener('resize', this.dismiss)
+    this.untrackPicker = trackInlinePicker(this.dismiss)
   }
 
   /** Convert the captured block, or do nothing when its style was re-picked. */
@@ -361,6 +365,8 @@ export class TextStyleInline implements InlineTool {
   }
 
   private closeMenu(): void {
+    this.untrackPicker?.()
+    this.untrackPicker = null
     this.menu?.remove()
     this.menu = null
     document.removeEventListener('pointerdown', this.dismissOnPointerDown, true)

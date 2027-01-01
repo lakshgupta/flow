@@ -1,7 +1,13 @@
 import { CalendarDays, CircleHelp, Home, Search, Settings, ShieldAlert } from "lucide-react";
-import { memo } from "react";
+import { Suspense, lazy, memo } from "react";
 
-import { SettingsDialog, type SettingsDialogProps } from "./SettingsDialog";
+import type { SettingsDialogProps } from "./SettingsDialog";
+
+// The settings dialog (with its help and about panels) is only needed when it
+// is opened, so load it on demand instead of at startup.
+const LazySettingsDialog = lazy(() =>
+  import("./SettingsDialog").then((module) => ({ default: module.SettingsDialog })),
+);
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 import type { RightRailControlsActions } from "../hooks/useRightRailControlsActions";
@@ -112,7 +118,11 @@ function RightRailControlsComponent({
         <TooltipContent side="bottom">Settings</TooltipContent>
       </Tooltip>
       </div>
-      <SettingsDialog {...settingsDialog} />
+      {settingsDialog.open ? (
+        <Suspense fallback={null}>
+          <LazySettingsDialog {...settingsDialog} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

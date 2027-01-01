@@ -13,7 +13,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { printNodesAsPdf } from "../lib/exportPdf";
 import {
   SidebarGroup,
   SidebarMenu,
@@ -415,7 +414,9 @@ function FileTreeRowComponent({
               onClick={() => {
                 const ids = collectGraphFileIds(node);
                 if (ids.length > 0) {
-                  void printNodesAsPdf(ids, node.data.displayName);
+                  void import("../lib/exportPdf").then(({ printNodesAsPdf }) =>
+                    printNodesAsPdf(ids, node.data.displayName),
+                  );
                 }
               }}
             >
@@ -584,7 +585,7 @@ function FileTreeRowComponent({
                 </DropdownMenuSub>
                 <DropdownMenuItem
                   onClick={() => {
-                    void printNodesAsPdf([file.id]);
+                    void import("../lib/exportPdf").then(({ printNodesAsPdf }) => printNodesAsPdf([file.id]));
                   }}
                 >
                   <Printer size={12} />

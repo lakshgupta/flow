@@ -129,6 +129,9 @@ export function CommandTasksPanel({ documentId, body, initialRunId = "", onRunFi
     }
 
     const timer = window.setInterval(() => {
+      // No status requests while the tab is hidden; SSE stays open and the
+      // next visible tick refreshes a run that kept going.
+      if (document.visibilityState === "hidden") return;
       loadCommandRunStatus(activeRunId)
         .then(applyStatus)
         .catch(() => {});

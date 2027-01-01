@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { markdownToHTML } from "../richText";
 import { renderPrintDiagrams } from "../lib/print-diagrams";
@@ -11,7 +11,7 @@ type RenderedMarkdownProps = {
   ariaLabel?: string;
 };
 
-export function RenderedMarkdown({ value, inlineReferences, className, ariaLabel }: RenderedMarkdownProps) {
+function RenderedMarkdownComponent({ value, inlineReferences, className, ariaLabel }: RenderedMarkdownProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const baseHtml = useMemo(() => markdownToHTML(value, inlineReferences), [inlineReferences, value]);
   // Diagram fences (mermaid/excalidraw) are rendered to SVG asynchronously;
@@ -84,3 +84,5 @@ export function RenderedMarkdown({ value, inlineReferences, className, ariaLabel
 
   return <div ref={containerRef} className={className} aria-label={ariaLabel} dangerouslySetInnerHTML={{ __html: html }} />;
 }
+
+export const RenderedMarkdown = memo(RenderedMarkdownComponent);

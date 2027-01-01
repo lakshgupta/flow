@@ -1,8 +1,6 @@
 /* editor — document surfaces, the Editor.js writing column, and rendered markdown.
    Imported by ../styles.css; tokens live in ./tokens.css. See docs/DESIGN.md. */
 
-
-
 .sidebar-toc-view {
   display: flex;
   flex-direction: column;
@@ -49,10 +47,7 @@
   padding: 0.35rem 0.45rem;
 }
 
-
 /* Node and Canvas Transitions — flat, no lift */
-
-
 
 /* Form Field Transitions */
 .editor-field input,
@@ -71,38 +66,12 @@
   transition: color 0.15s ease-out, background-color 0.15s ease-out, border-color 0.15s ease-out, box-shadow 0.15s ease-out;
 }
 
-
-
-
-
-
-
 /* Field label spans render an icon followed by the label text; keep them on
    one row (icon first) even though preflight makes svg block-level. */
 .editor-field > span {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-}
-
-
-
-
-
-
-
-
-
-
-
-.rich-editor-bubble {
-  display: flex;
-  gap: 0.45rem;
-  padding: 0.45rem;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-pill);
-  background: rgba(255, 249, 240, 0.96);
-  box-shadow: var(--shadow-float);
 }
 
 /* Slash-command menu: opened by "/" at the start of an empty block. It floats
@@ -215,29 +184,6 @@
 
 /* Command node: Taskfile YAML editing area. Plain monospace text area — the
    YAML is written only here and stays exactly as typed. */
-.command-taskfile-textarea {
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 220px;
-  margin: 0;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--card) 60%, transparent);
-  color: var(--ink-strong);
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  tab-size: 2;
-  resize: vertical;
-  field-sizing: content;
-  overflow: auto;
-}
-
-.command-taskfile-textarea:focus {
-  outline: none;
-  border-color: rgba(167, 57, 43, 0.45);
-}
 
 .dark .command-taskfile-textarea {
   background: rgba(255, 255, 255, 0.06);
@@ -359,31 +305,6 @@
   border: 1px solid transparent;
 }
 
-.command-run-badge-running {
-  background: rgba(217, 119, 6, 0.14);
-  color: #b45309;
-  border-color: rgba(217, 119, 6, 0.3);
-}
-
-.command-run-badge-success {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
-  border-color: rgba(22, 163, 74, 0.3);
-}
-
-.command-run-badge-failed,
-.command-run-badge-timeout {
-  background: rgba(220, 38, 38, 0.12);
-  color: #b91c1c;
-  border-color: rgba(220, 38, 38, 0.3);
-}
-
-.command-run-badge-cancelled {
-  background: rgba(107, 114, 128, 0.14);
-  color: var(--muted-foreground, #4b5563);
-  border-color: rgba(107, 114, 128, 0.3);
-}
-
 .command-run-cancel {
   display: inline-flex;
   align-items: center;
@@ -493,71 +414,14 @@
   min-height: 0;
 }
 
-.home-markdown-body {
-  padding: 1.35rem;
-  background: color-mix(in srgb, var(--card) 38%, transparent);
-}
-
-.home-editor-form {
-  gap: 1rem;
-}
-
-.home-editor-meta {
-  align-items: center;
-  display: flex;
-  gap: 1rem;
-  justify-content: space-between;
-}
-
-.home-editor-frame {
-  background: color-mix(in srgb, var(--surface-warm) 92%, white 8%);
-  border: 1px solid color-mix(in srgb, var(--warm-border) 90%, transparent 10%);
-  border-radius: calc(var(--radius) * 1.5);
-  box-shadow: 0 22px 52px rgba(31, 35, 40, 0.1), inset 0 1px 0 color-mix(in srgb, var(--card) 52%, transparent);
-  overflow: hidden;
-}
-
 .dark .home-editor-frame {
   background: var(--surface-warm);
   border-color: color-mix(in srgb, var(--border) 92%, transparent);
 }
 
-.home-editor-toolbar {
-  align-items: center;
-  background: color-mix(in srgb, var(--surface-warm) 94%, white 6%);
-  border-bottom: 1px solid color-mix(in srgb, var(--warm-border) 78%, transparent 22%);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.42rem;
-  padding: 0.78rem 0.82rem;
-}
-
 .dark .home-editor-toolbar {
   background: var(--surface-warm);
   border-bottom-color: color-mix(in srgb, var(--border) 90%, transparent);
-}
-
-.home-editor-toolbar-group {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.home-editor-toolbar-button {
-  align-items: center;
-  background: color-mix(in srgb, var(--card) 74%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warm-border) 84%, transparent 16%);
-  border-radius: var(--radius-pill);
-  color: var(--foreground);
-  cursor: pointer;
-  display: inline-flex;
-  font: inherit;
-  gap: 0.4rem;
-  line-height: 1;
-  padding: 0.5rem 0.75rem;
-  box-shadow: 0 8px 20px rgba(18, 33, 29, 0.05);
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
 .dark .home-editor-toolbar-button {
@@ -629,102 +493,9 @@
   background: color-mix(in srgb, var(--muted) 80%, var(--background));
 }
 
-.home-editor-toolbar-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--card) 96%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 22%, var(--warm-border));
-  box-shadow: 0 12px 24px rgba(18, 33, 29, 0.08);
-  transform: translateY(-1px);
-}
-
-.home-editor-toolbar-button-active {
-  background: color-mix(in srgb, var(--accent) 46%, white 54%);
-  border-color: color-mix(in srgb, var(--primary) 28%, var(--warm-border));
-}
-
-.home-editor-toolbar-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.home-editor-scroller {
-  max-height: none;
-  min-height: 20rem;
-  overflow: visible;
-  padding: 0;
-}
-
-.home-editor-content {
-  min-height: 22rem;
-  outline: none;
-  line-height: 1.7;
-}
-
-.home-editor-content > :first-child {
-  margin-top: 0;
-}
-
-.home-editor-content p {
-  margin-bottom: 0.75rem;
-}
-
-.home-editor-content ul,
-.home-editor-content ol {
-  margin-bottom: 0.75rem;
-  padding-left: 1.5rem;
-}
-
-.home-editor-content li {
-  margin-bottom: 0.25rem;
-}
-
 /* Date headings (H2 with content matching YYYY-MM-DD) — shown as pills */
-.home-editor-content h2 {
-  cursor: pointer;
-}
-
-.home-editor-content h2:hover {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 
 /* Inline ISO-date chips — inserted by the date slash-menu command */
-.home-editor-content .date-chip,
-.home-editor-content .date-chip * {
-  cursor: pointer;
-  color: var(--primary);
-  border-radius: 0.2rem;
-  padding: 0 0.15em;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-color: color-mix(in srgb, var(--primary) 50%, transparent);
-  transition: background 0.1s;
-}
-
-.home-editor-content .date-chip:hover {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-}
-
-.home-editor-content blockquote {
-  border-left: 3px solid color-mix(in srgb, var(--accent-foreground) 36%, transparent 64%);
-  margin-left: 0;
-  padding-left: 1rem;
-}
-
-.home-editor-content pre {
-  background: #1e1e1e;
-  border-radius: calc(var(--radius) * 0.9);
-  color: #d4d4d4;
-  overflow: auto;
-  padding: 2.5rem 1rem 0.95rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: 0.875em;
-}
-
-.home-editor-content img {
-  border-radius: calc(var(--radius) * 0.9);
-  max-width: 100%;
-}
 
 /* ── Home surface: Obsidian/Logseq-style document editor ── */
 
@@ -735,12 +506,6 @@
   width: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-}
-
-.home-surface-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.25rem 1.5rem 0;
 }
 
 .home-document-layout .center-document-main {
@@ -790,7 +555,6 @@
   display: none;
 }
 
-
 .center-document-toolbar {
   display: flex;
   align-items: center;
@@ -809,10 +573,6 @@
 
 .center-document-toolbar-leading {
   min-width: 0;
-}
-
-.center-document-toolbar-actions {
-  justify-content: flex-end;
 }
 
 .center-document-toolbar-toggle {
@@ -885,11 +645,6 @@
 .center-document-status-select:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--ring) 60%, transparent);
   outline-offset: 1px;
-}
-
-.center-document-toolbar-separator {
-  height: 1rem;
-  background: var(--border);
 }
 
 .center-document-toolbar-title {
@@ -1099,19 +854,6 @@
 
 .thread-panel[data-active="false"]:not([data-uncollapsed="true"]) .thread-panel-header-actions button:last-child {
   display: none;
-}
-
-.thread-panel-step,
-.thread-panel-breadcrumb {
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-}
-
-.thread-panel-step {
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in srgb, var(--border) 68%, var(--primary));
-  background: color-mix(in srgb, var(--card) 75%, transparent);
 }
 
 .thread-panel-shell {
@@ -1352,7 +1094,6 @@
   max-width: none;
 }
 
-
 /* Tailwind preflight strips list styling from every ul/ol, and the readonly
    markdown renderer emits no custom list wrappers, so restore native list
    rendering here. Without this, list items in unselected thread panels render
@@ -1397,35 +1138,6 @@
   overflow-x: auto;
 }
 
-.flow-mermaid-diagram-inline {
-  margin-block: 1rem;
-}
-
-.flow-mermaid-diagram-editor {
-  margin-top: 0.25rem;
-}
-
-.flow-mermaid-diagram-loading,
-.flow-mermaid-diagram-error {
-  border-style: dashed;
-}
-
-.flow-mermaid-diagram-message,
-.flow-mermaid-diagram-detail {
-  margin: 0;
-}
-
-.flow-mermaid-diagram-message {
-  font-size: 0.88rem;
-  color: var(--muted-foreground);
-}
-
-.flow-mermaid-diagram-detail {
-  margin-top: 0.35rem;
-  font-size: var(--text-sm);
-  color: var(--destructive);
-}
-
 .flow-mermaid-diagram svg {
   display: block;
   max-width: none;
@@ -1443,48 +1155,6 @@
 
 .thread-panel-rendered-markdown pre[data-mermaid-rendered="true"] {
   display: none;
-}
-.flow-mermaid-preview-shell {
-  position: relative;
-  min-height: 11.25rem;
-}
-.flow-mermaid-preview-shell .flow-mermaid-diagram-editor {
-  height: 100%;
-  margin: 0;
-}
-.flow-mermaid-preview-shell .flow-mermaid-diagram-editor svg {
-  height: 100%;
-}
-.flow-mermaid-resize-handle {
-  position: absolute;
-  left: 50%;
-  bottom: 0.5rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 1.25rem;
-  margin-left: -1.125rem;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--card) 78%, var(--foreground) 22%);
-  color: color-mix(in srgb, var(--foreground) 60%, transparent);
-  cursor: ns-resize;
-  opacity: 0;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-.flow-mermaid-preview-shell:hover .flow-mermaid-resize-handle,
-.flow-mermaid-preview-shell:focus-within .flow-mermaid-resize-handle {
-  opacity: 1;
-}
-.flow-mermaid-resize-handle:hover,
-.flow-mermaid-resize-handle:focus-visible {
-  background: color-mix(in srgb, var(--accent) 28%, var(--card) 72%);
-  color: var(--foreground);
-}
-.flow-mermaid-resize-handle:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent);
-  outline-offset: 2px;
 }
 
 .flow-diagram-block {
@@ -1508,17 +1178,6 @@
   outline-offset: 2px;
   opacity: 0.85;
 }
-
-.flow-diagram-block-header {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.85rem 1rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--warm-border) 72%, transparent);
-  background: var(--surface-warm);
-}
-
 
 .flow-diagram-block-action {
   display: inline-flex;
@@ -1550,102 +1209,8 @@
   flex: none;
 }
 
-.flow-diagram-block-action-destructive {
-  color: hsl(var(--destructive));
-  border-color: color-mix(in srgb, hsl(var(--destructive)) 30%, var(--warm-border));
-  background: color-mix(in srgb, hsl(var(--destructive)) 10%, white);
-}
-
-.flow-diagram-block-action-destructive:hover,
-.flow-diagram-block-action-destructive:focus-visible {
-  background: color-mix(in srgb, hsl(var(--destructive)) 16%, white);
-  border-color: color-mix(in srgb, hsl(var(--destructive)) 44%, var(--warm-border));
-}
-
-.flow-diagram-block-kicker {
-  margin: 0 0 0.2rem;
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-}
-
-.flow-diagram-block-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.flow-diagram-block-select {
-  box-sizing: border-box;
-  width: auto;
-  cursor: pointer;
-  appearance: none;
-  border: 1px solid color-mix(in srgb, var(--warm-border) 82%, transparent);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--card) 78%, transparent);
-  color: var(--foreground);
-  padding: 0.5rem 0.85rem;
-  font-size: var(--text-sm);
-  box-shadow: 0 8px 18px rgba(18, 33, 29, 0.06);
-}
-
-.flow-diagram-block-body {
-  display: grid;
-  gap: 1rem;
-  padding: 0.85rem 1rem 0.95rem;
-}
-
-.flow-diagram-block-source {
-  display: grid;
-  gap: 0.55rem;
-}
-
 .flow-diagram-block-source.hidden {
   display: none;
-}
-
-.flow-diagram-block-source-label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-}
-
-.flow-diagram-source {
-  min-height: 9rem;
-  width: 100%;
-  resize: vertical;
-  border: 1px solid color-mix(in srgb, var(--warm-border) 80%, transparent);
-  border-radius: var(--radius-lg);
-  background: rgba(22, 33, 29, 0.94);
-  color: var(--primary-foreground);
-  padding: 0.9rem 1rem;
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.flow-diagram-source:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
-  outline-offset: 2px;
-}
-
-.flow-diagram-block-preview {
-  min-width: 0;
-  overflow-x: auto;
-}
-
-.flow-diagram-block-empty {
-  margin: 0;
-  padding: 1rem;
-  border: 1px dashed color-mix(in srgb, var(--warm-border) 74%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--card) 40%, transparent);
-  color: var(--muted-foreground);
 }
 
 /* Excalidraw section canvas */
@@ -1659,77 +1224,13 @@
   background: #fff;
 }
 
-.flow-diagram-block-body-canvas {
-  position: relative;
-}
-
 /* Bottom drag handle that stretches the excalidraw canvas height. */
-.flow-excalidraw-resize-handle {
-  position: absolute;
-  left: 50%;
-  bottom: -0.35rem;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 3.5rem;
-  height: 0.85rem;
-  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  cursor: ns-resize;
-  z-index: 2;
-}
-
-.flow-excalidraw-resize-handle::after {
-  content: "";
-  width: 1.6rem;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
-}
-
-.flow-excalidraw-resize-handle:hover::after,
-.flow-excalidraw-resize-handle:focus-visible::after {
-  background: var(--primary);
-}
-
-.flow-excalidraw-resize-handle:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent);
-  outline-offset: 2px;
-}
 
 /* Zoom wrapper for diagram sections (transform keeps layout box stable). */
-.flow-diagram-zoom {
-  transform-origin: top center;
-}
-
-.flow-diagram-scale-label {
-  align-self: center;
-  min-width: 2.6rem;
-  text-align: center;
-  font-size: var(--text-2xs);
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-}
 
 .flow-excalidraw-canvas .excalidraw {
   position: absolute;
   inset: 0;
-}
-
-.flow-excalidraw-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
-}
-
-.thread-panel-loading {
-  margin: 0 1rem 1rem;
 }
 
 .thread-panel-skeleton-container {
@@ -1849,7 +1350,6 @@
 .thread-panel:focus-within {
   border-color: color-mix(in srgb, var(--primary) 32%, var(--border));
 }
-
 
 /*
  * The properties pane is a quiet side column, not a second document: a hairline
@@ -1977,8 +1477,6 @@
   min-height: 3.1rem;
   line-height: 1.55;
 }
-
-
 
 /* Group headings carry the direction (outgoing vs incoming) plus a count, so
    the add-link row below never has to guess which way the link points. */
@@ -3295,17 +2793,6 @@
   background: color-mix(in srgb, var(--destructive) 12%, transparent);
 }
 
-.flow-pdf-icon-button-xs {
-  width: 1.45rem;
-  height: 1.45rem;
-  border-radius: var(--radius-sm);
-}
-
-.flow-pdf-icon-button-xs svg {
-  width: 0.85rem;
-  height: 0.85rem;
-}
-
 .flow-pdf-block-choose {
   color: var(--primary);
   border-color: color-mix(in srgb, var(--primary) 28%, transparent);
@@ -3843,54 +3330,14 @@
   background: color-mix(in srgb, var(--muted) 60%, transparent);
 }
 
-.flow-editor-asset-toolbar {
-  position: absolute;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  margin: 0;
-  padding: 0.42rem 0.58rem;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0.42rem;
-  background: color-mix(in srgb, var(--popover) 93%, transparent);
-  box-shadow: rgba(0, 0, 0, 0.06) 0 1px 4px;
-  max-width: min(24rem, calc(100% - 1rem));
-}
-
 .dark .flow-editor-asset-toolbar {
   border-color: color-mix(in srgb, var(--border) 94%, transparent);
   background: color-mix(in srgb, var(--popover) 98%, transparent);
   box-shadow: rgba(0, 0, 0, 0.3) 0 4px 12px;
 }
 
-.flow-editor-asset-toolbar-name {
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .dark .flow-editor-asset-toolbar-name {
   color: color-mix(in srgb, var(--foreground) 84%, var(--muted-foreground));
-}
-
-.flow-editor-asset-toolbar-download {
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--primary);
-  text-decoration: none;
-  border-radius: 0.28rem;
-  padding: 0.2rem 0.45rem;
-}
-
-.flow-editor-asset-toolbar-download:hover {
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
 .home-editor {
@@ -3917,23 +3364,12 @@
   margin-right: auto;
 }
 
-.home-status-message {
-  margin-bottom: 0.5rem;
-}
-
 @media (max-width: 900px) {
-  .home-editor-meta {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+  
 
-  .home-editor-toolbar-button span {
-    display: none;
-  }
+  
 
-  .home-editor-scroller {
-    min-height: 16rem;
-  }
+  
 }
 
 .editor-field {
@@ -3977,98 +3413,11 @@
 }
 
 /* Rich Editor with Minimal Styling */
-.rich-editor-shell {
-  position: relative;
-  display: grid;
-  gap: 0.75rem;
-}
-
-.rich-editor-content {
-  min-height: 16rem;
-  padding: 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  color: var(--foreground);
-  outline: none;
-  font-family: "Public Sans Variable", "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 0.9375rem;
-  line-height: 1.7;
-  transition: color 0.15s ease-out, background-color 0.15s ease-out, border-color 0.15s ease-out, box-shadow 0.15s ease-out;
-}
-
-.rich-editor-content :is(h1, h2, h3, h4) {
-  font-family: "Public Sans Variable", "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--foreground);
-}
-
-.rich-editor-content h1 { font-size: 1.5rem; margin-top: 1.5rem; margin-bottom: 0.5rem; }
-.rich-editor-content h2 { font-size: 1.25rem; margin-top: 1.25rem; margin-bottom: 0.5rem; }
-.rich-editor-content h3 { font-size: 1.1rem; margin-top: 1rem; margin-bottom: 0.5rem; }
-
-.rich-editor-content p { margin-bottom: 0.75rem; }
-
-.rich-editor-content ul,
-.rich-editor-content ol {
-  margin-bottom: 0.75rem;
-  padding-left: 1.5rem;
-}
-
-.rich-editor-content li { margin-bottom: 0.25rem; }
-
-.rich-editor-content:focus {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 2px var(--ring);
-}
-
-.rich-editor-content p:first-child,
-.rich-editor-content h1:first-child,
-.rich-editor-content h2:first-child,
-.rich-editor-content blockquote:first-child,
-.rich-editor-content pre:first-child,
-.rich-editor-content ul:first-child {
-  margin-top: 0;
-}
-
-.rich-editor-content p:last-child,
-.rich-editor-content h1:last-child,
-.rich-editor-content h2:last-child,
-.rich-editor-content blockquote:last-child,
-.rich-editor-content pre:last-child,
-.rich-editor-content ul:last-child {
-  margin-bottom: 0;
-}
 
 .rich-editor-content.is-empty::before {
   content: attr(data-placeholder);
   color: var(--muted-foreground);
   pointer-events: none;
-}
-
-.rich-editor-content mark {
-  padding: 0 0.15rem;
-  border-radius: 0.2rem;
-  background: var(--accent);
-}
-
-.rich-editor-content blockquote {
-  margin-left: 0;
-  padding-left: 1rem;
-  border-left: 3px solid var(--border);
-  color: var(--muted-foreground);
-  font-style: italic;
-}
-
-.rich-editor-content pre {
-  padding: 2.5rem 1rem 1rem;
-  border-radius: var(--radius);
-  background: #1e1e1e;
-  color: #d4d4d4;
-  overflow-x: auto;
-  font-family: "IBM Plex Mono", "SFMono-Regular", monospace;
-  font-size: 0.875em;
 }
 
 /* Markdown preview inside home calendar panel */

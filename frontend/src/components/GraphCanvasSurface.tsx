@@ -13,7 +13,6 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Boxes, CalendarDays, ChevronLeft, ChevronRight, Clock, GitBranch, PaintbrushVertical, Play, Printer, Rows3, Search } from "lucide-react";
-import { printNodesAsPdf } from "../lib/exportPdf";
 import { memo, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from "react";
 
 import { GraphCanvasOverlayEdges } from "./GraphCanvasOverlayEdges";
@@ -459,7 +458,7 @@ function GraphCanvasSurfaceComponent({
             className="graph-canvas-layout-reset"
             type="button"
             onClick={() => {
-              void printNodesAsPdf(shiftSelectedNodes);
+              void import("../lib/exportPdf").then(({ printNodesAsPdf }) => printNodesAsPdf(shiftSelectedNodes));
             }}
             aria-label={
               shiftSelectedNodes.length === 1

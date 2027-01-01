@@ -884,6 +884,12 @@ export class FlowTable implements BlockTool {
     return serializeTableModel(this.model, { withHeadings: this.withHeadings, stretched: this.stretched })
   }
 
+  /** Editor.js calls `removed()` when the block leaves the document and
+   *  `destroy()` when the editor is destroyed; both drop the global listeners. */
+  removed(): void {
+    this.destroy()
+  }
+
   destroy(): void {
     this.pointerDown = false
     this.draggingSelection = false

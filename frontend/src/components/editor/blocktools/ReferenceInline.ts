@@ -15,6 +15,8 @@ import type { API, InlineTool } from '@editorjs/editorjs'
 
 import { loadReferenceTargets } from '../../../lib/api'
 
+import { trackInlinePicker } from './inlinePickerScope'
+
 export interface ReferenceDocumentCandidate {
   id: string
   title: string
@@ -139,8 +141,8 @@ export class ReferenceInline implements InlineTool {
     manual.focus()
 
     // Clicking elsewhere dismisses the picker without applying a reference.
-    const dismiss = (event: MouseEvent) => {
-      if (picker.contains(event.target as Node)) return
+    const dismiss = (event?: MouseEvent) => {
+      if (event !== undefined && picker.contains(event.target as Node)) return
       closePicker()
       if (wrapper.isConnected) {
         const contents = document.createDocumentFragment()
@@ -148,12 +150,17 @@ export class ReferenceInline implements InlineTool {
         wrapper.replaceWith(contents)
       }
     }
+    let untrack = (): void => {}
     const closePicker = () => {
       this.searchGeneration += 1
+      untrack()
       picker.remove()
       document.removeEventListener('pointerdown', dismiss, true)
     }
-    document.addEventListener('pointerdown', dismiss, true)
+    // Tracked so an editor destroyed while the picker is open still drops its
+    // document listener.
+    untrack = trackInlinePicker(dismiss)
+    document.addEventListener('pointerdown', dismiss as (event: MouseEvent) => void, true)
   }
 
   /** Replace the wrapped content with a link carrying the stable node id token. */

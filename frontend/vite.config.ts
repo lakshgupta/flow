@@ -9,6 +9,10 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // @traptitech/markdown-it-katex (CJS) requires the CJS KaTeX build while
+      // MathBlock imports the ESM build. Point both at the ESM file so only
+      // one copy of KaTeX is bundled.
+      katex: path.resolve(__dirname, "node_modules/katex/dist/katex.mjs"),
     },
   },
   test: {
@@ -50,6 +54,12 @@ export default defineConfig({
           }
           // Markdown parsing/rendering (unified + remark + markdown-it) is
           // pulled in by the export and preview paths as well as the editor.
+          // KaTeX is imported both by MathBlock (app chunk) and by
+          // @traptitech/markdown-it-katex (markdown chunk); without a fixed
+          // home the bundler emits a copy into each chunk.
+          if (id.includes("node_modules/katex/")) {
+            return "vendor-markdown";
+          }
           if (
             id.includes("node_modules/markdown-it") ||
             id.includes("node_modules/unified/") ||

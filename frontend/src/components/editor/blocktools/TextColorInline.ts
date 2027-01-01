@@ -18,6 +18,8 @@
 
 import type { API, InlineTool } from '@editorjs/editorjs'
 
+import { trackInlinePicker } from './inlinePickerScope'
+
 import { collectCellTextNodes, getMultiSelectedTableCells } from './tableCellSelection'
 import {
   INK_TONES,
@@ -59,6 +61,7 @@ export class TextColorInline implements InlineTool {
   private api: API
   private button: HTMLElement | null = null
   private picker: HTMLElement | null = null
+  private untrackPicker: (() => void) | null = null
 
   static get isInline() {
     return true
@@ -207,6 +210,7 @@ export class TextColorInline implements InlineTool {
     document.addEventListener('pointerdown', this.dismissOnPointerDown, true)
     document.addEventListener('keydown', this.dismissOnKeyDown, true)
     window.addEventListener('scroll', this.dismiss, true)
+    this.untrackPicker = trackInlinePicker(this.dismiss)
   }
 
   private applyTone(spans: HTMLElement[], tone: InkTone): void {
@@ -254,6 +258,8 @@ export class TextColorInline implements InlineTool {
   }
 
   private closePicker(): void {
+    this.untrackPicker?.()
+    this.untrackPicker = null
     this.picker?.remove()
     this.picker = null
     document.removeEventListener('pointerdown', this.dismissOnPointerDown, true)

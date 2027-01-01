@@ -516,6 +516,6 @@ describe('RichTextEditor (Editor.js shell)', () => {
   })
 
   it('exposes DOC_CHANGE_EMIT_DELAY_MS for callers that await the emit window', () => {
-    expect(DOC_CHANGE_EMIT_DELAY_MS).toBe(100)
+    expect(DOC_CHANGE_EMIT_DELAY_MS).toBe(250)
   })
 })

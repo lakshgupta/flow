@@ -419,6 +419,12 @@ export class FlowCommand implements BlockTool {
     }
   }
 
+  /** Editor.js calls `removed()` when the block leaves the document and
+   *  `destroy()` when the editor is destroyed; both close the SSE stream. */
+  removed(): void {
+    this.destroy()
+  }
+
   destroy(): void {
     this.disposeStream?.()
     this.disposeStream = null

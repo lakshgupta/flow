@@ -12,7 +12,7 @@ import {
   Settings,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatDocumentType } from "../lib/docUtils";
 import { isInboxGraphPath } from "../lib/inbox";
@@ -107,7 +107,7 @@ function matchesQuery(value: string, query: string): boolean {
   return value.toLowerCase().includes(query.toLowerCase());
 }
 
-export function CommandPalette({
+function CommandPaletteComponent({
   open,
   mode,
   commands,
@@ -388,3 +388,5 @@ export function CommandPalette({
     </Dialog>
   );
 }
+
+export const CommandPalette = memo(CommandPaletteComponent);

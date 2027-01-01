@@ -5,7 +5,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Rows3, X } from "lucide-react";
-import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { AppSidebar } from "./components/AppSidebar";
 import { GraphEmptyState } from "./components/GraphEmptyState";
@@ -14,7 +14,7 @@ import { HomeSurface } from "./components/HomeSurface";
 import { InboxSurface } from "./components/InboxSurface";
 import { MiddleContent } from "./components/MiddleContent";
 import { QuickCaptureDialog } from "./components/QuickCaptureDialog";
-import { CommandPalette, type CommandPaletteAction, type CommandPaletteMode } from "./components/CommandPalette";
+import { CommandPalette, type CommandPaletteMode } from "./components/CommandPalette";
 import { PinnedSurface } from "./components/PinnedSurface";
 import { RightRailControls } from "./components/RightRailControls";
 import { RightSidebarPanel } from "./components/RightSidebarPanel";
@@ -54,6 +54,11 @@ import { useLinuxDesktopWindowChrome } from "./hooks/useLinuxDesktopWindowChrome
 import { useRightRailDocumentActions } from "./hooks/useRightRailDocumentActions";
 import { useRightRailControlsActions } from "./hooks/useRightRailControlsActions";
 import { useSidebarNavigationActions } from "./hooks/useSidebarNavigationActions";
+import { useCommandPaletteActions } from "./hooks/useCommandPaletteActions";
+import { useDocumentRevisionWatch } from "./hooks/useDocumentRevisionWatch";
+import { useRightRailSearch } from "./hooks/useRightRailSearch";
+import { useLocalSearch } from "./hooks/useLocalSearch";
+import { useAutoSaveFlush } from "./hooks/useAutoSaveFlush";
 import { useStableActionHandlers } from "./hooks/useStableActionHandlers";
 import { useThreadPanelActions } from "./hooks/useThreadPanelActions";
 import {
@@ -69,7 +74,18 @@ import {
   splitList,
 } from "./lib/docUtils";
 import { documentBlocksContentKey, documentBlocksDiffer, documentBlocksKey, documentPayloadDiffers, homePayloadDiffers } from "./lib/saveGate";
-import { clearPendingConflictsForWorkspace, loadPendingConflicts, savePendingConflicts } from "./lib/conflictStorage";
+import {
+  buildThreadAssetID,
+  clampThreadPanelWidth,
+  isValidDocumentFileName,
+  nodeLinksEqual,
+  remapGraphPath,
+  stripMarkdownExtension,
+  updateGraphCanvasDocumentEntry,
+  updateGraphTreeDocumentEntry,
+} from "./lib/appModel";
+import { savePendingConflicts } from "./lib/conflictStorage";
+import { syncDirtyThreadPanelEditors as syncDirtyThreadPanelEditorsWithRefs } from "./lib/threadPanelSync";
 import {
   applyEdgeTypeFixTags,
   applyEdgeTypeFixTagsAll,
@@ -99,7 +115,6 @@ import {
 } from "./lib/inbox";
 import { useTheme } from "./lib/theme";
 import { todayString } from "./lib/dateEntries";
-import { printNodesAsPdf } from "./lib/exportPdf";
 import { generateDocumentTOC } from "./lib/tocIndex";
 import { toErrorMessage } from "./lib/utils";
 import type { GraphCanvasFlowEdgeData } from "./lib/graphCanvasLeaf";
@@ -216,18 +231,8 @@ function normalizeAppearance(value: unknown): "light" | "dark" | "solarized-dark
 }
 
 const HOME_THREAD_DOCUMENT_ID = "home";
-const MIN_THREAD_PANEL_WIDTH_PX = 420;
-const THREAD_PANEL_VIEWPORT_MARGIN_PX = 112;
-const DOCUMENT_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
-// Autosave pacing: edits are persisted after a short idle debounce, and a
-// maximum-gap guard forces a save even during continuous typing so a crash can
-// only lose a bounded window of work.
-const AUTO_SAVE_DEBOUNCE_MS = 400;
-const AUTO_SAVE_MAX_GAP_MS = 4000;
 const MUTATION_FEEDBACK_TIMEOUT_MS = 2000;
-// How often the UI checks open document revisions for external changes.
-const DOCUMENT_WATCH_INTERVAL_MS = 1500;
 // fetch keepalive bodies are limited to 64KB; stay safely under it.
 const KEEPALIVE_MAX_BODY_BYTES = 60_000;
 // Prefetched document responses are only a head start for the next click, so
@@ -243,131 +248,6 @@ const DOCUMENT_CONFLICT_MESSAGE =
   "This document was changed by another writer. Your unsaved changes are kept. Choose which version to keep.";
 const HOME_CONFLICT_MESSAGE =
   "Home was changed by another writer. Your unsaved changes are kept. Choose which version to keep.";
-
-function clampThreadPanelWidth(width: number): number {
-  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
-  const maxWidth = Math.max(MIN_THREAD_PANEL_WIDTH_PX, viewportWidth - THREAD_PANEL_VIEWPORT_MARGIN_PX);
-  return Math.min(Math.max(width, MIN_THREAD_PANEL_WIDTH_PX), maxWidth);
-}
-
-function isValidDocumentFileName(value: string): boolean {
-  return DOCUMENT_FILE_NAME_PATTERN.test(value);
-}
-
-function buildThreadAssetID(href: string, kind: "pdf" | "text"): string {
-  return `asset:${kind}:${encodeURIComponent(href)}`;
-}
-
-function stripMarkdownExtension(value: string): string {
-  return value.endsWith(".md") ? value.slice(0, -3) : value;
-}
-
-function remapGraphPath(path: string, currentPath: string, nextPath: string): string {
-  if (path === currentPath) {
-    return nextPath;
-  }
-  if (path.startsWith(currentPath + "/")) {
-    return `${nextPath}${path.slice(currentPath.length)}`;
-  }
-  return path;
-}
-
-function buildGraphTreeFile(document: DocumentResponse, previous?: GraphTreeFileData): GraphTreeFileData {
-  const attachments = document.blocks !== undefined
-    ? documentAttachmentsFromBlocks(document.blocks)
-    : (previous?.attachments ?? []);
-  return {
-    id: document.id,
-    type: document.type,
-    title: document.title,
-    path: document.path,
-    fileName: fileNameFromPath(document.path),
-    color: document.color,
-    status: document.status,
-    ...(attachments.length > 0 ? { attachments } : {}),
-  };
-}
-
-function updateGraphTreeDocumentEntry(graphTree: GraphTreeResponse | null, previousDocument: DocumentResponse, nextDocument: DocumentResponse): GraphTreeResponse | null {
-  if (graphTree === null) {
-    return graphTree;
-  }
-
-  if (previousDocument.graph !== nextDocument.graph) {
-    return graphTree;
-  }
-
-  let changed = false;
-  const nextGraphs = graphTree.graphs.map((graphNode) => {
-    if (graphNode.graphPath !== nextDocument.graph) {
-      return graphNode;
-    }
-
-    const nextFiles = graphNode.files.map((file) => {
-      if (file.id !== nextDocument.id) {
-        return file;
-      }
-
-      changed = true;
-      return buildGraphTreeFile(nextDocument, file);
-    });
-
-    return changed ? { ...graphNode, files: nextFiles } : graphNode;
-  });
-
-  return changed ? { ...graphTree, graphs: nextGraphs } : graphTree;
-}
-
-function updateGraphCanvasDocumentEntry(graphCanvas: GraphCanvasResponse | null, previousDocument: DocumentResponse, nextDocument: DocumentResponse): GraphCanvasResponse | null {
-  if (graphCanvas === null) {
-    return graphCanvas;
-  }
-
-  if (previousDocument.graph !== nextDocument.graph || graphCanvas.selectedGraph !== nextDocument.graph) {
-    return graphCanvas;
-  }
-
-  let changed = false;
-  const nextNodes = graphCanvas.nodes.map((node) => {
-    if (node.id !== nextDocument.id) {
-      return node;
-    }
-
-    changed = true;
-    return {
-      ...node,
-      type: nextDocument.type,
-      graph: nextDocument.graph,
-      title: nextDocument.title,
-      description: nextDocument.description,
-      path: nextDocument.path,
-      featureSlug: nextDocument.featureSlug,
-      tags: nextDocument.tags,
-      nodeColor: nextDocument.color,
-      status: nextDocument.status,
-      createdAt: nextDocument.createdAt,
-      updatedAt: nextDocument.updatedAt,
-    };
-  });
-
-  return changed ? { ...graphCanvas, nodes: nextNodes } : graphCanvas;
-}
-
-/** True when two link sets describe the same edges (order-insensitive). Used to
- *  decide whether a document save changed the canvas graph (edges), which the
- *  in-place node update cannot represent. */
-function nodeLinksEqual(left: DocumentResponse["links"] | undefined, right: DocumentResponse["links"] | undefined): boolean {
-  const leftLinks = left ?? [];
-  const rightLinks = right ?? [];
-  if (leftLinks.length !== rightLinks.length) {
-    return false;
-  }
-
-  const linkKey = (link: NodeLink): string => `${link.node}\u0001${link.context ?? ""}\u0001${(link.relationships ?? []).join(",")}`;
-  const leftKeys = leftLinks.map(linkKey).sort();
-  const rightKeys = rightLinks.map(linkKey).sort();
-  return leftKeys.every((value, index) => value === rightKeys[index]);
-}
 
 function FlowApp() {
   const { theme, setTheme } = useTheme();
@@ -417,13 +297,18 @@ function FlowApp() {
   // Per-panel draft form state so every open thread can be edited independently.
   const [threadFormStates, setThreadFormStates] = useState<Record<string, DocumentFormState>>({});
   const [threadAssetsById, setThreadAssetsById] = useState<Record<string, ThreadAssetEntry>>({});
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const deferredSearchQuery = useDeferredValue(searchQuery.trim());
-  const hasDeferredSearchFilter = deferredSearchQuery !== "";
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const {
+    searchQuery,
+    setSearchQuery,
+    deferredSearchQuery,
+    hasDeferredSearchFilter,
+    searchResults,
+    setSearchResults,
+    searchError,
+    setSearchError,
+  } = useRightRailSearch();
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
-  const [searchError, setSearchError] = useState<string>("");
   const [panelError, setPanelError] = useState<string>("");
   const [stoppingGUI, setStoppingGUI] = useState<boolean>(false);
   const [rebuildingIndex, setRebuildingIndex] = useState<boolean>(false);
@@ -541,6 +426,8 @@ function FlowApp() {
   const documentSavePromiseRef = useRef<Promise<void> | null>(null);
   const lastDocumentSaveAtRef = useRef<number>(Date.now());
   const lastHomeSaveAtRef = useRef<number>(Date.now());
+  // Panels with a debounced save still queued — flushed with keepalive on hide.
+  const pendingPanelSavesRef = useRef<Set<string>>(new Set());
   const edgeClickTimerRef = useRef<number | null>(null);
   const fixAllEdgeViolationsRef = useRef<() => Promise<void> | void>(() => {});
   const documentThreadRef = useRef<ThreadDocumentEntry[]>([]);
@@ -613,163 +500,6 @@ function FlowApp() {
   }, []);
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab | "document">("search");
-  const [localSearchOpen, setLocalSearchOpen] = useState(false);
-  const [localSearchQuery, setLocalSearchQuery] = useState("");
-  const [localSearchIndex, setLocalSearchIndex] = useState(0);
-  const [localSearchCount, setLocalSearchCount] = useState(0);
-  const localSearchRootRef = useRef<HTMLDivElement>(null);
-  const localSearchMarksRef = useRef<HTMLElement[]>([]);
-  const localSearchDomCountRef = useRef(0);
-  const countMatches = useCallback((text: string, query: string): number => {
-    const trimmed = query.trim();
-    if (trimmed === "") return 0;
-    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    try {
-      const regex = new RegExp(escaped, "gi");
-      let c = 0;
-      let m: RegExpExecArray | null;
-      while ((m = regex.exec(text)) !== null) {
-        c += 1;
-        if (m[0].length === 0) regex.lastIndex += 1;
-      }
-      return c;
-    } catch {
-      return 0;
-    }
-  }, []);
-  const clearLocalSearchHighlights = useCallback(() => {
-    for (const mark of localSearchMarksRef.current) {
-      const parent = mark.parentNode;
-      if (parent !== null) {
-        parent.replaceChild(document.createTextNode(mark.textContent ?? ""), mark);
-        parent.normalize();
-      }
-    }
-    localSearchMarksRef.current = [];
-  }, []);
-  const highlightLocalSearch = useCallback((container: HTMLElement, query: string): number => {
-    clearLocalSearchHighlights();
-    const trimmed = query.trim();
-    if (trimmed === "" || container == null) {
-      return 0;
-    }
-    // Guard against single-char queries on large docs: limit walk to avoid
-    // layout thrash. Single-char matches are noisy and extremely expensive.
-    if (trimmed.length === 1) {
-      return countMatches(container.textContent ?? "", trimmed);
-    }
-    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    let regex: RegExp;
-    try {
-      regex = new RegExp(escaped, "gi");
-    } catch {
-      return 0;
-    }
-    // Cap total highlighted nodes to prevent DOM explosion on huge docs.
-    const MAX_HIGHLIGHTS = 1000;
-    const MAX_TEXT_NODES = 8000;
-    const walker = document.createTreeWalker(container, globalThis.NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        const parent = (node as Text).parentElement;
-        if (parent === null) return globalThis.NodeFilter.FILTER_REJECT;
-        const tag = parent.tagName;
-        if (tag === "SCRIPT" || tag === "STYLE" || parent.closest("input, textarea") !== null) {
-          return globalThis.NodeFilter.FILTER_REJECT;
-        }
-        // Skip the find bar itself so its input text is not highlighted as a match.
-        if (parent.closest(".local-search-bar") !== null) {
-          return globalThis.NodeFilter.FILTER_REJECT;
-        }
-        if ((node.textContent ?? "").trim() === "") return globalThis.NodeFilter.FILTER_REJECT;
-        return globalThis.NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    const textNodes: Text[] = [];
-    let current: globalThis.Node | null;
-    let walked = 0;
-    while ((current = walker.nextNode()) !== null) {
-      textNodes.push(current as Text);
-      walked += 1;
-      if (walked > MAX_TEXT_NODES) break;
-    }
-    let count = 0;
-    const marks: HTMLElement[] = [];
-    for (const textNode of textNodes) {
-      if (count >= MAX_HIGHLIGHTS) break;
-      const text = textNode.textContent ?? "";
-      // Quick pre-check before regex to skip obvious non-matches
-      if (!text.toLowerCase().includes(trimmed.toLowerCase())) continue;
-      let match: RegExpExecArray | null;
-      const frag = document.createDocumentFragment();
-      let lastIndex = 0;
-      let hasMatch = false;
-      regex.lastIndex = 0;
-      while ((match = regex.exec(text)) !== null) {
-        hasMatch = true;
-        const before = text.slice(lastIndex, match.index);
-        if (before !== "") frag.appendChild(document.createTextNode(before));
-        const mark = document.createElement("mark");
-        mark.className = "local-search-match";
-        mark.textContent = match[0];
-        frag.appendChild(mark);
-        marks.push(mark);
-        count += 1;
-        if (count >= MAX_HIGHLIGHTS) {
-          // Truncate: spill remaining text as plain
-          const remaining = text.slice(match.index + match[0].length);
-          if (remaining !== "") frag.appendChild(document.createTextNode(remaining));
-          lastIndex = text.length;
-          break;
-        }
-        lastIndex = match.index + match[0].length;
-        if (match[0].length === 0) regex.lastIndex += 1;
-      }
-      if (!hasMatch) continue;
-      if (lastIndex < text.length) {
-        const after = text.slice(lastIndex);
-        if (after !== "") frag.appendChild(document.createTextNode(after));
-      }
-      textNode.parentNode?.replaceChild(frag, textNode);
-    }
-    localSearchMarksRef.current = marks;
-    return count;
-  }, [clearLocalSearchHighlights, countMatches]);
-  const setLocalSearchCurrent = useCallback((index: number) => {
-    const marks = localSearchMarksRef.current;
-    for (const m of marks) m.classList.remove("local-search-match-current");
-    if (marks.length === 0) return;
-    const clamped = ((index % marks.length) + marks.length) % marks.length;
-    const current = marks[clamped];
-    current.classList.add("local-search-match-current");
-    current.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, []);
-  const handleLocalSearchQueryChange = useCallback((value: string) => {
-    setLocalSearchQuery(value);
-    setLocalSearchIndex(0);
-  }, []);
-  const handleLocalSearchPrev = useCallback(() => {
-    setLocalSearchIndex((prev) => {
-      if (localSearchCount === 0) return prev;
-      const next = (prev - 1 + localSearchCount) % localSearchCount;
-      setLocalSearchCurrent(next);
-      return next;
-    });
-  }, [localSearchCount, setLocalSearchCurrent]);
-  const handleLocalSearchNext = useCallback(() => {
-    setLocalSearchIndex((prev) => {
-      if (localSearchCount === 0) return prev;
-      const next = (prev + 1) % localSearchCount;
-      setLocalSearchCurrent(next);
-      return next;
-    });
-  }, [localSearchCount, setLocalSearchCurrent]);
-  const handleLocalSearchClose = useCallback(() => {
-    setLocalSearchOpen(false);
-    setLocalSearchQuery("");
-    clearLocalSearchHighlights();
-    setLocalSearchCount(0);
-    setLocalSearchIndex(0);
-  }, [clearLocalSearchHighlights]);
   const [sidebarView, setSidebarView] = useState<SidebarView>("content");
   // Set when returning to the content tree from the TOC view: the tree expands
   // and scrolls to this graph so the user does not have to hunt for it again.
@@ -963,6 +693,37 @@ function FlowApp() {
     [selectedDocumentOpenMode, selectedDocumentId, hasAssetThreadTail, isHomeThreadRoot, activeSurface.kind]);
   const isSelectedDocumentLoading = useMemo(() => selectedDocumentId !== "" && (selectedDocument === null || selectedDocument.id !== selectedDocumentId), [selectedDocumentId, selectedDocument]);
   const isHomeVisible = activeSurface.kind === "home";
+  const activeThreadDocumentId = useMemo(() => selectedDocumentOpenMode === "center"
+    ? (selectedDocumentId !== "" ? selectedDocumentId : activeSurface.kind === "home" ? HOME_THREAD_DOCUMENT_ID : activeThreadTailId)
+    : activeThreadTailId,
+    [selectedDocumentOpenMode, selectedDocumentId, activeSurface.kind, activeThreadTailId]);
+
+  const {
+    open: localSearchOpen,
+    setOpen: setLocalSearchOpen,
+    query: localSearchQuery,
+    setQuery: handleLocalSearchQueryChange,
+    matchCount: localSearchCount,
+    currentIndex: localSearchIndex,
+    prev: handleLocalSearchPrev,
+    next: handleLocalSearchNext,
+    close: handleLocalSearchClose,
+    rootRef: localSearchRootRef,
+    editorSearchQuery,
+    editorLocalSearchIndex,
+  } = useLocalSearch({
+    documentKey: `${activeSurface.kind}:${activeThreadDocumentId}:${selectedDocumentId}:${selectedDocument?.updatedAt ?? ""}`,
+    activeThreadDocumentId,
+    isCenterDocumentOpen,
+    isThreadStackOpen,
+    isHomeVisible,
+    threadStackRef,
+    activeHomeEditorRef,
+    centerDocumentEditorRef,
+    formBody: formState.body,
+    homeBody: homeFormState.body,
+  });
+
   // Global shortcuts: Cmd/Ctrl+F for local find, Cmd/Ctrl+Shift+F for workspace search.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -985,124 +746,7 @@ function FlowApp() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isCenterDocumentOpen, isThreadStackOpen, isHomeVisible]);
-  const activeThreadDocumentId = useMemo(() => selectedDocumentOpenMode === "center"
-    ? (selectedDocumentId !== "" ? selectedDocumentId : activeSurface.kind === "home" ? HOME_THREAD_DOCUMENT_ID : activeThreadTailId)
-    : activeThreadTailId,
-    [selectedDocumentOpenMode, selectedDocumentId, activeSurface.kind, activeThreadTailId]);
-  // Highlight matches for the local find bar.
-  // Re-run when the visible document/thread body changes so highlights stay in sync
-  // after switching nodes or streaming in new markdown.
-  const localSearchDocumentKey = `${activeSurface.kind}:${activeThreadDocumentId}:${selectedDocumentId}:${selectedDocument?.updatedAt ?? ""}`;
-  useEffect(() => {
-    const container = localSearchRootRef.current;
-    if (container == null) return;
-    if (!localSearchOpen || localSearchQuery.trim() === "") {
-      clearLocalSearchHighlights();
-      localSearchDomCountRef.current = 0;
-      setLocalSearchCount(0);
-      setLocalSearchIndex(0);
-      return;
-    }
-    // Debounce heavy DOM walk: typing fires formState.body on every keystroke.
-    // A short debounce prevents layout thrash while still feeling instant.
-    let debounceTimer: number | undefined;
-    let second: number | undefined;
-    let frame: number | undefined;
-    const isBodyOnlyChange = localSearchDocumentKey !== "";
-    const debounceMs = isBodyOnlyChange && localSearchQuery.trim().length >= 2 ? 120 : 0;
-    const run = () => {
-      frame = requestAnimationFrame(() => {
-        // Scope DOM highlights: for thread search use the whole thread stack (all panels),
-        // for single node/Home use the active panel/home body only. This pass covers
-        // every rendered surface, including read-only rendered-markdown panels;
-        // editable bodies additionally highlight themselves via their own DOM pass.
-        let domContainer: HTMLElement | null = container;
-        if (isThreadStackOpen) {
-          domContainer = threadStackRef.current ?? container.querySelector<HTMLElement>('[data-active="true"] .thread-panel-scroll') ?? container;
-        } else if (isCenterDocumentOpen) {
-          const activeScroll = container.querySelector<HTMLElement>('[data-active="true"] .thread-panel-scroll');
-          if (activeScroll) domContainer = activeScroll;
-        } else if (isHomeVisible) {
-          const homeScroll = container.querySelector<HTMLElement>('.home-document-body');
-          if (homeScroll) domContainer = homeScroll;
-        }
-        const domCount = domContainer ? highlightLocalSearch(domContainer, localSearchQuery) : 0;
-        localSearchDomCountRef.current = domCount;
-        // Editable bodies highlight themselves in their own DOM pass; read the
-        // authoritative count from the active editor after it has applied the
-        // query in its own effect (next frame).
-        const readEditorCount = (): number => {
-          try {
-            if (activeThreadDocumentId === HOME_THREAD_DOCUMENT_ID) {
-              const c = (activeHomeEditorRef().current as any)?.getSearchCount?.();
-              if (typeof c === "number") return c;
-            } else if (isCenterDocumentOpen || isThreadStackOpen) {
-              const c = (centerDocumentEditorRef.current as any)?.getSearchCount?.();
-              if (typeof c === "number") return c;
-            } else if (isHomeVisible) {
-              const c = (activeHomeEditorRef().current as any)?.getSearchCount?.();
-              if (typeof c === "number") return c;
-            }
-          } catch {}
-          // Fallback while editor view is mounting
-          let fallback = "";
-          if (activeThreadDocumentId === HOME_THREAD_DOCUMENT_ID) fallback = homeFormState.body;
-          else if (isCenterDocumentOpen || isThreadStackOpen) fallback = formState.body;
-          else if (isHomeVisible) fallback = homeFormState.body;
-          return countMatches(fallback, localSearchQuery);
-        };
-        second = requestAnimationFrame(() => {
-          // Use the authoritative decoration count when available; otherwise fallback.
-          let editorCount = readEditorCount();
-          // If the walker incorrectly counted ProseMirror text, visibleCount will be the truth.
-          // Reconcile by querying the actual rendered matches in the active container.
-          let visibleCount: number | null = null;
-          try {
-            if (domContainer) visibleCount = domContainer.querySelectorAll(".local-search-match").length;
-          } catch {}
-          const total = visibleCount !== null && visibleCount > 0 ? visibleCount : domCount + editorCount;
-          // Fallback: if visibleCount is 0 but we expect matches (e.g. editor not yet painted), use sum.
-          const finalTotal = total === 0 ? domCount + editorCount : total;
-          setLocalSearchCount(finalTotal);
-          setLocalSearchIndex(0);
-          setLocalSearchCurrent(0);
-        });
-      });
-    };
-    if (debounceMs > 0) {
-      debounceTimer = window.setTimeout(run, debounceMs);
-    } else {
-      run();
-    }
-    return () => {
-      if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      if (second !== undefined) cancelAnimationFrame(second);
-    };
-  }, [localSearchOpen, localSearchQuery, localSearchDocumentKey, formState.body, homeFormState.body, highlightLocalSearch, clearLocalSearchHighlights, setLocalSearchCurrent, countMatches, activeThreadDocumentId, isCenterDocumentOpen, isThreadStackOpen, isHomeVisible]);
-  useEffect(() => {
-    if (!localSearchOpen) {
-      clearLocalSearchHighlights();
-      setLocalSearchCount(0);
-    }
-  }, [localSearchOpen, clearLocalSearchHighlights]);
-  useEffect(() => {
-    if (localSearchCount === 0) return;
-    const domCount = localSearchDomCountRef.current;
-    if (localSearchIndex < domCount) {
-      setLocalSearchCurrent(localSearchIndex);
-    } else {
-      // Focus is in editor; clear DOM current highlight
-      for (const m of localSearchMarksRef.current) m.classList.remove("local-search-match-current");
-    }
-  }, [localSearchIndex, localSearchCount, setLocalSearchCurrent]);
-  const editorLocalSearchIndex = useMemo(() => {
-    const domCount = localSearchDomCountRef.current;
-    if (localSearchIndex < domCount) return -1;
-    return localSearchIndex - domCount;
-  }, [localSearchIndex, localSearchCount]);
-  const editorSearchQuery = localSearchOpen ? localSearchQuery : "";
+  }, [isCenterDocumentOpen, isThreadStackOpen, isHomeVisible, setLocalSearchOpen]);
   const showCenterDocumentSidePanel = centerDocumentSidePanelMode !== "hidden";
   /** The sidebar footer carries the table-of-contents entry for an open
    *  document, so it has a stable slot at the bottom of the pane instead of
@@ -1349,89 +993,22 @@ function FlowApp() {
     }
   }, [threadDocumentsById, threadFormStates]);
 
-  useEffect(() => {
-    const workspacePath = workspace?.workspacePath ?? "";
-    const previousWorkspacePath = watchedWorkspacePathRef.current;
-    watchedWorkspacePathRef.current = workspacePath;
-    if (previousWorkspacePath !== "" && previousWorkspacePath !== workspacePath) {
-      clearPendingConflictsForWorkspace(previousWorkspacePath);
-    }
-    knownDocumentRevisionsRef.current = new Map();
-    homeRevisionRef.current = 0;
-    homeAcknowledgedRef.current = undefined;
-    const restoredConflicts = loadPendingConflicts(workspacePath);
-    pendingConflictsRef.current = restoredConflicts;
-    setPendingConflicts(restoredConflicts);
-    for (const conflict of Object.values(restoredConflicts)) {
-      if (conflict.kind === "document" && conflict.serverDocument !== undefined) {
-        const revision = conflict.serverDocument.revision ?? conflict.externalRevision;
-        if (revision > 0) {
-          knownDocumentRevisionsRef.current.set(conflict.documentId, revision);
-        }
-      }
-      if (conflict.kind === "home") {
-        homeFormStateRef.current = conflict.localState;
-        setHomeFormState(conflict.localState);
-      }
-    }
-    if (workspacePath === "") {
-      return;
-    }
-
-    let cancelled = false;
-    let polling = false;
-    const pollOpenDocuments = async () => {
-      if (cancelled || polling) {
-        return;
-      }
-      if (documentSavePromiseRef.current !== null || homeSavePromiseRef.current !== null) {
-        return;
-      }
-      const ids = ["home"];
-      const selected = selectedDocumentRef.current;
-      if (selected !== null) {
-        ids.push(selected.id);
-      }
-      for (const id of Object.keys(threadDocumentsByIdRef.current)) {
-        if (id !== "home") {
-          ids.push(id);
-        }
-      }
-      for (const id of Object.keys(pendingConflictsRef.current)) {
-        ids.push(id);
-      }
-      if (ids.length === 0) {
-        return;
-      }
-      polling = true;
-      try {
-        const snapshots = await loadDocumentSnapshots(ids);
-        if (cancelled) {
-          return;
-        }
-        for (const snapshot of snapshots) {
-          if (cancelled) {
-            return;
-          }
-          if (documentSavePromiseRef.current !== null || homeSavePromiseRef.current !== null) {
-            return;
-          }
-          await handleExternalSnapshot(snapshot);
-        }
-      } catch {
-        // Revision polling is best-effort; the next tick retries.
-      } finally {
-        polling = false;
-      }
-    };
-    const timer = window.setInterval(() => {
-      void pollOpenDocuments();
-    }, DOCUMENT_WATCH_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [workspace?.workspacePath]);
+  useDocumentRevisionWatch({
+    workspacePath: workspace?.workspacePath ?? "",
+    watchedWorkspacePathRef,
+    knownDocumentRevisionsRef,
+    homeRevisionRef,
+    homeAcknowledgedRef,
+    pendingConflictsRef,
+    setPendingConflicts,
+    homeFormStateRef,
+    setHomeFormState,
+    documentSavePromiseRef,
+    homeSavePromiseRef,
+    selectedDocumentRef,
+    threadDocumentsByIdRef,
+    onSnapshot: handleExternalSnapshot,
+  });
 
   useEffect(() => {
     const activeId = selectedDocumentRef.current?.id ?? "";
@@ -2830,39 +2407,6 @@ function FlowApp() {
   useEffect(() => {
     let cancelled = false;
 
-    async function loadSearch(): Promise<void> {
-      if (!hasDeferredSearchFilter) {
-        setSearchResults([]);
-        setSearchError("");
-        return;
-      }
-
-      try {
-        setSearchError("");
-        const response = await requestJSON<SearchResult[]>(buildSearchRequestPath({
-          q: deferredSearchQuery,
-        }, 8));
-        if (!cancelled) {
-          setSearchResults(response);
-        }
-      } catch (loadError) {
-        if (!cancelled) {
-          setSearchResults([]);
-          setSearchError(toErrorMessage(loadError));
-        }
-      }
-    }
-
-    void loadSearch();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [deferredSearchQuery, hasDeferredSearchFilter]);
-
-  useEffect(() => {
-    let cancelled = false;
-
     async function syncGraphCanvasLayout(): Promise<void> {
       if (graphCanvasData === null) {
         setGraphCanvasPositions({});
@@ -3187,98 +2731,35 @@ function FlowApp() {
   const handleSelectHomeRef = useRef<() => void>(() => {});
   const openDocumentInRightRailRef = useRef<(documentId: string, graphPath: string) => void>(() => {});
 
-  function scheduleDocumentAutoSave(): void {
-    const activeDocumentID = selectedDocumentRef.current?.id ?? "";
-    if (activeDocumentID !== "" && hasPendingConflict(activeDocumentID)) {
-      if (documentAutoSaveTimerRef.current !== undefined) {
-        window.clearTimeout(documentAutoSaveTimerRef.current);
-        documentAutoSaveTimerRef.current = undefined;
-      }
-      return;
-    }
-    const now = Date.now();
-    if (documentAutoSaveTimerRef.current !== undefined) {
-      window.clearTimeout(documentAutoSaveTimerRef.current);
-      documentAutoSaveTimerRef.current = undefined;
-    }
-
-    const fire = (): void => {
-      documentAutoSaveTimerRef.current = undefined;
-      if (selectedDocumentRef.current === null) {
-        return;
-      }
-      // The editor emits markdown changes on a trailing timer, so read the
-      // live editor (awaiting its serialization) before snapshotting: a
-      // keystroke can precede this save closely enough that the sync getters
-      // still hold the previous body.
-      const work = (async () => {
-        await syncDocumentBodyFromActiveEditor();
-        lastDocumentSaveAtRef.current = Date.now();
-        if (selectedDocumentRef.current !== null) {
-          await handleSaveDocument(selectedDocumentRef.current, formStateRef.current);
-        }
-      })();
-      documentAutoSaveWorkRef.current = work;
-      const clear = () => {
-        if (documentAutoSaveWorkRef.current === work) {
-          documentAutoSaveWorkRef.current = null;
-        }
-      };
-      void work.then(clear, clear);
-    };
-
-    if (now - lastDocumentSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
-      // Continuous-typing guard: persist now instead of waiting for a pause, so
-      // the unsaved window stays bounded even when the user never stops typing.
-      lastDocumentSaveAtRef.current = now;
-      fire();
-      return;
-    }
-
-    documentAutoSaveTimerRef.current = window.setTimeout(fire, AUTO_SAVE_DEBOUNCE_MS);
-  }
-
-  function scheduleHomeAutoSave(): void {
-    if (hasPendingConflict("home")) {
-      if (homeAutoSaveTimerRef.current !== undefined) {
-        window.clearTimeout(homeAutoSaveTimerRef.current);
-        homeAutoSaveTimerRef.current = undefined;
-      }
-      return;
-    }
-    const now = Date.now();
-    if (homeAutoSaveTimerRef.current !== undefined) {
-      window.clearTimeout(homeAutoSaveTimerRef.current);
-      homeAutoSaveTimerRef.current = undefined;
-    }
-
-    const fire = (): void => {
-      homeAutoSaveTimerRef.current = undefined;
-      // Rich-text changes are emitted by the editor on a trailing callback.
-      // Read the live editor (awaiting its serialization) before snapshotting
-      // so Home autosave cannot send the previous body.
-      const work = (async () => {
-        await syncHomeBodyFromEditor();
-        lastHomeSaveAtRef.current = Date.now();
-        await handleSaveHomeContent(homeFormStateRef.current);
-      })();
-      homeAutoSaveWorkRef.current = work;
-      const clear = () => {
-        if (homeAutoSaveWorkRef.current === work) {
-          homeAutoSaveWorkRef.current = null;
-        }
-      };
-      void work.then(clear, clear);
-    };
-
-    if (now - lastHomeSaveAtRef.current >= AUTO_SAVE_MAX_GAP_MS) {
-      lastHomeSaveAtRef.current = now;
-      fire();
-      return;
-    }
-
-    homeAutoSaveTimerRef.current = window.setTimeout(fire, AUTO_SAVE_DEBOUNCE_MS);
-  }
+  const {
+    flushAllPendingSaves,
+    scheduleDocumentAutoSave,
+    scheduleHomeAutoSave,
+  } = useAutoSaveFlush({
+    selectedDocumentRef,
+    formStateRef,
+    homeFormStateRef,
+    threadDocumentsByIdRef,
+    threadFormStatesRef,
+    documentAutoSaveTimerRef,
+    homeAutoSaveTimerRef,
+    documentAutoSaveWorkRef,
+    homeAutoSaveWorkRef,
+    homeSavePromiseRef,
+    documentSavePromiseRef,
+    lastDocumentSaveAtRef,
+    lastHomeSaveAtRef,
+    pendingPanelSavesRef,
+    hasPendingConflict,
+    documentFormStateIsDirty,
+    syncDirtyThreadPanelEditors,
+    syncDocumentBodyFromActiveEditor,
+    syncDocumentBodyFromActiveEditorSync,
+    syncHomeBodyFromEditor,
+    syncHomeBodyFromEditorSync,
+    handleSaveDocument,
+    handleSaveHomeContent,
+  });
 
   function updateFormField(field: keyof DocumentFormState, value: string): void {
     // Write the ref synchronously (not via the functional setState updater) so
@@ -3392,9 +2873,6 @@ function FlowApp() {
     if (doc === undefined || state === undefined) return;
     await handleSaveDocument(doc, state);
   }
-
-  // Panels with a debounced save still queued — flushed with keepalive on hide.
-  const pendingPanelSavesRef = useRef<Set<string>>(new Set());
 
   function setThreadPanelSavePending(documentId: string, pending: boolean): void {
     if (pending) {
@@ -4795,8 +4273,10 @@ function FlowApp() {
     });
   }
 
+  // PDF export pulls the print HTML builder and diagram renderer in; load it
+  // on first use instead of on every startup.
   function handleExportNodePdf(nodeId: string): void {
-    void printNodesAsPdf([nodeId]);
+    void import("./lib/exportPdf").then(({ printNodesAsPdf }) => printNodesAsPdf([nodeId]));
   }
 
   function handleExportSelectedDocumentPdf(): void {
@@ -4804,7 +4284,7 @@ function FlowApp() {
     if (current === null) {
       return;
     }
-    void printNodesAsPdf([current.id]);
+    void import("./lib/exportPdf").then(({ printNodesAsPdf }) => printNodesAsPdf([current.id]));
   }
 
   const [activeCommandRunIds, setActiveCommandRunIds] = useState<Record<string, string>>({});
@@ -6514,77 +5994,31 @@ function FlowApp() {
     graphCanvasSurfaceActions,
   ]);
 
-  const settingsDialogActionRefs = useRef({
-    setSettingsDialogOpen,
-    setSettingsTab,
-    handleRebuildIndex,
-    handleDownloadWorkspaceData,
-    handleWorkspaceDeregister,
-    handleWorkspaceBulkDeregister,
-    handleAppearanceChange,
-    handleStopGUI,
+  // Stable action objects for the dialogs: the `memo`/Radix children compare
+  // props by identity, so each action forwards to the newest render's handler
+  // through `useStableActionHandlers` (ref-backed) instead of a new lambda.
+  const settingsDialogActions = useStableActionHandlers({
+    setOpen: (open: boolean) => setSettingsDialogOpen(open),
+    setTab: (tab: SettingsTab) => setSettingsTab(tab),
+    rebuildIndex: () => {
+      void handleRebuildIndex();
+    },
+    downloadWorkspaceData: () => {
+      void handleDownloadWorkspaceData();
+    },
+    deregisterWorkspace: (workspacePath: string) => {
+      void handleWorkspaceDeregister(workspacePath);
+    },
+    deregisterWorkspaces: (workspacePaths: string[]) => {
+      void handleWorkspaceBulkDeregister(workspacePaths);
+    },
+    changeAppearance: (appearance: "light" | "dark" | "solarized-dark" | "system") => {
+      void handleAppearanceChange(appearance);
+    },
+    stopGUI: () => {
+      void handleStopGUI();
+    },
   });
-
-  settingsDialogActionRefs.current.setSettingsDialogOpen = setSettingsDialogOpen;
-  settingsDialogActionRefs.current.setSettingsTab = setSettingsTab;
-  settingsDialogActionRefs.current.handleRebuildIndex = handleRebuildIndex;
-  settingsDialogActionRefs.current.handleDownloadWorkspaceData = handleDownloadWorkspaceData;
-  settingsDialogActionRefs.current.handleWorkspaceDeregister = handleWorkspaceDeregister;
-  settingsDialogActionRefs.current.handleWorkspaceBulkDeregister = handleWorkspaceBulkDeregister;
-  settingsDialogActionRefs.current.handleAppearanceChange = handleAppearanceChange;
-  settingsDialogActionRefs.current.handleStopGUI = handleStopGUI;
-
-  const handleSettingsDialogOpenChange = useCallback((open: boolean) => {
-    settingsDialogActionRefs.current.setSettingsDialogOpen(open);
-  }, []);
-
-  const handleSettingsDialogTabChange = useCallback((tab: SettingsTab) => {
-    settingsDialogActionRefs.current.setSettingsTab(tab);
-  }, []);
-
-  const handleSettingsDialogRebuildIndex = useCallback(() => {
-    void settingsDialogActionRefs.current.handleRebuildIndex();
-  }, []);
-
-  const handleSettingsDialogDownloadWorkspaceData = useCallback(() => {
-    void settingsDialogActionRefs.current.handleDownloadWorkspaceData();
-  }, []);
-
-  const handleSettingsDialogDeregisterWorkspace = useCallback((workspacePath: string) => {
-    void settingsDialogActionRefs.current.handleWorkspaceDeregister(workspacePath);
-  }, []);
-
-  const handleSettingsDialogDeregisterWorkspaces = useCallback((workspacePaths: string[]) => {
-    void settingsDialogActionRefs.current.handleWorkspaceBulkDeregister(workspacePaths);
-  }, []);
-
-  const handleSettingsDialogAppearanceChange = useCallback((appearance: "light" | "dark" | "solarized-dark" | "system") => {
-    void settingsDialogActionRefs.current.handleAppearanceChange(appearance);
-  }, []);
-
-  const handleSettingsDialogStopGUI = useCallback(() => {
-    void settingsDialogActionRefs.current.handleStopGUI();
-  }, []);
-
-  const settingsDialogActions = useMemo(() => ({
-    setOpen: handleSettingsDialogOpenChange,
-    setTab: handleSettingsDialogTabChange,
-    rebuildIndex: handleSettingsDialogRebuildIndex,
-    downloadWorkspaceData: handleSettingsDialogDownloadWorkspaceData,
-    deregisterWorkspace: handleSettingsDialogDeregisterWorkspace,
-    deregisterWorkspaces: handleSettingsDialogDeregisterWorkspaces,
-    changeAppearance: handleSettingsDialogAppearanceChange,
-    stopGUI: handleSettingsDialogStopGUI,
-  }), [
-    handleSettingsDialogAppearanceChange,
-    handleSettingsDialogDownloadWorkspaceData,
-    handleSettingsDialogDeregisterWorkspace,
-    handleSettingsDialogDeregisterWorkspaces,
-    handleSettingsDialogOpenChange,
-    handleSettingsDialogRebuildIndex,
-    handleSettingsDialogStopGUI,
-    handleSettingsDialogTabChange,
-  ]);
 
   const rightRailControlsActions = useRightRailControlsActions({
     setSettingsDialogOpen,
@@ -6623,442 +6057,111 @@ function FlowApp() {
     workspace,
   ]);
 
-  const commandPaletteActions: CommandPaletteAction[] = [
+  const commandPaletteActions = useCommandPaletteActions(
     {
-      id: "quick-capture",
-      label: "Quick capture",
-      description: "Send a note to the Inbox without leaving this view",
-      keywords: ["inbox", "new", "note", "capture"],
-      shortcut: "Ctrl/Cmd Shift N",
-      kind: "capture",
-      run: () => {
+      selectedGraphPath,
+      hasSelectedDocument: selectedDocument !== null,
+      selectedDocumentTitle: selectedDocument?.title ?? "",
+    },
+    {
+      openQuickCapture: () => {
         setQuickCaptureError("");
         setQuickCaptureOpen(true);
       },
-    },
-    {
-      id: "go-home",
-      label: "Go to Home",
-      description: "Open the workspace home document",
-      keywords: ["start", "dashboard"],
-      kind: "navigation",
-      run: () => {
+      selectHome: () => {
         void handleSelectHome();
       },
-    },
-    {
-      id: "go-inbox",
-      label: "Go to Inbox",
-      description: "Review quick captures and unfiled notes",
-      keywords: ["capture", "notes", "triage"],
-      kind: "navigation",
-      run: () => {
+      selectInbox: () => {
         void handleSelectInbox();
       },
-    },
-    {
-      id: "go-pinned",
-      label: "Go to Pinned blocks",
-      description: "Open your pinned blocks",
-      keywords: ["bookmarks", "pins", "pinned"],
-      kind: "navigation",
-      run: () => {
+      selectPinned: () => {
         void handleSelectPinned();
       },
-    },
-    {
-      id: "quick-switcher",
-      label: "Quick switcher",
-      description: "Jump to a document or graph",
-      keywords: ["open", "search", "find", "navigate"],
-      shortcut: "Ctrl/Cmd O",
-      kind: "search",
-      run: () => setPaletteMode("search"),
-    },
-    {
-      id: "workspace-search",
-      label: "Search workspace",
-      description: "Search titles, descriptions, and bodies in the right rail",
-      keywords: ["find", "full text"],
-      shortcut: "Ctrl/Cmd Shift F",
-      kind: "search",
-      run: () => {
+      setPaletteMode,
+      openSearchPanel: () => {
         void toggleRightPanel("search");
       },
-    },
-    {
-      id: "open-calendar",
-      label: "Open calendar",
-      description: "Browse documents by date",
-      keywords: ["dates", "daily"],
-      kind: "navigation",
-      run: () => {
+      openInfoPanel: () => {
+        void toggleRightPanel("info");
+      },
+      openCalendar: () => {
         void handleDateOpen(todayString());
       },
-    },
-    ...(selectedGraphPath !== ""
-      ? [
-          {
-            id: "new-note",
-            label: "New note in this graph",
-            description: `Create a note in ${selectedGraphPath}`,
-            keywords: ["create", "document"],
-            kind: "create" as const,
-            run: () => handleCreateGraphDocument("note"),
-          },
-          {
-            id: "new-task",
-            label: "New task in this graph",
-            description: `Create a task in ${selectedGraphPath}`,
-            keywords: ["create", "todo"],
-            kind: "create" as const,
-            run: () => handleCreateGraphDocument("task"),
-          },
-        ]
-      : []),
-    ...(selectedDocument !== null
-      ? [
-          {
-            id: "open-info",
-            label: "Open Info and backlinks",
-            description: `Context for ${selectedDocument.title}`,
-            keywords: ["details", "links", "references"],
-            kind: "info" as const,
-            run: () => {
-              void toggleRightPanel("info");
-            },
-          },
-        ]
-      : []),
-    {
-      id: "open-settings",
-      label: "Open settings",
-      description: "Workspace, appearance, and keyboard settings",
-      keywords: ["preferences", "config"],
-      kind: "settings",
-      run: () => setSettingsDialogOpen(true),
-    },
-    {
-      id: "open-help",
-      label: "Open help",
-      description: "Feature guide with diagrams and a topic index",
-      keywords: ["docs", "guide", "manual", "how to"],
-      kind: "settings",
-      run: () => {
+      createDocument: (type) => {
+        handleCreateGraphDocument(type);
+      },
+      openSettings: () => {
+        setSettingsDialogOpen(true);
+      },
+      openHelp: () => {
         setSettingsTab("help");
         setSettingsDialogOpen(true);
       },
     },
-  ];
+  );
 
-  const deleteDocumentDialogActionRefs = useRef({
-    setDeleteDialogOpen,
-    setDeleteDialogTarget,
-    setMutationError,
-    handleDeleteDocument,
-  });
-
-  deleteDocumentDialogActionRefs.current.setDeleteDialogOpen = setDeleteDialogOpen;
-  deleteDocumentDialogActionRefs.current.setDeleteDialogTarget = setDeleteDialogTarget;
-  deleteDocumentDialogActionRefs.current.setMutationError = setMutationError;
-  deleteDocumentDialogActionRefs.current.handleDeleteDocument = handleDeleteDocument;
-
-  const handleDeleteDocumentDialogOpenChange = useCallback((open: boolean) => {
-    deleteDocumentDialogActionRefs.current.setDeleteDialogOpen(open);
-    if (!open) {
-      deleteDocumentDialogActionRefs.current.setDeleteDialogTarget(null);
-      deleteDocumentDialogActionRefs.current.setMutationError("");
-    } else {
-      deleteDocumentDialogActionRefs.current.setMutationError("");
-    }
-  }, []);
-
-  const handleDeleteDocumentDialogCancel = useCallback(() => {
-    deleteDocumentDialogActionRefs.current.setDeleteDialogTarget(null);
-    deleteDocumentDialogActionRefs.current.setDeleteDialogOpen(false);
-    deleteDocumentDialogActionRefs.current.setMutationError("");
-  }, []);
-
-  const handleDeleteDocumentDialogConfirm = useCallback(() => {
+  const deleteDocumentDialogActions = useStableActionHandlers({
+    setOpen: (open: boolean) => {
+      setDeleteDialogOpen(open);
+      setMutationError("");
+      if (!open) setDeleteDialogTarget(null);
+    },
+    cancel: () => {
+      setDeleteDialogTarget(null);
+      setDeleteDialogOpen(false);
+      setMutationError("");
+    },
     // Keep the dialog open while the delete runs: on failure the error is
     // shown inside the dialog so the user knows why the delete was blocked.
-    void deleteDocumentDialogActionRefs.current.handleDeleteDocument();
-  }, []);
-
-  const handleDeleteDocumentDialogConfirmForce = useCallback(() => {
-    void deleteDocumentDialogActionRefs.current.handleDeleteDocument(true);
-  }, []);
-
-  const deleteDocumentDialogActions = useMemo(() => ({
-    setOpen: handleDeleteDocumentDialogOpenChange,
-    cancel: handleDeleteDocumentDialogCancel,
-    confirm: handleDeleteDocumentDialogConfirm,
-    confirmForce: handleDeleteDocumentDialogConfirmForce,
-  }), [
-    handleDeleteDocumentDialogCancel,
-    handleDeleteDocumentDialogConfirm,
-    handleDeleteDocumentDialogConfirmForce,
-    handleDeleteDocumentDialogOpenChange,
-  ]);
-
-  const createNodeDialogActionRefs = useRef({
-    setCreateNodeDialog,
-    setCreateNodeFileName,
-    setCreateNodeFileNameError,
-    handleConfirmCreateNode,
+    confirm: () => {
+      void handleDeleteDocument();
+    },
+    confirmForce: () => {
+      void handleDeleteDocument(true);
+    },
   });
 
-  createNodeDialogActionRefs.current.setCreateNodeDialog = setCreateNodeDialog;
-  createNodeDialogActionRefs.current.setCreateNodeFileName = setCreateNodeFileName;
-  createNodeDialogActionRefs.current.setCreateNodeFileNameError = setCreateNodeFileNameError;
-  createNodeDialogActionRefs.current.handleConfirmCreateNode = handleConfirmCreateNode;
-
-  const handleCreateNodeDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      createNodeDialogActionRefs.current.setCreateNodeDialog(null);
-    }
-  }, []);
-
-  const handleCreateNodeDialogFileNameChange = useCallback((value: string) => {
-    createNodeDialogActionRefs.current.setCreateNodeFileName(value);
-    createNodeDialogActionRefs.current.setCreateNodeFileNameError("");
-  }, []);
-
-  const handleCreateNodeDialogCancel = useCallback(() => {
-    createNodeDialogActionRefs.current.setCreateNodeDialog(null);
-  }, []);
-
-  const handleCreateNodeDialogConfirm = useCallback(() => {
-    void createNodeDialogActionRefs.current.handleConfirmCreateNode();
-  }, []);
-
-  const createNodeDialogActions = useMemo(() => ({
-    setOpen: handleCreateNodeDialogOpenChange,
-    setFileName: handleCreateNodeDialogFileNameChange,
-    cancel: handleCreateNodeDialogCancel,
-    confirm: handleCreateNodeDialogConfirm,
-  }), [
-    handleCreateNodeDialogCancel,
-    handleCreateNodeDialogConfirm,
-    handleCreateNodeDialogFileNameChange,
-    handleCreateNodeDialogOpenChange,
-  ]);
-
-  const renameDialogActionRefs = useRef({
-    setRenameDialog,
-    setRenameValue,
-    setRenameError,
-    handleConfirmRename,
+  const createNodeDialogActions = useStableActionHandlers({
+    setOpen: (open: boolean) => {
+      if (!open) setCreateNodeDialog(null);
+    },
+    setFileName: (value: string) => {
+      setCreateNodeFileName(value);
+      setCreateNodeFileNameError("");
+    },
+    cancel: () => setCreateNodeDialog(null),
+    confirm: () => {
+      void handleConfirmCreateNode();
+    },
   });
 
-  renameDialogActionRefs.current.setRenameDialog = setRenameDialog;
-  renameDialogActionRefs.current.setRenameValue = setRenameValue;
-  renameDialogActionRefs.current.setRenameError = setRenameError;
-  renameDialogActionRefs.current.handleConfirmRename = handleConfirmRename;
+  const renameDialogActions = useStableActionHandlers({
+    setOpen: (open: boolean) => {
+      if (!open) setRenameDialog(null);
+    },
+    setValue: (value: string) => {
+      setRenameValue(value);
+      setRenameError("");
+    },
+    cancel: () => setRenameDialog(null),
+    confirm: () => {
+      void handleConfirmRename();
+    },
+  });
 
-  const handleRenameDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      renameDialogActionRefs.current.setRenameDialog(null);
-    }
-  }, []);
-
-  const handleRenameDialogValueChange = useCallback((value: string) => {
-    renameDialogActionRefs.current.setRenameValue(value);
-    renameDialogActionRefs.current.setRenameError("");
-  }, []);
-
-  const handleRenameDialogCancel = useCallback(() => {
-    renameDialogActionRefs.current.setRenameDialog(null);
-  }, []);
-
-  const handleRenameDialogConfirm = useCallback(() => {
-    void renameDialogActionRefs.current.handleConfirmRename();
-  }, []);
-
-  const renameDialogActions = useMemo(() => ({
-    setOpen: handleRenameDialogOpenChange,
-    setValue: handleRenameDialogValueChange,
-    cancel: handleRenameDialogCancel,
-    confirm: handleRenameDialogConfirm,
-  }), [
-    handleRenameDialogCancel,
-    handleRenameDialogConfirm,
-    handleRenameDialogOpenChange,
-    handleRenameDialogValueChange,
-  ]);
-
-  // Flush any pending debounced saves immediately without waiting for an
-  // animation frame — used by the page-hide / visibility-change handlers.
-  const flushOnHideRef = useRef<() => void>(() => {});
-  // Update every render so the callback always closes over current state/refs.
-  flushOnHideRef.current = () => {
-    const hasDocTimer = documentAutoSaveTimerRef.current !== undefined;
-    const hasHomeTimer = homeAutoSaveTimerRef.current !== undefined;
-    const pendingPanels = Array.from(pendingPanelSavesRef.current);
-    // Collect live bodies from all thread editors that haven't yet propagated
-    // via the debounced onChange (100ms). This catches the case where the user
-    // typed and immediately hid/closed the tab before onChange fired.
-    const dirtyPanelIds: string[] = [];
-    for (const [panelId, editor] of threadPanelEditorsRef.current.entries()) {
-      try {
-        const liveBody = editor.getMarkdown();
-        const liveBlocks = editor.getBlocks?.();
-        const state = threadFormStatesRef.current[panelId];
-        const bodyChanged = typeof liveBody === "string" && liveBody !== state?.body;
-        const blocksChanged = liveBlocks !== undefined && documentBlocksKey(liveBlocks) !== documentBlocksKey(state?.blocks);
-        if (state !== undefined && (bodyChanged || blocksChanged)) {
-          const next = { ...state, body: liveBody, ...(liveBlocks !== undefined ? { blocks: liveBlocks } : {}) };
-          threadFormStatesRef.current = { ...threadFormStatesRef.current, [panelId]: next };
-          setThreadFormStates(threadFormStatesRef.current);
-          if (selectedDocumentIdRef.current === panelId) {
-            formStateRef.current = next;
-            setFormState(next);
-          }
-          dirtyPanelIds.push(panelId);
-        }
-      } catch {}
-    }
-    const allPanelIdsToSave = new Set<string>([...pendingPanels, ...dirtyPanelIds]);
-    if (!hasDocTimer && !hasHomeTimer && allPanelIdsToSave.size === 0) {
-      return;
-    }
-    if (hasDocTimer) {
-      window.clearTimeout(documentAutoSaveTimerRef.current);
-      documentAutoSaveTimerRef.current = undefined;
-    }
-    if (hasHomeTimer) {
-      window.clearTimeout(homeAutoSaveTimerRef.current);
-      homeAutoSaveTimerRef.current = undefined;
-    }
-    // Page hide must dispatch synchronously, so the keepalive saves below read
-    // the last snapshot instead of awaiting a fresh serialization.
-    syncDocumentBodyFromActiveEditorSync();
-    syncHomeBodyFromEditorSync();
-    // Fire saves with keepalive so the requests survive unload. These skip the
-    // save serialization on purpose so the newest content is dispatched first;
-    // write ordering against a still-in-flight older save is strictly
-    // best-effort at this point (loopback saves finish in ms, so the window is
-    // tiny).
-    if (hasDocTimer && selectedDocumentRef.current !== null) {
-      void handleSaveDocument(selectedDocumentRef.current, formStateRef.current, { keepalive: true });
-    }
-    for (const panelId of allPanelIdsToSave) {
-      pendingPanelSavesRef.current.delete(panelId);
-      const doc = threadDocumentsByIdRef.current[panelId];
-      const state = threadFormStatesRef.current[panelId];
-      if (doc !== undefined && state !== undefined) {
-        void handleSaveDocument(doc, state, { keepalive: true });
-      }
-    }
-    if (hasHomeTimer) {
-      void handleSaveHomeContent(homeFormStateRef.current, { keepalive: true });
-    }
-  };
-
-  // Explicit flush for UI actions (expand, close, minimize, threads, etc.)
-  // — ensures content is pushed to disk before the UI state changes,
-  // and Saved only flashes after the file is actually written.
-  async function flushAllPendingSaves(): Promise<void> {
-    // Sync live bodies from all thread editors first (debounced onChange may not have fired)
-    for (const [panelId, editor] of threadPanelEditorsRef.current.entries()) {
-      try {
-        const liveBody = editor.getMarkdown();
-        const liveBlocks = editor.getBlocks?.();
-        const state = threadFormStatesRef.current[panelId];
-        const bodyChanged = typeof liveBody === "string" && liveBody !== state?.body;
-        const blocksChanged = liveBlocks !== undefined && documentBlocksKey(liveBlocks) !== documentBlocksKey(state?.blocks);
-        if (state !== undefined && (bodyChanged || blocksChanged)) {
-          const next = { ...state, body: liveBody, ...(liveBlocks !== undefined ? { blocks: liveBlocks } : {}) };
-          threadFormStatesRef.current = { ...threadFormStatesRef.current, [panelId]: next };
-          setThreadFormStates(threadFormStatesRef.current);
-          if (selectedDocumentIdRef.current === panelId) {
-            formStateRef.current = next;
-            setFormState(next);
-          }
-        }
-      } catch {}
-    }
-    await syncDocumentBodyFromActiveEditor();
-    await syncHomeBodyFromEditor();
-
-    // A debounced autosave may already be running (its sync step or its
-    // network save). Wait for it too, so a workspace switch cannot swap the
-    // backend root while an old-workspace save is still in flight and let that
-    // save land in the new workspace.
-    const pendingAutoSaveWork = [homeAutoSaveWorkRef.current, documentAutoSaveWorkRef.current]
-      .filter((work): work is Promise<void> => work !== null);
-    const pendingHomeSave = homeSavePromiseRef.current;
-    const pendingDocumentSave = documentSavePromiseRef.current;
-
-    const promises: Promise<void>[] = [];
-    if (documentAutoSaveTimerRef.current !== undefined) {
-      window.clearTimeout(documentAutoSaveTimerRef.current);
-      documentAutoSaveTimerRef.current = undefined;
-    }
-    if (homeAutoSaveTimerRef.current !== undefined) {
-      window.clearTimeout(homeAutoSaveTimerRef.current);
-      homeAutoSaveTimerRef.current = undefined;
-      promises.push(handleSaveHomeContent(homeFormStateRef.current));
-    }
-    // The active document is dirty whenever its form state differs from the
-    // last persisted document — including title/description/link edits that
-    // never touch the body. Without this check, teardown paths (close,
-    // expand, tab switch, move away) that rely on this flush would discard
-    // edits made after the last autosave fired.
-    const activeDoc = selectedDocumentRef.current;
-    if (activeDoc !== null && documentFormStateIsDirty(activeDoc, formStateRef.current)) {
-      promises.push(handleSaveDocument(activeDoc, formStateRef.current));
-    }
-    const pendingPanels = Array.from(pendingPanelSavesRef.current);
-    // Also include any thread panels whose state.body differs from doc.body (dirty)
-    const dirtyExtra: string[] = [];
-    for (const [panelId, doc] of Object.entries(threadDocumentsByIdRef.current)) {
-      const state = threadFormStatesRef.current[panelId];
-      if (state && doc && (state.body !== doc.body || documentBlocksDiffer(state.blocks, doc.blocks)) && !pendingPanels.includes(panelId)) {
-        dirtyExtra.push(panelId);
-      }
-      // Also if title/description/tags differ
-      if (state && doc && (state.title !== doc.title || state.description !== doc.description || state.tags !== doc.tags?.join("\n"))) {
-        if (!pendingPanels.includes(panelId) && !dirtyExtra.includes(panelId)) dirtyExtra.push(panelId);
-      }
-    }
-    const allPanelIds = [...new Set([...pendingPanels, ...dirtyExtra])];
-    for (const panelId of allPanelIds) {
-      pendingPanelSavesRef.current.delete(panelId);
-      const doc = threadDocumentsByIdRef.current[panelId];
-      const state = threadFormStatesRef.current[panelId];
-      if (doc !== undefined && state !== undefined) {
-        promises.push(handleSaveDocument(doc, state));
-      }
-    }
-    const awaited = new Set<Promise<void>>([...promises, ...pendingAutoSaveWork]);
-    if (pendingHomeSave !== null) {
-      awaited.add(pendingHomeSave);
-    }
-    if (pendingDocumentSave !== null) {
-      awaited.add(pendingDocumentSave);
-    }
-    if (awaited.size > 0) {
-      await Promise.all(awaited);
-    }
+  // Pull live bodies and blocks from every thread panel editor that has not
+  // yet propagated through the debounced onChange. Called by both flush paths
+  // before they save; returns the panel ids whose state changed.
+  function syncDirtyThreadPanelEditors(): string[] {
+    return syncDirtyThreadPanelEditorsWithRefs({
+      threadPanelEditorsRef,
+      threadFormStatesRef,
+      setThreadFormStates,
+      selectedDocumentIdRef,
+      formStateRef,
+      setFormState,
+    });
   }
-
-  useEffect(() => {
-    function handleVisibilityChange() {
-      if (document.visibilityState === "hidden") {
-        flushOnHideRef.current();
-      }
-    }
-    function handlePageHide() {
-      flushOnHideRef.current();
-    }
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", handlePageHide);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("pagehide", handlePageHide);
-    };
-  }, []);
 
   // Stable identity for the center/right document shells: MiddleContent and
   // RightSidebarPanel are memoized, but this was rebuilt inline every render,
@@ -7144,6 +6247,102 @@ function FlowApp() {
     threadFormStates,
   ]);
 
+  // Stable elements and callbacks for the memoized MiddleContent: a fresh
+  // element tree or inline lambda on every App render would re-render the
+  // editor and canvas subtree on unrelated state changes (save status, …).
+  const pinnedBlockHandlerRef = useRef(handleOpenPinnedBlock);
+  pinnedBlockHandlerRef.current = handleOpenPinnedBlock;
+  const completeInboxItemRef = useRef(handleCompleteInboxItem);
+  completeInboxItemRef.current = handleCompleteInboxItem;
+  const openInboxItemRef = useRef(handleOpenInboxItem);
+  openInboxItemRef.current = handleOpenInboxItem;
+  const fileInboxItemRef = useRef(handleFileInboxItem);
+  fileInboxItemRef.current = handleFileInboxItem;
+
+  const handlePinnedBlockOpen = useCallback((documentId: string, graphPath: string, blockId: string) => {
+    pinnedBlockHandlerRef.current(documentId, graphPath, blockId);
+  }, []);
+  const handleInboxCompleteItem = useCallback((item: InboxItem) => {
+    void completeInboxItemRef.current(item);
+  }, []);
+  const handleInboxOpenItem = useCallback((item: InboxItem) => {
+    void openInboxItemRef.current(item);
+  }, []);
+  const handleInboxFileItem = useCallback((item: InboxItem, targetGraph: string) => {
+    fileInboxItemRef.current(item, targetGraph);
+  }, []);
+  const handleToggleInboxOpenTasks = useCallback(() => {
+    setInboxOpenTasksOnly((current) => !current);
+  }, []);
+  const handleOpenQuickCapture = useCallback(() => {
+    setQuickCaptureError("");
+    setQuickCaptureOpen(true);
+  }, []);
+
+  // Stable wrappers for handlers passed to memoized children (WorkspaceHeader,
+  // GraphTreePanel, RightSidebarPanel): plain function declarations get a new
+  // identity each render and defeat their memo.
+  const stableAppHandlers = useStableActionHandlers({
+    handleSelectGraph,
+    handleOpenViolationsPanel,
+    handleReorderGraph,
+    handleReorderFile,
+    handleBackToContentTree,
+    handleTOCNavigate,
+    handleOpenDocumentAttachment,
+    handleShowSidebarTOC,
+    handleGraphRevealed,
+    handleInspectDocument,
+    handleFixAllEdgeViolations,
+    handleSidebarSelectViolation,
+    handleSidebarFixViolation,
+  });
+
+  const stablePaletteHandlers = useStableActionHandlers({
+    openPaletteDocument: (result: SearchResult) => {
+      if (result.type === "home") {
+        void handleSelectHome();
+        return;
+      }
+      void openDocumentInCenter(result.id, result.graph);
+    },
+  });
+
+  const handlePaletteOpenChange = useCallback((open: boolean) => {
+    setPaletteMode((current) => (open ? (current ?? "commands") : null));
+  }, []);
+
+  const pinnedSurfaceElement = useMemo(
+    () => <PinnedSurface onOpenBlock={handlePinnedBlockOpen} />,
+    [handlePinnedBlockOpen],
+  );
+  const inboxSurfaceElement = useMemo(
+    () => (
+      <InboxSurface
+        items={visibleInboxItems}
+        destinations={inboxDestinations}
+        taskCount={inboxTasks}
+        showOpenTasksOnly={inboxOpenTasksOnly}
+        onToggleOpenTasks={handleToggleInboxOpenTasks}
+        onCompleteItem={handleInboxCompleteItem}
+        onOpenItem={handleInboxOpenItem}
+        onFileItem={handleInboxFileItem}
+        onCapture={handleOpenQuickCapture}
+      />
+    ),
+    [
+      visibleInboxItems,
+      inboxDestinations,
+      inboxTasks,
+      inboxOpenTasksOnly,
+      handleToggleInboxOpenTasks,
+      handleInboxCompleteItem,
+      handleInboxOpenItem,
+      handleInboxFileItem,
+      handleOpenQuickCapture,
+    ],
+  );
+
   if (loading) {
     return (
       <main className="app-shell app-shell-loading">
@@ -7210,18 +6409,18 @@ function FlowApp() {
             activeSurface={activeSurface}
             selectedDocumentId={selectedDocumentId}
             actions={sidebarNavigationActions}
-            onReorderGraph={handleReorderGraph}
-            onReorderFile={handleReorderFile}
+            onReorderGraph={stableAppHandlers.handleReorderGraph}
+            onReorderFile={stableAppHandlers.handleReorderFile}
             inboxCount={inboxCount}
             pinnedCount={pinnedCount}
             sidebarView={sidebarView}
             tocItems={tocItems}
-            onBackToContent={handleBackToContentTree}
-            onNavigateTOC={handleTOCNavigate}
-            onOpenDocumentAttachment={handleOpenDocumentAttachment}
-            onShowTOC={handleShowSidebarTOC}
+            onBackToContent={stableAppHandlers.handleBackToContentTree}
+            onNavigateTOC={stableAppHandlers.handleTOCNavigate}
+            onOpenDocumentAttachment={stableAppHandlers.handleOpenDocumentAttachment}
+            onShowTOC={stableAppHandlers.handleShowSidebarTOC}
             revealGraphPath={treeRevealGraphPath}
-            onGraphRevealed={handleGraphRevealed}
+            onGraphRevealed={stableAppHandlers.handleGraphRevealed}
             workspacePath={workspace?.workspacePath ?? ""}
           />
         }
@@ -7260,7 +6459,7 @@ function FlowApp() {
           selectedGraphPath={selectedGraphPath}
           selectedDocumentFileName={selectedDocument === null ? "" : fileNameFromPath(selectedDocument.path)}
           graphTree={graphTree}
-          onNavigateGraph={handleSelectGraph}
+          onNavigateGraph={stableAppHandlers.handleSelectGraph}
           rightPanelTab={rightPanelTab}
           rightRailCollapsed={rightRailCollapsed}
           activeSurface={activeSurface}
@@ -7271,7 +6470,7 @@ function FlowApp() {
           savingHome={savingHome}
           lastSaveAt={lastSaveAt}
           mutationSuccess={mutationSuccess}
-          onOpenViolations={handleOpenViolationsPanel}
+          onOpenViolations={stableAppHandlers.handleOpenViolationsPanel}
           showViolationsButton={activeSurface.kind === "graph"}
           violationsActive={rightPanelTab === "violations" && !rightRailCollapsed}
         />
@@ -7281,19 +6480,9 @@ function FlowApp() {
             commands={commandPaletteActions}
             graphTree={graphTree}
             searchDocuments={searchPaletteDocuments}
-            onOpenChange={(open) => {
-              setPaletteMode(open ? (paletteMode ?? "commands") : null);
-            }}
-            onOpenGraph={(graphPath) => {
-              void handleSelectGraph(graphPath);
-            }}
-            onOpenDocument={(result) => {
-              if (result.type === "home") {
-                void handleSelectHome();
-                return;
-              }
-              void openDocumentInCenter(result.id, result.graph);
-            }}
+            onOpenChange={handlePaletteOpenChange}
+            onOpenGraph={stableAppHandlers.handleSelectGraph}
+            onOpenDocument={stablePaletteHandlers.openPaletteDocument}
           />
           <DeleteDocumentDialog
             open={deleteDialogOpen}
@@ -7340,29 +6529,8 @@ function FlowApp() {
             editorScrollTarget={editorScrollTarget}
             homeFormState={homeFormState}
             homeSurfaceActions={homeSurfaceActions}
-            pinnedSurface={
-              <PinnedSurface onOpenBlock={handleOpenPinnedBlock} />
-            }
-            inboxSurface={
-              <InboxSurface
-                items={visibleInboxItems}
-                destinations={inboxDestinations}
-                taskCount={inboxTasks}
-                showOpenTasksOnly={inboxOpenTasksOnly}
-                onToggleOpenTasks={() => setInboxOpenTasksOnly((current) => !current)}
-                onCompleteItem={(item) => {
-                  void handleCompleteInboxItem(item);
-                }}
-                onOpenItem={(item) => {
-                  void handleOpenInboxItem(item);
-                }}
-                onFileItem={handleFileInboxItem}
-                onCapture={() => {
-                  setQuickCaptureError("");
-                  setQuickCaptureOpen(true);
-                }}
-              />
-            }
+            pinnedSurface={pinnedSurfaceElement}
+            inboxSurface={inboxSurfaceElement}
             searchQuery={editorSearchQuery}
             searchIndex={editorLocalSearchIndex}
             graphCanvasShellRef={graphCanvasShellRef}
@@ -7431,16 +6599,14 @@ function FlowApp() {
           setCalendarFocusDate={setCalendarFocusDate}
           handleRightRailCalendarDocumentOpen={handleRightRailCalendarDocumentOpen}
           calendarError={calendarError}
-          onInspectDocument={handleInspectDocument}
-          onOpenGraph={(graphPath) => {
-            void handleSelectGraph(graphPath);
-          }}
+          onInspectDocument={stableAppHandlers.handleInspectDocument}
+          onOpenGraph={stableAppHandlers.handleSelectGraph}
           selectedGraphPath={selectedGraphPath}
           graphViolations={graphEdgeViolations}
           violationFixableEdgeKeys={fixableViolationEdgeKeys}
-          handleViolationSelect={handleSidebarSelectViolation}
-          handleViolationFix={handleSidebarFixViolation}
-          handleViolationsFixAll={handleFixAllEdgeViolations}
+          handleViolationSelect={stableAppHandlers.handleSidebarSelectViolation}
+          handleViolationFix={stableAppHandlers.handleSidebarFixViolation}
+          handleViolationsFixAll={stableAppHandlers.handleFixAllEdgeViolations}
         />
         </div>
       </SidebarInset>

@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import EditorJS from '@editorjs/editorjs'
 import Undo from 'editorjs-undo'
@@ -23,6 +23,7 @@ import { headingIdFromText } from '../../lib/docUtils'
 import { resolveReferenceBlocks, unresolveReferenceBlocks } from '../../blockEditor/referenceLinks'
 import { applySearchHighlight, clearSearchHighlight } from './searchHighlightDom'
 import { createFlowEditorTools } from './editorTools'
+import { closeAllInlinePickers } from './blocktools/inlinePickerScope'
 import type { BlockPinController } from './blocktools/BlockPinTune'
 import { loadPinnedBlockIds, pinBlock, unpinBlock } from '../../lib/api'
 import { documentBlocksContentKey } from '../../lib/saveGate'
@@ -105,7 +106,10 @@ function extractPathsFromHTML(html: string): string[] {
  * the last-good refs that flush paths read immediately, so a short delay is
  * safe.
  */
-export const DOC_CHANGE_EMIT_DELAY_MS = 100
+// Pause after the last keystroke before the parent is told about the change.
+// Saving never waits for this timer (flush paths read the live editor), so a
+// longer pause only cuts repeated save + markdown serialization while typing.
+export const DOC_CHANGE_EMIT_DELAY_MS = 250
 
 /**
  * Editor.js output in *stored* form: a flow-reference anchor goes back to the
@@ -366,7 +370,7 @@ function focusCaretEditable(): void {
   if (typeof editable.scrollIntoView === 'function') editable.scrollIntoView({ block: 'nearest' })
 }
 
-export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
+export const RichTextEditor = memo(forwardRef<RichTextEditorHandle, RichTextEditorProps>(function RichTextEditor(
   { value, blocks, onChange, ariaLabel, className, inlineReferences, referenceLookupGraph, onReferenceOpen, onDateOpen, onAssetOpenInThread, scrollToHeadingSlug, onScrollCompleted, documentPath, pinDocumentId, searchQuery = "", searchIndex = 0 }: RichTextEditorProps,
   ref,
 ) {
@@ -1236,6 +1240,7 @@ function withTrailingNewline(markdown: string): string {
 
     return () => {
       cancelPendingEmit()
+      closeAllInlinePickers()
       referenceAutocomplete.destroy()
       slashMenu.destroy()
       blockCaretNavigation.destroy()
@@ -2172,4 +2177,4 @@ function withTrailingNewline(markdown: string): string {
       />
     </div>
   )
-})
+}))
