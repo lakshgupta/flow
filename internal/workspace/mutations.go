@@ -308,9 +308,40 @@ func applyGraphDirectoryRename(currentDir string, nextDir string) error {
 	return nil
 }
 
+// ensureGraphDirectory makes sure a graph path has an on-disk directory,
+// including every parent segment. Empty graphs are represented by these
+// directories in the derived graph projection, so a graph stays visible when
+// its last document or subgraph is removed. Document content stays in the
+// canonical store; this only keeps graph membership from vanishing.
+func ensureGraphDirectory(root Root, graphPath string) error {
+	graphPath = strings.Trim(strings.TrimSpace(filepath.ToSlash(graphPath)), "/")
+	if graphPath == "" || graphPath == "." {
+		return nil
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(graphPath))
+	if cleaned == "." || strings.HasPrefix(cleaned, "..") {
+		return InvalidMutationError{Err: errors.New("graph name is invalid")}
+	}
+	if err := os.MkdirAll(filepath.Join(root.GraphsPath, cleaned), 0o755); err != nil {
+		return fmt.Errorf("create graph directory: %w", err)
+	}
+	return nil
+}
+
+// ensureParentGraphDirectory keeps the parent of a graph that is about to be
+// removed. Deleting a subgraph must not make its parent disappear when the
+// parent had no other content.
+func ensureParentGraphDirectory(root Root, graphPath string) error {
+	slashPath := filepath.ToSlash(graphPath)
+	if index := strings.LastIndex(slashPath, "/"); index > 0 {
+		return ensureGraphDirectory(root, slashPath[:index])
+	}
+	return nil
+}
+
 // DeleteGraph deletes every document in a graph (including nested graphs),
 // stripping dangling references from survivors. On-disk graph directories are
-// removed for assets and empty graphs.
+// removed for assets and empty graphs, while the parent graph is kept.
 func DeleteGraph(root Root, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -356,6 +387,9 @@ func DeleteGraph(root Root, name string) error {
 			}
 			return fmt.Errorf("stat graph directory: %w", err)
 		}
+		if err := ensureParentGraphDirectory(root, cleaned); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(graphDir); err != nil {
 			return fmt.Errorf("delete graph directory: %w", err)
 		}
@@ -391,6 +425,9 @@ func DeleteGraph(root Root, name string) error {
 	// The reference stripping and the deletions are one store transaction, so a
 	// graph delete is all-or-nothing.
 	if err := deleteStoreDocuments(root.FlowPath, doomedPaths, name, changedWrites); err != nil {
+		return err
+	}
+	if err := ensureParentGraphDirectory(root, cleaned); err != nil {
 		return err
 	}
 	// The store is canonical (with append-on-save revisions), so removing the
@@ -550,6 +587,14 @@ func CreateDocument(root Root, input CreateDocumentInput) (markdown.WorkspaceDoc
 		return markdown.WorkspaceDocument{}, err
 	}
 
+	if graphPath, ok, err := markdown.GraphPathFromWorkspacePath(relativePath); err != nil {
+		return markdown.WorkspaceDocument{}, InvalidMutationError{Err: err}
+	} else if ok {
+		if err := ensureGraphDirectory(root, graphPath); err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+	}
+
 	if _, err := persistDocument(root.FlowPath, relativePath, "", document, input.Blocks, true); err != nil {
 		return markdown.WorkspaceDocument{}, err
 	}
@@ -681,6 +726,17 @@ func UpdateDocumentByPath(root Root, pathValue string, patch DocumentPatch) (mar
 	if movedAcrossGraphs && len(documentLinks(updatedDocument)) > 0 {
 		return markdown.WorkspaceDocument{}, InvalidMutationError{Err: errors.New("cannot move a node with outgoing links to another graph")}
 	}
+	if movedAcrossGraphs {
+		// Keep both graphs visible: the source graph must not disappear when its
+		// last node moves out, and the target graph must exist before the node
+		// lands in it.
+		if err := ensureGraphDirectory(root, documentGraph(document)); err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+		if err := ensureGraphDirectory(root, documentGraph(updatedDocument)); err != nil {
+			return markdown.WorkspaceDocument{}, err
+		}
+	}
 
 	// When the document is moving to a different directory, move any image
 	// assets referenced in the body alongside it so they stay co-located. The
@@ -810,6 +866,16 @@ func deleteDocumentByPath(root Root, pathValue string, force bool) (string, []st
 		}
 
 		cleanupWrites[item.Path] = item.Document
+	}
+
+	// Keep the document's graph directory so deleting its last node leaves the
+	// graph (and every parent graph) in place.
+	if graphPath, graphOK, graphErr := markdown.GraphPathFromWorkspacePath(relativePath); graphErr != nil {
+		return "", nil, InvalidMutationError{Err: graphErr}
+	} else if graphOK {
+		if ensureErr := ensureGraphDirectory(root, graphPath); ensureErr != nil {
+			return "", nil, ensureErr
+		}
 	}
 
 	// Stripping the referencers and deleting the document are one store
