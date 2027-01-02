@@ -2656,6 +2656,10 @@ describe("App graph canvas flows", () => {
     await user.click(screen.getByRole("button", { name: "More actions for Execution" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
+    // Deleting a graph asks for confirmation first.
+    expect(wailsDeleteGraph).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Delete graph" }));
+
     await waitFor(() => {
       expect(wailsDeleteGraph).toHaveBeenCalledWith({ name: "execution" });
     });

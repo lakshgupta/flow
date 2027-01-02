@@ -23,7 +23,7 @@ import { ErrorNotificationStack, type ErrorNotification } from "./components/Err
 import { ConflictReviewPanel } from "./components/ConflictReviewPanel";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { GraphTreePanel, WorkspaceSelectorPanel, type SidebarView } from "./components/WorkspaceSidebarPanels";
-import { CreateNodeDialog, DeleteDocumentDialog, RenameDialog } from "./components/WorkflowDialogs";
+import { CreateNodeDialog, DeleteDocumentDialog, DeleteGraphDialog, RenameDialog } from "./components/WorkflowDialogs";
 import type { EdgeToolbarState, GraphCanvasOverlayActions, GraphCanvasOverlayController } from "./components/graphCanvasOverlayController";
 import { RightRailCalendarPanel, RightRailSearchPanel } from "./components/RightRailPanels";
 import { ThreadPanelStack } from "./components/ThreadPanels";
@@ -321,6 +321,9 @@ function FlowApp() {
   const [editableLinkDetails, setEditableLinkDetails] = useState<Record<string, { context: string; linkType: string }>>({});
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
   const [deleteDialogTarget, setDeleteDialogTarget] = useState<DeleteDialogState | null>(null);
+  const [deleteGraphDialogTarget, setDeleteGraphDialogTarget] = useState<string | null>(null);
+  const [deleteGraphError, setDeleteGraphError] = useState<string>("");
+  const [deletingGraph, setDeletingGraph] = useState<boolean>(false);
   const [createNodeDialog, setCreateNodeDialog] = useState<{ type: GraphCreateType; graphPath: string; origin: "canvas" | "sidebar" } | null>(null);
   const [createNodeFileName, setCreateNodeFileName] = useState<string>("");
   const [createNodeFileNameError, setCreateNodeFileNameError] = useState<string>("");
@@ -4610,8 +4613,21 @@ function FlowApp() {
     }
   }
 
-  async function handleSidebarDeleteGraph(graphPath: string): Promise<void> {
+  function handleSidebarDeleteGraph(graphPath: string): void {
+    clearMutationFeedback();
+    setDeleteGraphError("");
+    setDeleteGraphDialogTarget(graphPath);
+  }
+
+  async function handleConfirmDeleteGraph(): Promise<void> {
+    const graphPath = deleteGraphDialogTarget;
+    if (graphPath === null) {
+      return;
+    }
     try {
+      setDeletingGraph(true);
+      clearMutationFeedback();
+      setDeleteGraphError("");
       // Deleting a graph can unmount the open document editor when the deleted
       // graph is on screen — persist pending edits before the DELETE lands.
       await flushAllPendingSaves();
@@ -4627,6 +4643,7 @@ function FlowApp() {
       }
       const snapshot = await loadWorkspaceSnapshot();
       setGraphTree(snapshot.graphTreeData);
+      setDeleteGraphDialogTarget(null);
       if (activeSurface.kind === "graph" && (activeSurface.graphPath === graphPath || activeSurface.graphPath.startsWith(graphPath + "/"))) {
         startTransition(() => setActiveSurface({ kind: "home" }));
         setGraphCanvasData(null);
@@ -4635,7 +4652,9 @@ function FlowApp() {
         syncSelectedDocumentState(null);
       }
     } catch (err) {
-      setMutationError(toErrorMessage(err));
+      setDeleteGraphError(toErrorMessage(err));
+    } finally {
+      setDeletingGraph(false);
     }
   }
 
@@ -6121,6 +6140,22 @@ function FlowApp() {
     },
   });
 
+  const deleteGraphDialogActions = useStableActionHandlers({
+    setOpen: (open: boolean) => {
+      if (!open) {
+        setDeleteGraphDialogTarget(null);
+        setDeleteGraphError("");
+      }
+    },
+    cancel: () => {
+      setDeleteGraphDialogTarget(null);
+      setDeleteGraphError("");
+    },
+    confirm: () => {
+      void handleConfirmDeleteGraph();
+    },
+  });
+
   const createNodeDialogActions = useStableActionHandlers({
     setOpen: (open: boolean) => {
       if (!open) setCreateNodeDialog(null);
@@ -6491,6 +6526,13 @@ function FlowApp() {
             deletingDocument={deletingDocument}
             error={mutationError}
             actions={deleteDocumentDialogActions}
+          />
+          <DeleteGraphDialog
+            open={deleteGraphDialogTarget !== null}
+            graphPath={deleteGraphDialogTarget}
+            deleting={deletingGraph}
+            error={deleteGraphError}
+            actions={deleteGraphDialogActions}
           />
           <QuickCaptureDialog
             open={quickCaptureOpen}
